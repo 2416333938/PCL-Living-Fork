@@ -6,6 +6,8 @@
 
 源自 [Plain Craft Launcher (PCL)](https://github.com/Meloong-Git/PCL)、基于 **C# / .NET 10** 独立演进的现代化 Minecraft 启动器
 
+*双形态高颜值界面 × 装包防翻车护盾 × 开箱即用的顺手体验 —— 让每一次点下「启动游戏」都像追新番一样愉快* (｡•̀ᴗ-)✧
+
 [![Latest Release](https://img.shields.io/github/v/release/DDZmumo/PCL-Living-Fork?style=flat-square&label=Release&color=3b82f6)](https://github.com/DDZmumo/PCL-Living-Fork/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/DDZmumo/PCL-Living-Fork/build.yml?branch=main&style=flat-square&label=Build)](https://github.com/DDZmumo/PCL-Living-Fork/actions/workflows/build.yml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20.NET%2010-64748b?style=flat-square)](https://dotnet.microsoft.com/download/dotnet/10.0)
@@ -21,80 +23,55 @@
 
 </div>
 
-**1.7.0** 新增独立游戏日志窗口、收藏多选与批量下载，改进模组兼容性检查、大型投影预览和启动性能。运行环境为 Windows x64 和 .NET 10 Desktop Runtime。[1.7.0 更新说明](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.0)
+> **✨ 1.7.0 正式版已就位！**<br>
+> 全新**独立游戏日志窗口**（自带 CPU / GPU / 内存实时监控）、**收藏多选与批量下载**、**下载前 Mod 兼容性预检**，同步升级大型投影体素预览、多加载器依赖解析与启动速度！<br>
+> 运行环境：Windows x64 + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) · [查看 1.7.0 完整更新说明 →](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.0)
 
 ---
 
-## 项目简介
+## 这里是 PCLLF
 
-**PCL Living Fork（PCLLF，原 LivingPCL）** 是由 [DDZmumo](https://github.com/DDZmumo) 独立维护的 Minecraft 启动器。项目最初源自 [Plain Craft Launcher (PCL)](https://github.com/Meloong-Git/PCL)，在完成全量 **C# / .NET 10** 现代化架构迁移的过程中，曾以 [PCL-CE](https://github.com/PCL-Community/PCL-CE) 作为同源迁移的工程示例与部分结构参考。
+**PCL Living Fork（PCLLF，原 LivingPCL）** 是由 [DDZmumo](https://github.com/DDZmumo) 独立维护的 Minecraft 启动器分支。它诞生于 [PCL](https://github.com/Meloong-Git/PCL) 的血脉，在全量跃迁至 **C# / .NET 10 + WPF** 的过程中曾以 [PCL-CE](https://github.com/PCL-Community/PCL-CE) 为同源工程参考，如今已成长为一条独立演进的分支：
 
-目前，PCLLF 与现代版 PCL-CE 虽然**同源且采用同一代底层技术栈（C# + .NET 10 + WPF）**，但在**工程模块划分、配置与数据契约、任务生命周期以及核心功能矩阵上已形成较大差异**。在延续原生丝滑动效与目录兼容的同时，PCLLF 围绕**全局资源收藏与本地管理、模组依赖图谱与启动前补全、整合包三方差异更新、环境还原点与存档自动备份、跨版本个人习惯同步**以及**原生深浅色昼夜外观**构建了独立的功能闭环，让日常游玩与折腾整合包都更省心 (｡•̀ᴗ-)✧
+**老玩家习惯的目录兼容、丝滑动效都在；而现代磨砂工作台、防冲突装包、三方差异更新、环境还原点、存档备份与内置联机，也一次给你配齐** ( •̀ ω •́ )✧
 
-> **使用前请注意**
-> - **独立项目定位**：PCLLF 与 **PCL 官方版**、**PCL-CE** 均为各自独立维护的不同项目，内部实现、配置契约与版本号互不相同；遇到问题或有功能建议请在[本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues) 反馈或[加入 QQ 交流群](https://qm.qq.com/q/MX1RivlHeE)，**请勿向 PCL 官方或 PCL-CE 仓库提交本项目的任何问题** (´-ω-｀)
-> - **Minecraft API 与 CurseForge 第三方 API 均已获批**：正式发行版内置本项目自有 Client ID 与正式 API Key，开箱即用（接口可用性以后续平台授权及服务政策为准）。
+> **入坑前的小提醒**
+> - **独立分支，各自维护**：PCLLF 与 **官方 PCL**、**PCL-CE** 互不隶属，架构与版本号均不同。遇 Bug 或许愿新功能请直接来 [本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues) 或 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE)，**千万别跑到官方 PCL 或 PCL-CE 仓库串门反馈哦** (´-ω-｀)
+> - **开箱即用**：Minecraft API 与 CurseForge 第三方 API 均已获批，正式发行版内置自有 Client ID 与正式 API Key（实际可用性以对应平台政策为准）。
 
-### 与 PCL 原版及 PCL-CE 的架构对比
+## 核心亮点
 
-| 维度 | 官方 PCL | PCL Living Fork (PCLLF) | PCL-CE（.NET 10 版） |
-| --- | --- | --- | --- |
-| **主体语言** | `VB.NET` 主程序 + 少量 C# 库 | 全量 `C#`（旧 VB 源码已退役归档） | 全量 `C#` |
-| **目标运行时** | `.NET Framework 4.8` | `.NET 10`（含 `net48 → .NET 10` 自动升级桥） | `.NET 10` |
-| **界面与交互** | WPF 自有控件与动效，逻辑集中于页面后台 | 新版 WPF 工作台采用独立侧栏、磨砂卡片和弹簧过渡，支持深浅色切换与自定义图片或视频壁纸 | WPF，部分页面引入 MVVM（`ViewModel`）与界面服务抽象 |
-| **核心工程结构** | 主程序、`PCLCS`、`MeloongCore` | `Main`、`Core`（无 WPF 的业务库）、`WPF.Core`（Windows/WPF 适配）、`Presentation`（控件/动效表现层）、`MeloongCore.Shared` | 主程序、`PCL.Launcher.Core`、`PCL.Core.Wpf`、`PCL.Core` |
-| **配置与数据契约** | `Setup.ini` 与注册表存储 | 完整兼容原有 `Setup.ini` 与游戏目录；微软登录使用 `_LF` 独立注册表键隔离 | 自建 IoC 生命周期、`JSON / YAML` 配置服务与独立 Profile 模型 |
-| **演进方向与重心** | 官方主线基线与快照功能 | **严守数据/交互兼容 + 整合包更新、依赖图谱、还原点、备份与个人习惯闭环** | 通用基础设施抽离、核心与 UI 严格解耦及社区化扩展 |
+### 界面与颜值 · 两种画风随时切
+- **现代工作台 × 经典界面双壳热切换**：想要独立窄导航栏、磨砂分层与弹簧动效的**现代工作台**，还是怀念原汁原味的**经典 PCL 界面**？「设置 → 个性化」一键切换，当前实例、背景音乐、收藏与备注统统无缝衔接。
+- **会呼吸的桌面个性化**：默认深色主题，右上角随时昼夜切换（经典界面内置角色背景也会随昼夜换装 ♪）。支持 Win11 原生桌面合成磨砂 / Win10 DWM 模糊回退、**图片与视频壁纸**、导航栏自定义调色、**背景音乐音频可视化波形**（柱状 / 线式 + 独立配色），也能开启**性能模式**或跳过启动和关闭动画求个极致轻快。
+- **懂你心意的账号与外观**：现代工作台拥有独立账号卡片，支持按账号/角色自定卡片背景、**直接拖入 Yggdrasil 外置登录卡片**预填服务器；双界面共享皮肤库与披风管理，离线角色也能漂漂亮亮登场。
 
-- **同源同栈的迁移参考**：PCLLF 与现代版 PCL-CE 具有共同的 PCL 血统，且均演进至 **C# + .NET 10 + WPF** 技术栈；在 PCLLF 推进 C# 转换与运行时升级期间，PCL-CE 提供了重要的现代化迁移示例与局部结构参考。
-- **独立演进的架构差异**：PCLLF 选择了**“保留原有数据格式与操作直觉，按业务引擎与表现层逐步解耦”**的务实路线，重点深耕整合包三方更新、模组依赖预检、环境还原点与存档保护等自研功能链；而 PCL-CE 则更侧重于底层 IoC 容器、新配置体系与通用核心隔离。两者在代码结构与业务契约上已显著分化。
+### 资源与 Mod · 装包不再踩雷
+- **全局收藏 & 多选批量装包**：跨页面同步在线项目收藏；勾选多选即可把 Mod、资源包、光影包、地图、数据包一键批量装进目标实例，自动匹配版本与加载器，多个 Mod 共用的前置只下一次，省心到飞起。
+- **下载前防冲突 & 自动补前置**：下载和批量安装前自动对照实例已启用的 Mod，撞车就提前标出并跳过冲突项；在「设置 → 下载与资源」还能开启自动下载必需前置，告别反复“进游戏→报错→补前置”的痛苦循环。
+- **火眼金睛的依赖关系图**：深度解析 Fabric（含覆盖/别名/内嵌依赖）、Forge / NeoForge（版本范围与 Jar-in-Jar）及多加载器通用 JAR，圆角关系图一眼看清前置与冲突，启动前就能把缺漏和禁用前置一键补齐。
+- **大型投影 3D 预览 & 贴心资源管理**：直接在启动器里旋转、分层、统计方块，预览 Litematica、Sponge 与原版结构文件，复杂投影可自动切换为体素预览，改善远景和拖动时的显示效果；支持资源简介 MCIM 一键译文、同 Mod 跨版本精准替换与重复项筛查，CurseForge 地图自动归档解压不覆写同名存档。
 
-## 功能亮点
+### 整合包、日志与兜底 · 随便折腾不怕炸
+- **独立游戏日志窗口**：开启「显示启动日志」后在同屏右下角展开，默认不抢焦点。日志按时间、线程和级别分色，支持按类型筛选，实时盯紧游戏进程的 **CPU / GPU / 内存占用**，复制窗口保留的全部日志，游戏退出后还能直达日志目录。
+- **MultiMC / Prism 实例 & 启动提速**：直接导入兼容实例并在专用侧栏管理组件、Java、历史与导出（边界见 [MMC 兼容范围](docs/mmc-compatibility-scope.md)）；复用已验证的运行文件。普通实例使用「调优 G1GC」时，会根据 Java 版本与内存分配调整分区大小，启动更利落。
+- **整合包三方更新、测试副本与导出**：支持从本地或 CurseForge / Modrinth 按「新增 / 更新 / 移除 / 保留个人修改」分类更新，也支持附带启动器导出与整合包界面模式；想加 Mod 试水就一键克隆测试副本，崩了还能自动对照环境变化快速定位。
+- **环境还原点 + 存档自动备份**：改坏环境一键整套回滚且**绝不回退存档进度**；正常退出与更新前自动备份世界，在「设置 → 备份与还原」可按全局或实例配置保留策略与专用备份目录。
+- **内置陶瓦联机 & Java 一键管理**：开黑直接用内置陶瓦联机（Terracotta），带分步引导、成员列表与组件 SHA-256 校验更新（异常自动回退适配版）；「设置 → Java」按主版本分组呈现本机 Java，并内置多发行版一键筛选下载（支持 8 / 17 / 21 / 25 等版本）。
 
-### 新版 WPF 工作台（1.6.0）
+### 日常小心思 · 越用越顺手
+- **一键续玩 & 跨版本键位同步**：主页「继续游玩」卡片自带存档封面，通过 Quick Play 直接飞进上次的世界；基础按键、鼠标、视场角与音量按类跨版本同步，带按键搜索与冲突检测，换新整合包再也不用重绑一套键位 ( ´ ▽ ｀ )ﾉ
+- **自定义主页 & 工具百宝箱**：支持空白、社区预设、本地 `Custom.xaml` 与联网主页；顺手备好今日人品、内存优化、游戏垃圾清理与自定义文件下载。
+- 想要解锁官方原版专属主题色等特权？欢迎去[爱发电赞助原作者龙腾猫跃](https://meloong.com/afd/a/LTCat)获取官方快照版 ♪(^∇^*)
 
-- 首页集中显示当前实例、启动和实例管理入口。资源中心、账号与任务页沿用统一的导航与控件。
-- 外置登录按服务器选择账号和角色。皮肤库可管理离线角色的皮肤和披风。
-- 默认使用深色主题，可从右上角切换浅色。壁纸可在“设置 → 个性化”中直接选择图片或视频文件。
-
-### 游戏资源与模组管理
-- **全局资源收藏**：收藏页沿用下载区的搜索、分类与列表界面，收藏整个在线项目；下载、版本资源管理与收藏页同步状态，同一平台项目的不同文件和版本只保留一条记录。已匹配在线项目的模组、资源包和光影包可直接从本地列表收藏。
-- **游戏资源管理**：在启动器内直接打理存档、截图、模组、资源包、光影包和投影/原理图，保留 PCL 原生列表、多选与动效；资源包与光影包支持在线更新，CurseForge 地图下载后自动归档至 `saves\PCLLFWorldDownload` 并解压安装，避免覆盖同名存档。
-- **投影预览**：在启动器内预览 Litematica、Sponge 和 Minecraft 结构文件，支持旋转、平移、缩放、分层查看和方块统计。
-- **模组版本替换与重复筛选**：主动下载同一模组的其他版本时，按实际 Mod ID 或经过文件摘要验证的平台项目替换已有版本，支持升级与降级；重复副本可分别选择，删除只影响选中的文件。
-- **下载时补全前置**：下载 Mod 前列出必需前置、兼容版本及安装状态，可选择一起安装、仅下载当前 Mod 或取消。可在“设置 → 其他 → 社区资源”关闭下载时的前置检查；启动前依赖检查使用独立开关。
-- **资源简介翻译**：资源详情页可按需获取 MCIM 公开译文，保留原文，并区分不同平台和项目的缓存。
-- **资源直接删除**：确认后直接删除本地资源；升级后自动清空各游戏目录和共享缓存中旧版的 `PCL/ResourceRecycle`，不再提供资源回收站。
-- **模组依赖检查**：以圆角图标关系图直观展示模组的前置、被依赖关系与冲突；网络超时或平台未提供精确声明时自动回退参考本地声明，并缓存依赖树以加速后续打开。
-- **加载器匹配核查**：识别 Fabric、Forge、NeoForge 及旧版 Forge 的实际加载声明，减少旧整合包残留模板造成的误报；不匹配模组在列表中标红提醒，内置组件自动归组展示。
-- **启动前依赖管理**：主页“上次游玩”上方可随时开关依赖检查与自动补全。启动前先列出必需前置，已禁用且兼容的模组可直接启用，缺失文件则通过原生下载任务一键补齐后再启动。
-
-### 整合包维护与环境保护
-- **MultiMC／Prism 实例**：支持导入兼容格式的实例，在专用侧栏管理组件、Java、修复、历史与导出；具体格式边界见 [MMC 当前兼容范围](docs/mmc-compatibility-scope.md)。
-- **整合包更新**：支持从本地文件或 CurseForge / Modrinth 更新已识别的整合包，按“新增、更新、移除、保留个人修改”清晰分类预览；半途取消时也会等待文件处理与必要回滚收尾后再解除版本占用。
-- **还原点**：支持手动或在更新前保存 Minecraft、加载器、模组与配置快照，改坏环境时可整套恢复，且**不会回退当前存档的游玩进度**（手动还原点独立保留，不计入自动清理上限）( •̀ ω •́ )✧
-- **存档备份**：游戏正常退出后及更新 Minecraft 前自动备份世界，可在存档卡片下展开查看和恢复；自动备份及保留策略在全局或实例设置中调整（手动备份同样独立保留）。
-- **备份与还原点配置来源**：在“设置 → 其他 → 世界备份与环境还原点”配置全局默认开关和保留份数。实例可选择“跟随全局设置”或“实例独立配置”；独立配置时才展示该实例的选项。备份与普通还原点均可选择“全部保留”或“保留最近若干份”，全部保留时隐藏份数输入框；手动项目独立保留。
-- **备份与还原点删除**：确认后永久删除，释放不再被其他还原点使用的数据；升级后自动清理旧 `deleted` 目录。
-- **备份存储位置**：可在“设置 → 其他 → 世界备份与环境还原点”打开文件夹选择窗口，选择专用空文件夹（如 `E:\PCLLF-Backups`，不能直接选择盘根目录）；已有数据复制并校验后才切换路径，再清理旧目录。
-- **测试副本与崩溃对照**：想加模组试水时可一键克隆当前版本，在版本选择中按来源折叠收纳；若游戏发生崩溃，会自动对照上次正常运行后的环境变化，并可联动还原点快速恢复。
-- **整合包导出与模式**：支持附带启动器导出、设置版本隔离策略，并提供仅保留必要入口的整合包界面模式。
-
-### 游玩体验与个性化
-- **继续上次的世界**：主页卡片与存档管理页可直接通过 Quick Play 进入上次游玩的 Java 版存档（主页卡片可在“个性化 → 主页”中关闭）。
-- **主页更多设置**：默认收起模组依赖与最近存档面板，勾选后通过 PCL 动画滑出。启动游戏时临时统一收起，结束或取消启动后按原开关状态恢复；面板内的依赖检查和自动补全默认开启，收起面板不会停用它们。
-- **工具百宝箱**：提供今日人品、内存优化、游戏垃圾清理与自定义文件下载。今日人品按本地日期和设备标识固定计算，重复点击不重新抽取；保留低分、零分和系统时间变化提示，未移植原版隐藏主题解锁。
-- **个人游戏习惯**：按类别跨版本同步基础按键、鼠标、视场角、视角摇晃和音量，编辑后显式保存；版本跟随全局时锁定编辑，不跟随时可独立保存此版本设置；按键管理支持搜索、同键占用检查与重新绑定，换新包也不必重头调键位 ( ´ ▽ ｀ )ﾉ
-- **浅色 / 深色外观与昼夜背景**：可在“设置 → 个性化”中即时切换浅色与深色主题，内置蓝白水晶角色背景会随主题自动切换白天与夜晚姿态；窗口、面板和背景图片的不透明度各自独立调节，不淡化文字与图标。自定义主题色等解锁功能请[赞助原作者龙腾猫跃](https://meloong.com/afd/a/LTCat)获取官方快照版 ♪(^∇^*)
-
-## 运行环境与更新说明
+## 运行环境与获取方式
 
 | 项目 | 说明 |
 | --- | --- |
-| **运行环境** | `1.4.0` 及后续版本基于 **C# / .NET 10 (Windows x64)** 构建。GitHub Release 提供框架依赖版 `EXE`、`ZIP` 与 `SHA256SUMS.txt`。运行或自动升级前请先安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。 |
-| **历史版本** | 旧版 `1.3.4`、`1.3.5-pre-3` 基于 `.NET Framework 4.8` 运行，旧 VB 源码已退役归档；有需要可从 [历史 Releases](https://github.com/DDZmumo/PCL-Living-Fork/releases) 按对应说明下载。 |
-| **更新源与通道** | 国内入口为 [CNB Releases](https://cnb.cool/ddzmumo/PCL-Living-Fork/-/releases)。启动器更新默认使用 CNB 源，可在设置或更新提示中切换为 GitHub 源；默认仅接收正式版，也可开启“正式版 + 预发布版”通道。 |
-| **数据与账号兼容** | 升级时完整保留原有 `PCL`、`.minecraft`、游戏目录及原文件名（兼容旧 `LivingPCL2-Re` 更新入口）。微软登录使用带 `_LF` 后缀的独立注册表键，避免与其他分支互相覆盖令牌；同目录运行时共用 `PCL\Setup.ini`。 |
+| **运行要求** | `1.4.0` 及后续版本基于 **C# / .NET 10 (Windows x64)**。运行或自动升级前请先安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。 |
+| **发布附件** | GitHub Release 提供精简框架依赖版：单独 `EXE` 内含旧版更新兼容桥，`ZIP` 内为精简启动器主程序，二者哈希不同，均可在 `SHA256SUMS.txt` 中核验。 |
+| **下载与更新源** | 国内推荐走 [CNB Releases](https://cnb.cool/ddzmumo/PCL-Living-Fork/-/releases)（启动器默认更新源，可随时切回 GitHub）；默认仅推正式版，也可在「设置 → 更新」开启预发布通道。 |
+| **数据与历史兼容** | 完整继承原有 `PCL`、`.minecraft` 目录与 `PCL\Setup.ini`（兼容旧 `LivingPCL2-Re` 更新入口）；微软登录使用独立 `_LF` 注册表键隔离令牌，不与其他分支打架。旧 `.NET Framework 4.8` 版本（`1.3.4`、`1.3.5-pre-3`）可在 [历史 Releases](https://github.com/DDZmumo/PCL-Living-Fork/releases) 找回。 |
 
 ## 更新日历与 Commit 日历
 
@@ -110,9 +87,27 @@
 
 </div>
 
+## 开发者
+
+<div align="center">
+
+<a href="https://github.com/DDZmumo"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/dev-ddzmumo-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/assets/dev-ddzmumo-light.svg"><img src="docs/assets/dev-ddzmumo-light.svg" alt="DDZmumo - PCL-LF 主开发者" width="412"></picture></a>&nbsp;&nbsp;<a href="https://github.com/Hydrogen-Peroxide"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/dev-hydrogen-peroxide-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/assets/dev-hydrogen-peroxide-light.svg"><img src="docs/assets/dev-hydrogen-peroxide-light.svg" alt="过氧化氢 (@Hydrogen-Peroxide) - 协助开发者 / PCL-SE 主开发者" width="412"></picture></a>
+
+</div>
+
+## 架构一览与对比
+
+| 维度 | 官方 PCL | PCL Living Fork (PCLLF) | PCL-CE（.NET 10 版） |
+| --- | --- | --- | --- |
+| **语言与运行时** | `VB.NET` + 少量 C# / `.NET Framework 4.8` | 全量 `C#` / `.NET 10`（含旧版升级交接桥，旧 VB 已归档） | 全量 `C#` / `.NET 10` |
+| **界面形态** | 原生 WPF 控件与动效 | **现代磨砂工作台 + 经典 PCL 界面双壳热切换**，支持深浅色、视频壁纸与音频可视化 | WPF，部分页面引入 MVVM 与界面服务抽象 |
+| **核心工程结构** | 主程序、`PCLCS`、`MeloongCore` | `Main`、`Core`、`WPF.Core`、`Presentation`、`PCLLF.Classic`、`PCLLF.MMCC.Core`、`SchematicKit`、`MeloongCore.Shared` | 主程序、`PCL.Launcher.Core`、`PCL.Core.Wpf`、`PCL.Core` |
+| **数据与配置契约** | `Setup.ini` 与注册表 | 完整兼容原有 `Setup.ini` 与游戏目录；微软登录以 `_LF` 独立注册表键隔离 | 自建 IoC、JSON/YAML 配置体系与独立 Profile 模型 |
+| **演进重心** | 官方主线与快照特性 | **数据/手感兼容 + 装包排雷、三方更新、还原点备份、独立日志与双界面闭环** | 基础设施抽离、核心/UI 严格解耦与社区化扩展 |
+
 ## 自行编译
 
-当前源码使用 **.NET 10 SDK** 与 Windows Desktop / WPF 工具链（构建旧版兼容交接 EXE 还需安装 Visual Studio / Build Tools 的 MSBuild 与 .NET Framework 4.8 编译工具）。在 Windows PowerShell 中运行：
+需要 **.NET 10 SDK** 与 Windows Desktop / WPF 工具链（若需构建旧版兼容交接 EXE，还需 Visual Studio / Build Tools 的 MSBuild 与 .NET Framework 4.8 编译工具）。在 Windows PowerShell 中运行：
 
 ```powershell
 git submodule update --init --recursive
@@ -120,22 +115,23 @@ dotnet restore .\PCL-Living-Fork.Modern.slnx
 .\scripts\Build-Release.ps1 -Slim
 ```
 
-- 本机构建默认显示 `dev_edition`；公开发布构建需显式使用 `-Slim` 和 `-OfficialRelease`。
-- 源码不包含实际 Client ID 或 API Key，本地可通过环境变量 `PCL_MS_CLIENT_ID`、`PCL_CURSEFORGE_API_KEY` 提供配置，构建时会加密嵌入。
-- 相关工程文档：
-  - [现代构建与测试说明](docs/BUILDING_MODERN.md)
-  - [Core 与 WPF 架构边界](docs/ARCHITECTURE.md)
-  - [公开发布约定](docs/PUBLISHING.md)
-  - [外观与启动器更新通道](docs/theme-and-update-channels.md)
+- 本机构建默认显示 `dev_edition`；公开发布需显式传入 `-Slim` 与 `-OfficialRelease`。
+- 源码不含实际 Client ID / API Key，本地可通过环境变量 `PCL_MS_CLIENT_ID`、`PCL_CURSEFORGE_API_KEY` 在构建时加密嵌入。
+- 更多工程文档：[现代构建与测试](docs/BUILDING_MODERN.md) · [Core 与 WPF 架构边界](docs/ARCHITECTURE.md) · [WPF 工作台设计](docs/GLASS_UI.md) · [公开发布约定](docs/PUBLISHING.md) · [外观与更新通道](docs/theme-and-update-channels.md)
 
 ## 来源与许可
 
 - **原作与上游**：原作作者为 **龙腾猫跃** 及 PCL 原项目贡献者，原作版权归 **成都瓜皮龙科技有限公司** 所有。本项目以 [Plain Craft Launcher (PCL)](https://github.com/Meloong-Git/PCL) `2.14.0.0` 为起点独立演进。
-- **迁移参考与来源**：在完成全量 **C# / .NET 10** 现代化架构迁移与部分兼容实现的过程中，本项目以社区版 [PCL-CE (PCL Community Edition)](https://github.com/PCL-Community/PCL-CE) 作为同源迁移工程示例与结构参考，感谢 **PCL-Community** 及相关贡献者的开源工作。
-- **新版 WPF 皮肤库**参考 PCL Symbio Edition（PCLSE）的实现。来自 PCLSE 并按 **CC BY-NC（署名-非商业性使用）** 提供的内容适用该许可。[PCLSE 上游项目](https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition)
-- **投影预览**的解析与 3D 预览初版由 PCL Symbio Edition（PCLSE）开发者协助开发，PCLLF 在此基础上接入新版 WPF 实例管理。[PCLSE 项目](https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition) · [SchematicKit 引入记录](https://github.com/DDZmumo/PCL-Living-Fork/commit/09085cea99dde87502df9b8a636951ee146d311b)
-- **许可与署名**：本项目完整保留 PCL 原作、PCL-CE 参考实现及各第三方组件的署名、版权声明与对应分发/开源许可。
+- **同源迁移参考**：在完成全量 **C# / .NET 10** 现代化迁移与部分兼容实现的过程中，参考了 [PCL-CE (PCL Community Edition)](https://github.com/PCL-Community/PCL-CE) 的工程示例与局部结构，感谢 **PCL-Community** 及各位贡献者的开源付出。
+- **PCLSE 协力与参考**：新版 WPF 皮肤库参考 [PCL Symbio Edition (PCLSE)](https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition) 实现，来自 PCLSE 并按 **CC BY-NC（署名-非商业性使用）** 提供的内容适用该许可；投影预览的解析与 3D 预览初版由 PCLSE 开发者协助开发（详见 [SchematicKit 引入记录](https://github.com/DDZmumo/PCL-Living-Fork/commit/09085cea99dde87502df9b8a636951ee146d311b)）。
+- **许可范围**：PCLLF 确认原创的独立源码采用 **[Mozilla Public License 2.0（MPL-2.0）](LICENSE)**，覆盖范围见 [文件清单](licenses/MPL-COVERED-FILES.txt)。PCL 继承代码、混合来源及第三方组件完整保留各自署名与许可，详见 [原 PCL 许可](LICENCE)、[来源与版权声明](NOTICE.md)、[第三方声明](THIRD-PARTY-NOTICES.md) 与 [许可审计](docs/licensing-audit.md)。
 
-- [上游 PCL 仓库](https://github.com/Meloong-Git/PCL) · [PCL-CE 仓库](https://github.com/PCL-Community/PCL-CE) · [来源与版权声明](NOTICE.md) · [许可与使用指南](LICENCE) · [爱发电支持原作者](https://meloong.com/afd/a/LTCat)
+<div align="center">
 
-PCLLF 确认原创的独立源码采用 **[Mozilla Public License 2.0（MPL-2.0）](LICENSE)**，仓库根目录提供完整协议，范围见 [文件清单](licenses/MPL-COVERED-FILES.txt)。PCL 继承代码、混合来源及第三方组件保留各自许可，详见 [原 PCL 许可](LICENCE)、[第三方声明](THIRD-PARTY-NOTICES.md) 与 [许可审计](docs/licensing-audit.md)。
+[上游 PCL](https://github.com/Meloong-Git/PCL) ·
+[PCL-CE](https://github.com/PCL-Community/PCL-CE) ·
+[来源与版权声明](NOTICE.md) ·
+[原 PCL 许可](LICENCE) ·
+[爱发电支持原作者](https://meloong.com/afd/a/LTCat)
+
+</div>
