@@ -245,7 +245,10 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
         bool resized = e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0;
         // A wrapped row can grow during a second layout pass, after ScrollToBottom has run.
         // Only a scroll away from the tail should suspend following.
-        if (e.VerticalChange < 0 && !resized && (e.ExtentHeightChange == 0 || scroll.VerticalOffset == 0))
+        // VirtualizingStackPanel can change its extent estimate during the same event as a
+        // user scroll. Track the distance from the end, not just the absolute offset.
+        double gapChange = e.ExtentHeightChange - e.ViewportHeightChange - e.VerticalChange;
+        if (!resized && e.VerticalChange != 0 && gapChange > .5 && _tailRefresh is null)
             _atTail = false;
         if (!_wrap || !CanFollow) return;
         if (resized) _tailRetries = 3;

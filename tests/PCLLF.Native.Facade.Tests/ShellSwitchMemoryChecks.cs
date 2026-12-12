@@ -353,7 +353,8 @@ internal static class ShellSwitchMemoryChecks {
             VisualAssetChecks.Pump(() => Shown().Contains("199-wrapped-tail"), "a wrapped burst");
             CheckLastLine("rebuilding the visible list");
             Scroller().ScrollToVerticalOffset(Scroller().VerticalOffset - 135);
-            VisualAssetChecks.Observe(150);
+            VisualAssetChecks.Pump(() => Scroller().ScrollableHeight - Scroller().VerticalOffset > 40 &&
+                !(bool)Native.Get(window, "_atTail")!, "manual scroll suspending follow despite virtualized height changes");
             log.Write("reading-above-tail");
             VisualAssetChecks.Pump(() => Shown().Contains("reading-above-tail"), "appending while reading above the wrapped tail");
             VisualAssetChecks.Observe(150);
