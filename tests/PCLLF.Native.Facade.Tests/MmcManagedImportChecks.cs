@@ -72,7 +72,7 @@ internal static class MmcManagedImportChecks {
             host.AppData = () => Path.Combine(root, "app-data") + Path.DirectorySeparatorChar; host.MinecraftFolders = () => [game + Path.DirectorySeparatorChar];
             var start = host.RunNewThread; host.RunNewThread = (work, name, priority) => { var thread = start(work, name, priority); workers.Add(thread); return thread; };
             object engine = Native.Field(typeof(ModModpack), "Service").GetValue(null)!; object packHost = Native.Get(engine, "host")!;
-            Native.Set(packHost, "InstallGame", new Func<string, string, McComponents, List<ModLoader.LoaderBase>>((_, _, _) => { forbidden++; throw new IOException("Managed MMC reached ordinary InstallGame."); }));
+            Native.Set(packHost, "InstallGame", new Func<string, string, McComponents, string, List<ModLoader.LoaderBase>>((_, _, _, _) => { forbidden++; throw new IOException("Managed MMC reached ordinary InstallGame."); }));
             Native.Check(Native.Get(packHost, "InstallManagedMmc") is not null, "Production MMC callback is not installed.");
             Native.Property(typeof(MmcInstances), "ServicesFactory").SetValue(null, new Func<ModpackMmcInstallRequest, MmcImportServices>(_ => new() {
                 Metadata = new MmcMetadataStore(Path.Combine(root, "metadata"), new Uri(server.Url("/metadata/")), metadataClient),

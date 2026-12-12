@@ -12,6 +12,7 @@ public sealed record MmcInstancePrepareLaunchRequest(string VersionRoot, MmcRunt
     public MmcSavedInstanceSources? PreloadedSources { get; init; }
     /// <summary>Primary SHA256 digest matching <see cref="PreloadedSources"/>; mismatched digests trigger a fresh reload.</summary>
     public string? PreloadedSourcesPrimarySha256 { get; init; }
+    public ImmutableArray<MmcInstanceLaunchSupportInput> SupportInputs { get; init; } = [];
 }
 public sealed record MmcInstanceLaunchTarget(string ArtifactKey, string TargetRelativePath, string ActualPath);
 public sealed record MmcInstanceLaunchDirectories(string ViewKey, string NativeDirectory, string AssetsRoot, string GameAssetsRoot);
@@ -37,6 +38,7 @@ public sealed class MmcPreparedInstanceLaunch {
 public sealed record MmcInstancePrepareLaunchResult(MmcInstanceBackendStatus Status, MmcPreparedInstanceLaunch? Snapshot = null,
     bool Repaired = false, string? Failure = null, ImmutableArray<MmcDiagnostic> Diagnostics = default) {
     public ImmutableArray<MmcDiagnostic> Diagnostics { get; init; } = Diagnostics.IsDefault ? [] : Diagnostics;
+    public ImmutableArray<MmcInstanceLaunchSupport> Support { get; init; } = [];
 }
 
 /// <summary>Host-owned small support bytes with a caller-reviewed SHA256; never package/authentication data.</summary>

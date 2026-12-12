@@ -43,7 +43,6 @@ namespace PCL
         public static object DragControl = null;
         // 窗体声明
         public static FormMain FrmMain;
-        public static SplashScreen FrmStart;
 
         // 页面声明（出于单元测试考虑，初始化页面已转入 FormMain 中）
         public static PageLaunchLeft FrmLaunchLeft;

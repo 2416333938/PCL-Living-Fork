@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.IO;
+using MeloongCore;
 
 namespace PCLCS;
 
@@ -20,6 +22,15 @@ public static class LegacyUpdateLogPrompt {
         try { return !string.Equals(readString(Key), identity, StringComparison.Ordinal); }
         catch { return true; }
     }
+
+    // The two shells compile separate settings/INI caches. Read the persisted
+    // dismissal for this startup/manual notice before consulting either cache.
+    public static bool IsLauncherSuppressed(string identity) => !ShouldShow(key => {
+        string setup = Path.Combine(Paths.Base, "PCL", "Setup.ini");
+        if (!File.Exists(setup)) return "";
+        var settings = LegacyBaseOperations.ParseIni(LegacyBaseOperations.ReadLegacyText(setup));
+        return settings.TryGetValue(key, out string? dismissal) ? dismissal : "";
+    }, identity);
 
     // Unchecking a manually opened dialog only clears this build's dismissal.
     public static string UpdateDismissal(string? stored, string identity, bool suppress) =>

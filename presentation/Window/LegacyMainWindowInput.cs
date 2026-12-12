@@ -6,8 +6,7 @@ using System.Windows;
 using System.Windows.Input;
 using MeloongCore;
 using MeloongCore.Extensions;
-using Microsoft.VisualBasic.CompilerServices;
-
+using PCLCS;
 using PCLCS.Startup;
 
 namespace PCLLF.Presentation.Windowing;
@@ -43,15 +42,19 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
         // LF's LEGACY_LINK clipboard-autojoin block returns unconditionally here (its revival TODO).
         // Keep it disabled in both builds rather than activating the unreachable legacy join code.
     }
+    private static string? ReadDragText(IDataObject data) {
+        if (data.GetDataPresent(DataFormats.UnicodeText) && data.GetData(DataFormats.UnicodeText) is string unicode) return unicode;
+        return data.GetDataPresent(DataFormats.Text) ? data.GetData(DataFormats.Text) as string : null;
+    }
+
     public void HandleDrag(object sender, DragEventArgs args, ref IDataObject? previousDragData, ref DragDropEffects previousDragEffects) {
         try {
             if (args.Handled && args.Effects != DragDropEffects.None) return;
             args.Handled = true;
             if (ReferenceEquals(args.Data, previousDragData)) { args.Effects = previousDragEffects; return; }
             args.Effects = DragDropEffects.None;
-            if (args.Data.GetDataPresent(DataFormats.Text)) {
-                string text = Conversions.ToString(args.Data.GetData(DataFormats.Text))!;
-                if (text.StartsWithF("authlib-injector:yggdrasil-server:")) args.Effects = DragDropEffects.Copy;
+            if (ReadDragText(args.Data) is { } text) {
+                if (AuthlibEndpoint.IsDragLink(text)) args.Effects = DragDropEffects.Copy;
                 else if (text.StartsWithF("file:///")) args.Effects = DragDropEffects.Copy;
             } else if (args.Data.GetDataPresent(DataFormats.FileDrop)) {
                 string[]? files = (string[]?)args.Data.GetData(DataFormats.FileDrop); if (files is not null && files.Length > 0) args.Effects = DragDropEffects.Link;
@@ -62,12 +65,12 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
     public void Drop(object sender, DragEventArgs args) {
         try {
             ShowWindowToTop();
-            if (args.Data.GetDataPresent(DataFormats.Text)) {
+            if (ReadDragText(args.Data) is { } text) {
                 try {
-                    string text = Conversions.ToString(args.Data.GetData(DataFormats.Text))!; Logger.Info($"接受文本拖拽：{text}");
-                    if (text.StartsWithF("authlib-injector:yggdrasil-server:")) {
+                    if (AuthlibEndpoint.IsDragLink(text)) {
                         args.Handled = true; args.Effects = DragDropEffects.Copy;
-                        Hint("请在账号页的外置登录中添加验证服务器。", LegacyMainHint.Red);
+                        if (AuthlibEndpoint.TryParseDragLink(text, out Uri server)) host.OpenExternalLogin?.Invoke(server.AbsoluteUri);
+                        else Hint("拖入的 Yggdrasil 卡片没有提供有效的 HTTPS 验证地址。", LegacyMainHint.Red);
                     } else if (text.StartsWithF("file:///")) {
                         string file = WebUtility.UrlDecode(text)!.Substring("file:///".Length).Replace("/", @"\"); args.Handled = true; args.Effects = DragDropEffects.Copy; FileDrag(new List<string> { file });
                     }
@@ -79,6 +82,13 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
             }
         } catch (Exception ex) { Logger.Error(ex, "接取拖拽事件失败"); }
     }
+
+    public void PreviewDrop(object sender, DragEventArgs args) {
+        // A text box would otherwise insert the card's protocol URL and consume the bubbling event.
+        try { if (AuthlibEndpoint.IsDragLink(ReadDragText(args.Data))) Drop(sender, args); }
+        catch (Exception error) { Logger.Warn(error, "无法读取拖入的验证服务器地址"); }
+    }
+
     public void FileDrag(IEnumerable<string> filePaths) => RunThread(() => {
         string file = filePaths.First(); Logger.Warn($"接受文件拖拽：{file}{(filePaths.Any() ? $" 等 {filePaths.Count()} 个文件" : "")}");
         if (DirectoryUtils.Exists(filePaths.First()) && !FileUtils.Exists(filePaths.First())) { Hint("请拖入一个文件，而非文件夹！", LegacyMainHint.Red); return; }

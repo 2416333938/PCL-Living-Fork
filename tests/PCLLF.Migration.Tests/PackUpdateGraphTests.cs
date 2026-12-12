@@ -18,7 +18,7 @@ internal static class PackUpdateGraphTests {
         yield return ("pack update unknown metadata requires explicit acknowledgement and keeps logical filenames", UnknownNeedsAcknowledgement);
         yield return ("pack update final graph excludes disabled files without enabling or deleting them", DisabledExcluded);
         yield return ("pack update can retain an author-removed dependency needed by a personal mod", RetainRemovedAuthorDependency);
-        yield return ("pack update provider alias ambiguity needs acknowledgement without deleting the personal provider", AliasNeedsAcknowledgement);
+        yield return ("pack update resolves Fabric aliases while preserving the personal provider", AliasPreservesPersonalProvider);
         yield return ("pack update final graph detects missing dependencies and explicit conflicts among new author files", AuthorCombinationErrors);
         yield return ("pack update final graph includes legacy Forge version-folder constraints and snapshots", LegacyVersionFolderConstraints);
         yield return ("pack update final graph loads only the target legacy version folder and marks unsupported scopes unknown", LegacyIncomingScope);
@@ -602,7 +602,7 @@ internal static class PackUpdateGraphTests {
             "Author removal did not preserve the disabled personal dependency outside author ownership.");
     }
 
-    private static void AliasNeedsAcknowledgement() {
+    private static void AliasPreservesPersonalProvider() {
         using Fixture f = new();
         FileSpec personal = f.Spec("mods/personal-alias.jar", "personal_extra", "1.0", provides: new JArray("author_library"));
         FileSpec author = f.Spec("mods/author-library.jar", "author_library", "2.0");
@@ -611,12 +611,10 @@ internal static class PackUpdateGraphTests {
         Require(!plan.Changes.Single(change => change.Incoming?.Relative == author.Relative).Conflict,
             "A provider alias was treated as a definite self-ID file collision.");
         var graph = f.Engine.CheckDependencies(plan);
-        Require(!graph.HasErrors && graph.HasUnknown, "Loader provider ambiguity lost its distinct unknown classification.");
-        Throws<IOException>(() => f.Engine.Commit(plan, f.Game, CancellationToken.None));
-        plan.AllowUnverifiedDependencies = true;
+        Require(!graph.HasErrors && !graph.HasUnknown, "The Fabric solver did not establish an installed alias option.");
         f.Engine.Commit(plan, f.Game, CancellationToken.None);
         Require(File.ReadAllBytes(f.Target(personal.Relative)).SequenceEqual(personal.Bytes) && File.Exists(f.Target(author.Relative)),
-            "Acknowledged alias ambiguity deleted or replaced the personal provider.");
+            "Resolving the runtime alias modified ownership or removed the personal provider.");
     }
 
     private static void AuthorCombinationErrors() {

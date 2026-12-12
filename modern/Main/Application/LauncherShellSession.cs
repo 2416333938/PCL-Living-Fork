@@ -42,10 +42,7 @@ internal static class LauncherShellSession
         SetMainWindow(window);
         window.Show();
         OnboardingBackend.RecordShellOpened(classicMode);
-        if (classicMode) {
-            Classic.SetActive(true);
-            ModMain.FrmStart?.Close(TimeSpan.FromMilliseconds(400));
-        }
+        if (classicMode) Classic.SetActive(true);
     }
 
     // The first start of this version asks which interface to open (once; see ShellStyleChooser). False when the
@@ -56,11 +53,6 @@ internal static class LauncherShellSession
             if (!ShellStyleChooser.IsPending) return true;
             // Earlier versions kept the style in Setup.ini: the prompt starts on that one.
             int current = ModBase.ReadIni("Setup", "UiShellStyle", "1") == "0" ? 0 : 1;
-            // The startup logo would sit on top of the prompt.
-            if (ModMain.FrmStart is { } splash) {
-                splash.Close(TimeSpan.Zero);
-                ModMain.FrmStart = null;
-            }
             ShellStyleChooser.AskOnce(current, out bool cancelled);
             if (cancelled) return false;
         } catch (Exception error) { Logger.Warn(error, "选择启动界面失败，按当前设置启动"); }
@@ -88,6 +80,7 @@ internal static class LauncherShellSession
         bool sourceHidden = false;
         bool pinnedResources = false;
         bool committed = false;
+        PCLCS.ShellMusicSnapshot music = null;
         try {
             if (previous is null || wasClassic == useClassic) return;
             string reason = wasClassic ? Classic.DescribeSwitchBlock(previous) : ((FormMain)previous).DescribeShellSwitchBlock();
@@ -101,6 +94,8 @@ internal static class LauncherShellSession
 
             var bounds = previous is FormMain workbench ? workbench.ShellSwitchBounds
                 : new Rect(previous.Left, previous.Top, previous.ActualWidth, previous.ActualHeight);
+            try { music = wasClassic ? Classic.CaptureShellAudio() : ModMusic.CaptureShellAudio(); }
+            catch (Exception error) { Logger.Warn(error, "记录切换前的音乐播放状态失败"); }
             sourcePaused = true;
             previous.IsHitTestVisible = false;
             // The other interface is built and loaded first, hidden in depth, so the hand-over has no blank pause. The
@@ -129,22 +124,26 @@ internal static class LauncherShellSession
             Settings.Set("UiShellStyle", useClassic ? 0 : 1); // the LF registry decides the interface of the next start
             bool startIntro = OnboardingBackend.RecordShellOpened(useClassic, switchedFromClassic: wasClassic);
             committed = true;
-            // The current interface sinks into depth (top layers first); then the new one rises out of it.
+            RestoreShellAudio(useClassic, music);
+            // The outer frame starts receding after the top layers (240–280 ms). Start the
+            // replacement there so both windows never wait for each other at zero opacity.
             sourceHidden = true;
-            try { await PlaySwitch(previous, wasClassic, entering: false); }
-            catch (Exception error) { Logger.Warn(error, "播放界面切换动画失败"); }
-            try { CloseForSwitch(previous); }
-            finally {
-                if (replacement is FormMain modernTarget) modernTarget.IsSizeSaveable = true;
-                RefreshSwitcher(replacement);
-                replacement.Activate();
+            try {
+                Task leaving = PlaySwitch(previous, wasClassic, entering: false);
+                if (!leaving.IsCompleted) await Task.WhenAny(leaving, Task.Delay(wasClassic ? 280 : 240));
+                await Task.WhenAll(leaving, PlaySwitch(replacement, useClassic, entering: true));
             }
-            try { await PlaySwitch(replacement, useClassic, entering: true); }
             catch (Exception error) {
                 Logger.Warn(error, "播放界面切换动画失败");
                 ResetSwitch(replacement, useClassic);
             }
-            finally { replacement.IsHitTestVisible = true; }
+            finally {
+                replacement.IsHitTestVisible = true;
+                CloseForSwitch(previous);
+                if (replacement is FormMain modernTarget) modernTarget.IsSizeSaveable = true;
+                RefreshSwitcher(replacement);
+                replacement.Activate();
+            }
             if (startIntro && replacement is FormMain modern) modern.ShowClassicSwitchIntroduction();
         } catch (Exception error) {
             Logger.Warn(error, "切换启动器界面失败");
@@ -162,6 +161,7 @@ internal static class LauncherShellSession
             if (previous is not null && sourcePaused) {
                 if (sourceHidden) ResetSwitch(previous, wasClassic);
                 SetActive(wasClassic, true);
+                RestoreShellAudio(wasClassic, music);
                 previous.IsHitTestVisible = sourceHitTestable;
                 previous.Activate();
             }
@@ -233,6 +233,15 @@ internal static class LauncherShellSession
             ModBase.IniClearCache("Setup");
             modern.RefreshShellSwitcher();
         } else Classic.RefreshSwitcher(window);
+    }
+
+    private static void RestoreShellAudio(bool classicMode, PCLCS.ShellMusicSnapshot music)
+    {
+        if (music is null) return;
+        try {
+            if (classicMode) Classic.RestoreShellAudio(music);
+            else ModMusic.RestoreShellAudio(music);
+        } catch (Exception error) { Logger.Warn(error, "恢复切换前的音乐播放状态失败"); }
     }
 
     private static void CloseForSwitch(Window window)

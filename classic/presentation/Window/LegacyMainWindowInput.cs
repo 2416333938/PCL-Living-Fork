@@ -6,8 +6,7 @@ using System.Windows;
 using System.Windows.Input;
 using MeloongCore;
 using MeloongCore.Extensions;
-using Microsoft.VisualBasic.CompilerServices;
-
+using PCLCS;
 using PCLCS.Startup;
 
 namespace PCLLF.Presentation.Windowing;
@@ -53,15 +52,18 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
         // LF's LEGACY_LINK clipboard-autojoin block returns unconditionally here (its revival TODO).
         // Keep it disabled in both builds rather than activating the unreachable legacy join code.
     }
+    private static string? DragText(IDataObject data) =>
+        (data.GetDataPresent(DataFormats.UnicodeText) ? data.GetData(DataFormats.UnicodeText) as string : null) ??
+        (data.GetDataPresent(DataFormats.Text) ? data.GetData(DataFormats.Text) as string : null);
+
     public void HandleDrag(object sender, DragEventArgs args, ref IDataObject? previousDragData, ref DragDropEffects previousDragEffects) {
         try {
             if (args.Handled && args.Effects != DragDropEffects.None) return;
             args.Handled = true;
             if (ReferenceEquals(args.Data, previousDragData)) { args.Effects = previousDragEffects; return; }
             args.Effects = DragDropEffects.None;
-            if (args.Data.GetDataPresent(DataFormats.Text)) {
-                string text = Conversions.ToString(args.Data.GetData(DataFormats.Text))!;
-                if (text.StartsWithF("authlib-injector:yggdrasil-server:")) args.Effects = DragDropEffects.Copy;
+            if (DragText(args.Data) is { } text) {
+                if (AuthlibEndpoint.IsDragLink(text)) args.Effects = DragDropEffects.Copy;
                 else if (text.StartsWithF("file:///")) args.Effects = DragDropEffects.Copy;
             } else if (args.Data.GetDataPresent(DataFormats.FileDrop)) {
                 string[]? files = (string[]?)args.Data.GetData(DataFormats.FileDrop); if (files is not null && files.Length > 0) args.Effects = DragDropEffects.Link;
@@ -72,14 +74,17 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
     public void Drop(object sender, DragEventArgs args) {
         try {
             ShowWindowToTop();
-            if (args.Data.GetDataPresent(DataFormats.Text)) {
+            if (DragText(args.Data) is { } text) {
                 try {
-                    string text = Conversions.ToString(args.Data.GetData(DataFormats.Text))!; Logger.Info($"接受文本拖拽：{text}");
-                    if (text.StartsWithF("authlib-injector:yggdrasil-server:")) {
+                    if (AuthlibEndpoint.IsDragLink(text)) {
                         args.Handled = true; args.Effects = DragDropEffects.Copy;
-                        if (host.UsesGlobalAccounts) { Hint("请在账号页的外置登录中添加验证服务器。", LegacyMainHint.Red); return; }
-                        string server = StringUtils.FormUrlUnescape(text.Substring("authlib-injector:yggdrasil-server:".Length)); Logger.Info($"Authlib 拖拽：{server}");
-                        if (!string.IsNullOrEmpty(host.ValidateHttp(server))) { Hint($"输入的 Authlib 验证服务器不符合网址格式（{server}）！", LegacyMainHint.Red); return; }
+                        if (host.UsesGlobalAccounts) {
+                            if (AuthlibEndpoint.TryParseDragLink(text, out Uri endpoint)) host.OpenExternalLogin?.Invoke(endpoint.AbsoluteUri);
+                            else Hint("拖入的 Yggdrasil 卡片没有提供有效的 HTTPS 验证地址。", LegacyMainHint.Red);
+                            return;
+                        }
+                        string server = StringUtils.FormUrlUnescape(text.Trim().Substring("authlib-injector:yggdrasil-server:".Length));
+                        if (!string.IsNullOrEmpty(host.ValidateHttp(server))) { Hint("输入的 Authlib 验证服务器不符合网址格式！", LegacyMainHint.Red); return; }
                         TInstance? target = IsPage(PageCurrent, LegacyMainPage.InstanceSetup) ? host.SettingsInstance() : host.SelectedInstance();
                         if (target is null) { Hint("请先下载游戏，再设置第三方登录！", LegacyMainHint.Red); return; }
                         if (server == "https://littleskin.cn/api/yggdrasil") {
@@ -104,6 +109,13 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
             }
         } catch (Exception ex) { Logger.Error(ex, "接取拖拽事件失败"); }
     }
+
+    public void PreviewDrop(object sender, DragEventArgs args) {
+        // A text box would otherwise insert the card's protocol URL and consume the bubbling event.
+        try { if (AuthlibEndpoint.IsDragLink(DragText(args.Data))) Drop(sender, args); }
+        catch (Exception error) { Logger.Warn(error, "无法读取拖入的验证服务器地址"); }
+    }
+
     public void FileDrag(IEnumerable<string> filePaths) => RunThread(() => {
         string file = filePaths.First(); Logger.Warn($"接受文件拖拽：{file}{(filePaths.Any() ? $" 等 {filePaths.Count()} 个文件" : "")}");
         if (DirectoryUtils.Exists(filePaths.First()) && !FileUtils.Exists(filePaths.First())) { Hint("请拖入一个文件，而非文件夹！", LegacyMainHint.Red); return; }

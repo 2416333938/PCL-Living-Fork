@@ -46,12 +46,15 @@ internal static class MessageDialogPlatform {
         Animations = () => ControlServices.Current.Animations,
         UpdateWidth = body => (body as ModLauncherUpdate.UpdatePromptView)?.PreferredWidth ?? (body as ReleaseNotesView)?.PreferredWidth ?? (body as ReleaseNotesPromptView)?.PreferredWidth,
         ModpackWidth = body => (body as ModpackDialogView)?.PreferredWidth ?? (body as MmcProjectionReviewView)?.PreferredWidth,
-        DependenciesWidth = body => (body as ModDependencyCheckView)?.PreferredWidth ?? (body as ModDownloadDependencyView)?.PreferredWidth,
+        DependenciesWidth = body => (body as ModDependencyCheckView)?.PreferredWidth ?? (body as ModDownloadDependencyView)?.PreferredWidth ??
+            (body as IClassicDialogBody)?.PreferredWidth,
         GraphWidth = body => (body as ModDependencyGraphView)?.PreferredWidth,
         ImpactsWidth = body => (body as ModDependencyImpactView)?.PreferredWidth,
         VersionSelection = VersionSelection, Radio = Radio
     };
     private static ModalSelectionPort VersionSelection(object body) {
+        if (body is IClassicDialogBody content)
+            return new(() => content.CanConfirm, handler => content.ConfirmationChanged += (_, _) => handler());
         if (body is MmcPlatformOriginInputView platformInput)
             return new(() => platformInput.CanConfirm, handler => platformInput.ConfirmationChanged += (_, _) => handler());
         if (body is MmcPlatformReleaseSelectView release)

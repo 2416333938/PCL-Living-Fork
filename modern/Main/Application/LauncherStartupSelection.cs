@@ -34,7 +34,8 @@ internal static class LauncherStartupSelection {
         if (pack is not null) InstallStartupPack(pack);
 
         folder = ModMinecraft.McFolderSelected;
-        string stored = ModBase.ReadIni(Path.Combine(folder, "PCL.ini"), "Version");
+        // The other frontend can have changed the persisted selection since our last window.
+        string? stored = PCLCS.LegacyBaseOperations.ReadIniFromDisk(Path.Combine(folder, "PCL.ini"), "Version");
         var instance = string.IsNullOrEmpty(stored) ? null : new McInstance(stored);
         if (instance is not null && PathUtils.IsParentOf(folder, instance.PathVersion) && instance.Check()) return instance;
 

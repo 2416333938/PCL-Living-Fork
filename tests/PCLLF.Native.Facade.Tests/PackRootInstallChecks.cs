@@ -31,6 +31,7 @@ internal static partial class PackRootInstallChecks
             OrdinaryInstallCleanupChecks.Run(environment.Data);
             Scenarios(retainedScope);
             ModrinthIsolation(retainedScope);
+            ResourceDetailsInstall(retainedScope);
             retainedScope.Finish();
             Check("producer-barrier", true);
             Check("actual-transport", retainedScope.TransportUsed);
@@ -107,24 +108,7 @@ internal static partial class PackRootInstallChecks
     private static void ModrinthIsolation(PackRootInstallChecksScope scope)
     {
         PackRootInstallChecksScope.InstallCase Pack(string name, bool? isolated, JArray files, bool pause = false, bool badSetup = false, string? fabric = null) =>
-            scope.Case(name, pauseAdmission: pause, contents: archive => {
-                void Add(string path, string content) {
-                    using var entry = archive.CreateEntry(path).Open();
-                    entry.Write(Encoding.UTF8.GetBytes(content));
-                }
-                var dependencies = new JObject { ["minecraft"] = "1.20.1" };
-                if (fabric is not null) dependencies["fabric-loader"] = fabric;
-                Add("modrinth.index.json", new JObject {
-                    ["formatVersion"] = 1, ["name"] = name,
-                    ["dependencies"] = dependencies, ["files"] = files
-                }.ToString());
-                if (isolated is bool enabled) {
-                    Add("overrides/PCL/Setup.ini", $"LivingExportVersionIsolation:{enabled}\r\nFixture:common\r\n");
-                    Add("client-overrides/PCL/Setup.ini", $"VersionArgumentIndieV2:{!enabled}\r\nFixture:client\r\n");
-                    Add("client-overrides/mods/priority.jar", "fixture client-layer priority");
-                }
-                if (badSetup) Add("overrides/PCL/Setup.ini/blocker.txt", "fixture directory prevents INI publication");
-            });
+            ModrinthPack(scope, name, isolated, files, pause, badSetup, fabric);
 
         using var modEntered = new ManualResetEventSlim();
         using var modRelease = new ManualResetEventSlim();
@@ -208,5 +192,149 @@ internal static partial class PackRootInstallChecks
         Native.Check(!occupied.MetadataEntered.IsSet && File.ReadAllText(sentinel) == "fixture competing owner" &&
             Directory.GetFileSystemEntries(occupied.Folder).Length == 1, "Losing the directory claim wrote or removed another owner's files.");
         Console.WriteLine("PASS Modrinth root installation: real parallel downloads, isolation/overlay order, default mode, write failure, cancellation and directory ownership.");
+    }
+
+    private static PackRootInstallChecksScope.InstallCase ModrinthPack(PackRootInstallChecksScope scope,
+        string name, bool? isolated, JArray files, bool pause = false, bool badSetup = false, string? fabric = null, string? gameFolder = null) =>
+        scope.Case(name, pauseAdmission: pause, contents: archive => {
+            void Add(string path, string content) {
+                using var entry = archive.CreateEntry(path).Open();
+                entry.Write(Encoding.UTF8.GetBytes(content));
+            }
+            var dependencies = new JObject { ["minecraft"] = "1.20.1" };
+            if (fabric is not null) dependencies["fabric-loader"] = fabric;
+            Add("modrinth.index.json", new JObject {
+                ["formatVersion"] = 1, ["name"] = name,
+                ["dependencies"] = dependencies, ["files"] = files
+            }.ToString());
+            if (isolated is bool enabled) {
+                Add("overrides/PCL/Setup.ini", $"LivingExportVersionIsolation:{enabled}\r\nFixture:common\r\n");
+                Add("client-overrides/PCL/Setup.ini", $"VersionArgumentIndieV2:{!enabled}\r\nFixture:client\r\n");
+                Add("client-overrides/mods/priority.jar", "fixture client-layer priority");
+            }
+            if (badSetup) Add("overrides/PCL/Setup.ini/blocker.txt", "fixture directory prevents INI publication");
+        }, gameFolder: gameFolder);
+
+    private static void ResourceDetailsInstall(PackRootInstallChecksScope scope)
+    {
+        string original = Path.Combine(scope.Root, "selected-before-download");
+        string switched = Path.Combine(scope.Root, "selected-during-download");
+        using var archiveEntered = new ManualResetEventSlim();
+        using var archiveRelease = new ManualResetEventSlim();
+        var pinned = ModrinthPack(scope, "Modrinth-From-Resource-Details", null, new JArray(), gameFolder: original);
+        scope.SelectFolder(original);
+        try {
+            var download = scope.StartFromResourceDetails(pinned, archiveEntered, archiveRelease);
+            try {
+                scope.Until(() => archiveEntered.IsSet, "resource details archive in flight before changing selected folder");
+                scope.SelectFolder(switched);
+            } finally { archiveRelease.Set(); }
+            var installer = WaitForInstaller(download);
+            scope.Until(() => installer.State is ModBase.LoadState.Finished or ModBase.LoadState.Failed,
+                "the Modrinth installation started by the resource details page");
+            Native.Check(installer.State == ModBase.LoadState.Finished, "Resource details could not install the downloaded Modrinth pack: " + installer.Error);
+            WaitForArchiveRemoval(download);
+            scope.Settle(installer);
+            Native.Check(!PathUtils.IsParentOf(pinned.Folder, download.Archive!) &&
+                File.Exists(Path.Combine(pinned.Folder, pinned.Name + ".json")) &&
+                File.ReadAllBytes(Path.Combine(original, Path.GetRelativePath(scope.Game, scope.LibraryFile))).SequenceEqual(scope.LibraryBytes) &&
+                File.ReadAllBytes(Path.Combine(original, Path.GetRelativePath(scope.Game, scope.AssetIndexFile))).SequenceEqual(scope.AssetIndexBytes) &&
+                File.ReadAllBytes(Path.Combine(original, Path.GetRelativePath(scope.Game, scope.AssetObjectFile))).SequenceEqual(scope.AssetBytes) &&
+                !Directory.EnumerateFileSystemEntries(switched).Any(),
+                "The download or installation used the alternate Minecraft root instead of the directory selected at confirmation.");
+        } finally { scope.SelectFolder(scope.Game); }
+
+        using var setupEntered = new ManualResetEventSlim();
+        using var setupRelease = new ManualResetEventSlim();
+        var canceled = ModrinthPack(scope, "Details-Canceled-Setup", true, new JArray());
+        var cancelDownload = scope.StartFromResourceDetails(canceled, setupEntered: setupEntered, setupRelease: setupRelease);
+        var canceledInstaller = WaitForInstaller(cancelDownload);
+        try {
+            scope.Until(() => setupEntered.IsSet, "real setup work running with the staged archive");
+            canceledInstaller.Cancel();
+            var activeSetup = scope.AllNodes(canceledInstaller).Single(task => task.Name == "应用整合包设置");
+            scope.Until(() => activeSetup.State == ModBase.LoadState.Canceled, "cancellation reached the live setup worker");
+            Native.Check(activeSetup.HasActiveWorkload == true && File.Exists(cancelDownload.Archive) && !cancelDownload.CleanupFinished,
+                "A canceled installer released its staged archive before the setup worker stopped.");
+        } finally { setupRelease.Set(); }
+        WaitForArchiveRemoval(cancelDownload);
+        scope.Until(() => !Directory.Exists(canceled.Folder), "rollback of the canceled detail-page install");
+        scope.Settle(canceledInstaller);
+        Native.Check(canceledInstaller.State == ModBase.LoadState.Canceled && !Directory.Exists(canceled.Folder),
+            "Canceling the detail-page install did not roll back its owned instance directory.");
+
+        var failed = ModrinthPack(scope, "Details-Failed-Setup", null, new JArray(), badSetup: true);
+        var failedDownload = scope.StartFromResourceDetails(failed);
+        var failedInstaller = WaitForInstaller(failedDownload);
+        scope.Until(() => failedInstaller.State == ModBase.LoadState.Failed, "detail-page Modrinth install failed to publish setup");
+        WaitForArchiveRemoval(failedDownload);
+        scope.Until(() => !Directory.Exists(failed.Folder), "rollback of the failed detail-page install");
+        scope.Settle(failedInstaller);
+        Native.Check(!Directory.Exists(failed.Folder), "A failed detail-page install did not roll back its owned instance directory.");
+
+        var malformed = scope.Case("Details-Malformed-Archive", contents: archive => {
+            using var index = archive.CreateEntry("modrinth.index.json").Open();
+            index.Write(Encoding.UTF8.GetBytes("{"));
+        });
+        var malformedDownload = scope.StartFromResourceDetails(malformed);
+        scope.Until(() => malformedDownload.Download.State == ModBase.LoadState.Failed, "the staged archive failed before installer creation");
+        WaitForArchiveRemoval(malformedDownload);
+        Native.Check(malformedDownload.Installer is null && !Directory.Exists(malformed.Folder),
+            "A malformed archive left a partial instance before the installer started.");
+
+        var curseForge = CurseForgePack("Details-CurseForge");
+        var curseForgeDownload = scope.StartFromResourceDetails(curseForge, platform: ResourcePlatforms.CurseForge);
+        var curseForgeInstaller = WaitForInstaller(curseForgeDownload);
+        scope.Until(() => curseForgeInstaller.State is ModBase.LoadState.Finished or ModBase.LoadState.Failed, "detail-page CurseForge install");
+        Native.Check(curseForgeInstaller.State == ModBase.LoadState.Finished, "CurseForge staged installation failed: " + curseForgeInstaller.Error);
+        WaitForArchiveRemoval(curseForgeDownload);
+        scope.Settle(curseForgeInstaller);
+        Native.Check(!PathUtils.IsParentOf(curseForge.Folder, curseForgeDownload.Archive!) &&
+            File.ReadAllText(Path.Combine(curseForge.Folder, "config", "fixture.txt")) == "fixture CurseForge override" &&
+            !File.Exists(Path.Combine(curseForge.Folder, ".pclignore")),
+            "CurseForge failed to publish the staged pack in its claimed instance directory.");
+
+        var competing = CurseForgePack("Details-CurseForge-Occupied", pauseAdmission: true);
+        var competingDownload = scope.StartFromResourceDetails(competing, platform: ResourcePlatforms.CurseForge);
+        var competingInstaller = WaitForInstaller(competingDownload);
+        string sentinel = Path.Combine(competing.Folder, "unrelated.txt");
+        try {
+            scope.AwaitAdmission(competing, competingInstaller, children: 5);
+            Native.Check(File.Exists(competingDownload.Archive), "The staged CurseForge archive vanished before its installer could read it.");
+            Directory.CreateDirectory(competing.Folder);
+            File.WriteAllText(sentinel, "fixture competing owner");
+        } finally { scope.ReleaseAdmission(competing); }
+        scope.Until(() => competingInstaller.State == ModBase.LoadState.Failed, "CurseForge refused the competing directory");
+        WaitForArchiveRemoval(competingDownload);
+        scope.Settle(competingInstaller);
+        Native.Check(File.ReadAllText(sentinel) == "fixture competing owner" &&
+            Directory.GetFileSystemEntries(competing.Folder).Length == 1 && !competing.MetadataEntered.IsSet,
+            "The staged CurseForge install modified or removed a directory owned by another operation.");
+
+        Console.WriteLine("PASS resource-detail pack install: pinned original game root with libraries/assets, quiescent archive cleanup, and staged CurseForge directory ownership.");
+
+        PackRootInstallChecksScope.InstallCase CurseForgePack(string name, bool pauseAdmission = false) => scope.Case(name, pauseAdmission: pauseAdmission, contents: archive => {
+            using (var manifest = archive.CreateEntry("manifest.json").Open())
+                manifest.Write(Encoding.UTF8.GetBytes(new JObject {
+                    ["manifestType"] = "minecraftModpack", ["manifestVersion"] = 1, ["name"] = name,
+                    ["version"] = "1.0", ["minecraft"] = new JObject { ["version"] = "1.20.1", ["modLoaders"] = new JArray() },
+                    ["files"] = new JArray(), ["overrides"] = "overrides"
+                }.ToString()));
+            using var file = archive.CreateEntry("overrides/config/fixture.txt").Open();
+            file.Write(Encoding.UTF8.GetBytes("fixture CurseForge override"));
+        });
+
+        ModLoader.LoaderCombo<string> WaitForInstaller(PackRootInstallChecksScope.ResourceDetailsInstall download)
+        {
+            scope.Until(() => download.Installer is not null || download.Download.State == ModBase.LoadState.Failed,
+                "resource details handoff to the installer");
+            return download.Installer ?? throw new InvalidOperationException("Resource details did not hand off its archive.", download.Download.Error);
+        }
+
+        void WaitForArchiveRemoval(PackRootInstallChecksScope.ResourceDetailsInstall download)
+        {
+            scope.Until(() => download.CleanupFinished, "quiescent cleanup of the resource details archive");
+            Native.Check(download.Archive is not null && !File.Exists(download.Archive), "A terminal resource details installer retained its staged archive.");
+        }
     }
 }

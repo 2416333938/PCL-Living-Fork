@@ -15,12 +15,18 @@ internal static class MmcConfigurationReader {
         "AutoCloseConsole", "ShowConsoleOnError", "JavaArchitecture", "JavaRealArchitecture", "JavaVersion",
         "JavaVendor", "JavaSignature", "lastLaunchTime", "totalTimePlayed", "ExportAuthor", "ExportName",
         "ExportOptionalFiles", "ExportSummary", "ExportVersion", "ManagedPack", "ManagedPackID", "ManagedPackName",
-        "ManagedPackType", "ManagedPackVersionID", "ManagedPackVersionName", "OverrideGameTime", "OverrideNativeWorkarounds"
+        "ManagedPackType", "ManagedPackVersionID", "ManagedPackVersionName", "ManagedPackURL", "uuid", "lastTimePlayed",
+        "OverrideGameTime", "CountGameTime", "RecordGameTime", "ShowGameTime", "OverrideNativeWorkarounds",
+        "UseNativeOpenAL", "CustomOpenALPath", "UseNativeGLFW", "CustomGLFWPath", "UseNativeSDL", "CustomSDLPath",
+        "UseLatestMinecraftVersion", "UseLatestMinecraftVersionType", "AutomaticJava", "IgnoreJavaCompatibility", "OverridePerformance",
+        "EnableFeralGamemode", "EnableMangoHud", "UseDiscreteGpu", "linkedInstances", "shortcuts", "Profiler"
     };
     private static readonly HashSet<string> BooleanKeys = new(StringComparer.Ordinal) {
         "OverrideJavaLocation", "OverrideJavaArgs", "OverrideMemory", "OverrideWindow", "LaunchMaximized",
         "JoinServerOnLaunch", "OverrideCommands", "OverrideLaunchCmd", "OverrideEnv", "OverrideConsole",
-        "ShowConsole", "AutoCloseConsole", "ShowConsoleOnError", "ManagedPack", "OverrideGameTime", "OverrideNativeWorkarounds"
+        "ShowConsole", "AutoCloseConsole", "ShowConsoleOnError", "ManagedPack", "OverrideGameTime", "OverrideNativeWorkarounds",
+        "CountGameTime", "RecordGameTime", "ShowGameTime", "UseNativeOpenAL", "UseNativeGLFW", "UseNativeSDL",
+        "UseLatestMinecraftVersion", "AutomaticJava", "IgnoreJavaCompatibility", "OverridePerformance", "EnableFeralGamemode", "EnableMangoHud", "UseDiscreteGpu"
     };
 
     internal static MmcConfiguration Parse(string? text, string source, List<MmcDiagnostic> diagnostics) {
@@ -114,8 +120,15 @@ internal static class MmcConfigurationReader {
                 throw MmcEnvironmentReader.EncodingError(source, "The Qt variant envelope has no verified decoder.");
             environmentOverride = MmcEnvironmentReader.Parse(environmentElements, source);
         }
-        foreach (string key in new[] { "OverrideGameTime", "OverrideNativeWorkarounds" })
+        // Prism persists inactive overrides too. Retain their scalar values but never turn
+        // them into LF settings, local paths, automatic updates or an external instance ID.
+        foreach (string key in new[] { "OverrideGameTime", "OverrideNativeWorkarounds", "OverridePerformance", "UseLatestMinecraftVersion" })
             if (ReadBool(values, key, source)) MmcPatchReader.Unsupported("cfg:" + key, source, true, diagnostics);
+        if (ReadBool(values, "OverrideJavaLocation", source) && ReadBool(values, "IgnoreJavaCompatibility", source))
+            MmcPatchReader.Unsupported("cfg:IgnoreJavaCompatibility", source, true, diagnostics);
+        foreach (string key in new[] { "linkedInstances", "shortcuts", "Profiler" })
+            if (values.TryGetValue(key, out string? data) && !string.IsNullOrWhiteSpace(data) && data != "[]")
+                MmcPatchReader.Unsupported("cfg:" + key, source, true, diagnostics);
         // Two capability groups have no equivalent here. The requirement is a real one, so the value is kept
         // exactly as read and the difference is reported; nothing is silently dropped and nothing is
         // re-expressed as a capability this launcher happens to have.

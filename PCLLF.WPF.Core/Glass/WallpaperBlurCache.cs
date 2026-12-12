@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
@@ -22,6 +24,7 @@ internal static class WallpaperBlurCache {
     private const long MaxPixels = 8_000_000;
     private const int MaxCachedEntries = 6;
     private static readonly ConditionalWeakTable<FrameworkElement, HostCache> Hosts = new();
+    private static readonly ConditionalWeakTable<FrameworkElement, FrameworkElement> CacheOwners = new();
     private static readonly ConditionalWeakTable<ImageSource, SourceStamp> SourceStamps = new();
     private static readonly ConditionalWeakTable<ImageSource, object> VideoFrames = new();
     private static readonly ImageSource EmptySource = EmptyImage();
@@ -34,6 +37,17 @@ internal static class WallpaperBlurCache {
 
     internal static void RegisterVideoFrame(ImageSource source) => VideoFrames.Add(source, new object());
     internal static bool IsVideoFrame(ImageSource source) => VideoFrames.TryGetValue(source, out _);
+
+    internal static void ShareHostCache(FrameworkElement host, FrameworkElement? owner) {
+        // A popup keeps its own sampling coordinates, but identical raster keys
+        // can reuse the same bounded cache as the original wallpaper host.
+        if (CacheOwners.TryGetValue(host, out var current) && ReferenceEquals(current, owner)) return;
+        CacheOwners.Remove(host);
+        if (owner is not null) CacheOwners.Add(host, owner);
+    }
+
+    private static FrameworkElement CacheOwner(FrameworkElement host) =>
+        CacheOwners.TryGetValue(host, out var owner) ? owner : host;
 
     internal static void RemoveSource(FrameworkElement host, ImageSource source) {
         host.Dispatcher.VerifyAccess();
@@ -50,7 +64,7 @@ internal static class WallpaperBlurCache {
         if (IsVideoFrame(source)) { frame = new(source, 0); return true; }
         if (!TryBuildKey(host, source, stretch, radius, out Key key)) { frame = Unblurred(source); return true; }
         if (radius == 0) { frame = Unblurred(source); return true; }
-        if (Hosts.TryGetValue(host, out HostCache? cache)) {
+        if (Hosts.TryGetValue(CacheOwner(host), out HostCache? cache)) {
             for (int index = 0; index < cache.Entries.Count; index++) {
                 Entry existing = cache.Entries[index];
                 if (!existing.Key.Matches(key)) continue;
@@ -71,7 +85,7 @@ internal static class WallpaperBlurCache {
 
         if (IsVideoFrame(source)) return new(source, 0);
         if (!TryBuildKey(host, source, stretch, radius, out Key key) || radius == 0) return Unblurred(source);
-        HostCache cache = Hosts.GetValue(host, static _ => new HostCache());
+        HostCache cache = Hosts.GetValue(CacheOwner(host), static _ => new HostCache());
         for (int index = 0; index < cache.Entries.Count; index++) {
             Entry existing = cache.Entries[index];
             if (!existing.Key.Matches(key)) continue;
@@ -256,6 +270,8 @@ internal static class WallpaperBlurCache {
             ulong half = (ulong)(kernel >> 1);
             int rowBytes = width * 4;
             int lastY = height - 1;
+            var rounding = Vector256.Create((int)half);
+            var reciprocal = Vector256.Create((uint)inv);
 
             for (int i = 0; i < rowBytes; i++) {
                 acc[i] = src[i] * (radius + 1);
@@ -271,7 +287,27 @@ internal static class WallpaperBlurCache {
                 byte* dstRow = dst + (long)y * rowBytes;
                 byte* topRow = src + (long)Math.Max(y - radius, 0) * rowBytes;
                 byte* botRow = src + (long)Math.Min(y + radius + 1, lastY) * rowBytes;
-                for (int i = 0; i < rowBytes; i++) {
+                int i = 0;
+                if (Avx2.IsSupported) {
+                    for (; i <= rowBytes - Vector256<int>.Count; i += Vector256<int>.Count) {
+                        var sums = Avx.LoadVector256(acc + i);
+                        var rounded = Avx2.Add(sums, rounding).AsUInt32();
+                        // AVX2 widens only even lanes for uint multiplication. Split the lanes
+                        // and take the high halves to keep the scalar rounding bit for bit.
+                        var even = Avx2.ShiftRightLogical(Avx2.Multiply(rounded, reciprocal), 32);
+                        var oddInputs = Avx2.ShiftRightLogical(rounded.AsUInt64(), 32).AsUInt32();
+                        var odd = Avx2.Multiply(oddInputs, reciprocal);
+                        var averages = Avx2.Blend(even.AsInt32(), odd.AsInt32(), 0b10101010);
+                        var words = Sse2.PackSignedSaturate(averages.GetLower(), averages.GetUpper());
+                        var bytes = Sse2.PackUnsignedSaturate(words, words);
+                        Unsafe.WriteUnaligned(dstRow + i, bytes.AsUInt64().ToScalar());
+
+                        var entering = Avx2.ConvertToVector256Int32(botRow + i);
+                        var leaving = Avx2.ConvertToVector256Int32(topRow + i);
+                        Avx.Store(acc + i, Avx2.Add(sums, Avx2.Subtract(entering, leaving)));
+                    }
+                }
+                for (; i < rowBytes; i++) {
                     int s = acc[i];
                     dstRow[i] = (byte)((((ulong)(uint)s + half) * inv) >> 32);
                     acc[i] = s + botRow[i] - topRow[i];

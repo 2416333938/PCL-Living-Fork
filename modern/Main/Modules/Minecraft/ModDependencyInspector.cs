@@ -55,7 +55,9 @@ namespace PCL
             VersionMismatch,
             Incompatible,
             Recommendation,
-            LoaderMismatch
+            LoaderMismatch,
+            DependencySelection,
+            LoadOrderCycle
         }
 
         internal class InspectionContext : InspectionCore.ContextData
@@ -155,6 +157,10 @@ namespace PCL
         {
             var context = InspectionCore.ContextForInstance(Instance, InstanceHost, JavaVersion);
             context.IgnoreJavaRequirements = true;
+            if (context.LoaderVersions.ContainsKey("fabricloader") && !context.LoaderVersions.ContainsKey("quilt_loader")) {
+                context.FabricDependencyOverridesPath = FabricDependencyOverrideFile.PathIn(Instance.PathIndie);
+                context.FabricDependencyOverridesContents = FabricDependencyOverrideFile.Read(context.FabricDependencyOverridesPath);
+            }
             return context;
         }
         internal static string FilePathKey(string FullPath)
@@ -190,10 +196,15 @@ namespace PCL
             }
             BuildReport(after, token);
 
-            static bool IsRequiredProblem(InspectionIssue issue) => issue.Requirement?.KindValue == ModDependencyKind.Required &&
+            static bool IsUpdateProblem(InspectionIssue issue) =>
+                issue.KindValue is ModDependencyIssueKind.DependencySelection or ModDependencyIssueKind.LoadOrderCycle ||
+                issue.IsError && issue.KindValue is ModDependencyIssueKind.LoaderMismatch or ModDependencyIssueKind.DuplicateId ||
+                issue.Requirement?.KindValue == ModDependencyKind.Incompatible && issue.KindValue == ModDependencyIssueKind.Incompatible ||
+                issue.Requirement?.KindValue is ModDependencyKind.Required or ModDependencyKind.Optional &&
                 issue.KindValue is ModDependencyIssueKind.MissingRequired or ModDependencyIssueKind.VersionMismatch;
-            var previous = before.Issues.Where(IsRequiredProblem).Select(issue => Key(issue, false)).ToHashSet();
-            return after.Issues.Where(issue => IsRequiredProblem(issue) && !previous.Contains(Key(issue, true)))
+            var previous = before.Issues.Where(IsUpdateProblem).ToLookup(issue => Key(issue, false));
+            return after.Issues.Where(issue => IsUpdateProblem(issue) &&
+                    !previous[Key(issue, true)].Any(old => old.IsError || !issue.IsError))
                 // With incomplete metadata, only surface a new requirement on
                 // an updated top-level mod. A partially read peer may provide it.
                 .Where(issue => issue.IsError || !issue.Owner.IsNested && originalByStagedPath.ContainsKey(FilePathKey(issue.Owner.RootPath)))
@@ -203,7 +214,7 @@ namespace PCL
             {
                 string path = FilePathKey(issue.Owner.RootPath);
                 if (staged && originalByStagedPath.TryGetValue(path, out string original)) path = original;
-                return (path.ToUpperInvariant(), issue.Owner.Id, issue.KindValue, issue.Requirement.Display);
+                return (path.ToUpperInvariant(), issue.Owner.Id, issue.KindValue, issue.Requirement?.Display ?? "");
             }
         }
 
@@ -268,15 +279,17 @@ namespace PCL
             var after = InspectionCore.InspectReplacementSet(modsFolder, context, replacements, token, out var unverified);
             var originalPath = replacements.ToDictionary(pair => FilePathKey(pair.Value), pair => FilePathKey(pair.Key),
                 StringComparer.OrdinalIgnoreCase);
-            var allowedIssues = before.Issues.Select(issue => IssueKey(issue, false)).ToHashSet();
-            var allowedUnknowns = before.Edges.Where(IsUnverified).Select(edge => EdgeKey(edge, false)).ToHashSet();
+            var replacedPaths = originalPath.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var allowedIssues = before.Issues.ToLookup(issue => IssueKey(issue, false));
+            var originalEdges = before.Edges.Where(edge => edge.Evaluated).ToLookup(edge => EdgeKey(edge, false));
             var allowedDuplicates = before.Issues.Where(issue => issue.KindValue == ModDependencyIssueKind.DuplicateId)
-                .ToDictionary(issue => issue.Owner.Id, issue => issue.RelatedMods.Select(mod => PathKey(mod, false)).ToHashSet(), StringComparer.Ordinal);
+                .ToLookup(issue => issue.Owner.Id, StringComparer.Ordinal);
             return after.Issues.Where(issue => issue.KindValue != ModDependencyIssueKind.Recommendation && IsNewIssue(issue))
-                .Select(issue => new ModUpdateDependencyFinding(issue.Message, issue.IsError))
-                .Concat(after.Edges.Where(edge => IsUnverified(edge) && !allowedUnknowns.Contains(EdgeKey(edge, true)))
-                    .Select(edge => new ModUpdateDependencyFinding(
-                        $"无法核对 {edge.Owner.Display} 的依赖或兼容性声明：{edge.Requirement.Display}", false)))
+                .Select(issue => new ModUpdateDependencyFinding(issue.Message, issue.IsError) {
+                    Advisory = !issue.IsError && (issue.Requirement?.KindValue == ModDependencyKind.Conflict ||
+                        issue.KindValue == ModDependencyIssueKind.DuplicateId)
+                })
+                .Concat(after.Edges.Where(IsUnverified).SelectMany(UnverifiedFinding))
                 .Concat(unverified.Select(message => new ModUpdateDependencyFinding(message, false)))
                 .Distinct().ToArray();
 
@@ -290,14 +303,40 @@ namespace PCL
             bool IsNewIssue(InspectionIssue issue)
             {
                 // Duplicate IDs have no stable first owner. Compare the full set of participating files.
-                if (issue.KindValue == ModDependencyIssueKind.DuplicateId)
-                    return !allowedDuplicates.TryGetValue(issue.Owner.Id, out var files) ||
-                        issue.RelatedMods.Any(mod => !files.Contains(PathKey(mod, true)));
-                return !allowedIssues.Contains(IssueKey(issue, true));
+                if (issue.KindValue == ModDependencyIssueKind.DuplicateId) {
+                    var files = issue.RelatedMods.Select(mod => PathKey(mod, true)).ToHashSet(StringComparer.Ordinal);
+                    return !allowedDuplicates[issue.Owner.Id].Any(old => (old.IsError || !issue.IsError) &&
+                        files.IsSubsetOf(old.RelatedMods.Select(mod => PathKey(mod, false))));
+                }
+                return !allowedIssues[IssueKey(issue, true)].Any(old => old.IsError || !issue.IsError);
             }
 
-            (string Path, string Id, ModDependencyIssueKind Kind, ModDependencyKind? Relation, string Requirement) IssueKey(InspectionIssue issue, bool staged) =>
-                (PathKey(issue.Owner, staged), issue.Owner.Id, issue.KindValue, issue.Requirement?.KindValue, issue.Requirement?.Display ?? "");
+            IEnumerable<ModUpdateDependencyFinding> UnverifiedFinding(DependencyEdge edge) {
+                var previous = originalEdges[EdgeKey(edge, true)];
+                bool updated = edge.Providers.Any(IsStaged) || previous.Any(old =>
+                    old.Providers.Any(provider => !provider.IsBuiltin && replacedPaths.Contains(FilePathKey(provider.RootPath))));
+                if (previous.Any(IsUnverified) && !updated) yield break;
+                string original = Providers(previous.SelectMany(old => old.Providers));
+                string proposed = Providers(edge.Providers);
+                string versions = original.Length == 0 && proposed.Length == 0 ? "" :
+                    $"\r\n当前提供者：{(original.Length == 0 ? "未识别" : original)}。更新后：{(proposed.Length == 0 ? "未识别" : proposed)}。";
+                yield return new($"无法核对 {edge.Owner.Display} 的依赖或兼容性声明：{edge.Requirement.Display}{versions}", false) {
+                    Advisory = edge.Requirement.KindValue == ModDependencyKind.Conflict
+                };
+
+                bool IsStaged(ModInfo mod) => !mod.IsBuiltin && originalPath.ContainsKey(FilePathKey(mod.RootPath));
+                static string Providers(IEnumerable<ModInfo> mods) => string.Join("、", mods
+                    .Select(mod => $"{mod.Id} {mod.Version ?? "未知版本"}").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+            }
+
+            (string Path, string Id, ModDependencyIssueKind Kind, ModDependencyKind? Relation, string Requirement, string Participants)
+                IssueKey(InspectionIssue issue, bool staged) {
+                bool graphIssue = issue.KindValue is ModDependencyIssueKind.DependencySelection or ModDependencyIssueKind.LoadOrderCycle;
+                return (graphIssue ? "" : PathKey(issue.Owner, staged), graphIssue ? "" : issue.Owner.Id,
+                    issue.KindValue, issue.Requirement?.KindValue, issue.Requirement?.Display ?? "",
+                    graphIssue ? string.Join("|", issue.RelatedMods.Select(mod => PathKey(mod, staged) + ":" + mod.Id)
+                        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) : "");
+            }
 
             (string Path, string Id, ModDependencyKind Kind, string Requirement) EdgeKey(DependencyEdge edge, bool staged) =>
                 (PathKey(edge.Owner, staged), edge.Owner.Id, edge.Requirement.KindValue, edge.Requirement.Display);
@@ -359,6 +398,9 @@ namespace PCL
         {
             return InspectionCore.ReadSingleArchive(FileName, Context, Token);
         }
+
+        internal static InspectionReport ReadArchiveDeclarations(Stream stream, string target, InspectionContext context, CancellationToken token) =>
+            InspectionCore.ReadArchiveDeclarations(stream, target, context, token);
         internal static InspectionReport ScanRaw(string ModsFolder, InspectionContext Context, CancellationToken Token, bool ForceFresh = false)
         {
             return InspectionCore.ScanRaw(ModsFolder, Context, Token, ForceFresh);

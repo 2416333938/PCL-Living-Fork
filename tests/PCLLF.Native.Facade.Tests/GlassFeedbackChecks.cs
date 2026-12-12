@@ -109,7 +109,7 @@ internal static class GlassFeedbackChecks
             ["LastUpdate"] = new DateTime(2025, 1, 1), ["Tags"] = new JArray()
         });
         Native.Property(typeof(ResourceProjectModelData), "WikiEntry").SetValue(project, null);
-        string notesPath = (string)Native.Field(typeof(ResourceNotes), "FilePath").GetValue(null)!;
+        string notesPath = ResourceNoteStore.LauncherWide.FilePath;
         Native.Check(Native.Full(notesPath).StartsWith(Native.Full(environment.Root) + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase), "The notes file is outside the isolated facade fixture.");
         Native.Check(ResourceNotes.Set(project, "111"), "Could not seed an isolated favorite note.");

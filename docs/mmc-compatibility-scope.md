@@ -30,7 +30,7 @@ cfg 不是完整的 QSettings 实现。未知 ConfigVersion、非支持分组、
 | 下载 | 支持声明 URL／绝对 URL、artifact／classifier 下载信息、摘要、大小；下载后测量并固定实际字节 |
 | `natives`、`${arch}`、`extract.exclude` | 按实际 Java 架构与位数选择，受限解压到 owned 视图；拒绝穿越、链接、冲突及超预算输出 |
 | `rules` | 固定 `prism-v1` 顺序与默认动作，按 `os.name`／平台 classifier 匹配；`os.arch`／`os.version` 保留但不应用，并给诊断；未知条件（如未注册的 `features`）拒绝 |
-| `logging` | 支持当前直接描述符的 `log4j2-xml` 文件、下载与 `${path}` 参数绑定，作为辅助制品；不声称接受任意 Mojang JSON 包装形状 |
+| `logging` | 支持直接描述符和仅含 `client` 的包装形式，两者按相同规则验证 `log4j2-xml` 文件、下载信息和 `${path}` 参数绑定 |
 | `compatibleJavaMajors` | 保留离散正整数候选，再与宿主硬约束过滤；缺失／空声明、声明无解、本机无适用 Java 分别处理 |
 | `compatibleJavaName` | 推荐运行时名称，不代替兼容候选，不按 GTNH 名称或 MC 版本硬编码选择 |
 | traits | 当前注册 `FirstThreadOnMacOS`、`texturepacks`、`no-texturepacks`；未知活动 trait 拒绝。首线程参数仅在对应 OS 生效 |

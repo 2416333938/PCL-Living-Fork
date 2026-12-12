@@ -152,7 +152,10 @@ public static class MmcLaunchPreferences {
     }
     private static MmcLaunchJavaPreference JavaPreference(MmcConfiguration configuration, IReadOnlyDictionary<string, string> ini, JObject json,
         IReadOnlyDictionary<string, string> global, MmcLaunchPreferenceMode mode) {
-        if (mode == MmcLaunchPreferenceMode.UsePackage) return new(mode, configuration.Values.GetValueOrDefault("JavaPath"), false);
+        if (mode == MmcLaunchPreferenceMode.UsePackage) {
+            bool automatic = Boolean(configuration.Values.GetValueOrDefault("AutomaticJava", "false"), "整合包自动选择 Java");
+            return new(mode, automatic ? null : configuration.Values.GetValueOrDefault("JavaPath"), false);
+        }
         // The current global selector orders Configs.JavaList; only an instance's
         // explicit Custom/forced mode may restrict selection to one executable.
         if (mode == MmcLaunchPreferenceMode.InheritGlobal) return new(mode, null, false);

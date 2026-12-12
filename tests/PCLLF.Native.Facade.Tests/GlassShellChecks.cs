@@ -14,6 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Runtime.InteropServices;
 using PCLLF.Wpf.Glass;
+using PCLLF.Wpf.Motion;
 
 namespace PCLLF.Native.Facade.Tests;
 
@@ -21,6 +22,37 @@ namespace PCLLF.Native.Facade.Tests;
 // are deliberately covered by their separate integration/material checks.
 internal static class GlassShellChecks
 {
+    internal static void SystemWallpaperPoll(FixtureEnvironment environment)
+    {
+        var schedule = new PCL.GlassSystemWallpaper.PollSchedule();
+        var viewport = new Rect(10, 20, 640, 480);
+        int polls = 0;
+        for (int second = 0; second < 60; second++) {
+            if (schedule.TryStart(viewport, second * 1000)) polls++;
+        }
+        Native.Check(polls == 12, "A stationary fallback should perform 12 reads in 60 one-second ticks, including when no picture was found.");
+        viewport.Offset(5, 0);
+        Native.Check(schedule.TryStart(viewport, 59001) && !schedule.TryStart(viewport, 59002) &&
+            schedule.TryStart(viewport, 59003, force: true), "Movement and forced refresh should bypass the idle polling interval.");
+
+        var reader = new PCL.GlassSystemWallpaper();
+        string path = Path.Combine(environment.Root, "system-wallpaper.bmp");
+        var snapshot = new PCL.GlassSystemWallpaper.Snapshot(path, viewport, viewport, PCL.GlassSystemWallpaper.WallpaperPosition.Fill, Colors.Black);
+        void WriteImage(int width) {
+            var bitmap = BitmapSource.Create(width, 1, 96, 96, PixelFormats.Bgra32, null, new byte[width * 4], width * 4);
+            var encoder = new BmpBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(path);
+            encoder.Save(stream);
+        }
+        WriteImage(1);
+        var first = reader.GetImage(snapshot);
+        Native.Check(first is not null && ReferenceEquals(reader.GetImage(snapshot), first), "An unchanged wallpaper should reuse the decoded bitmap.");
+        WriteImage(8);
+        Native.Check(reader.GetImage(snapshot)?.PixelSize.Width == 8, "Polling must discover replacement wallpaper at the same path.");
+        environment.AssertNoForbiddenIo();
+    }
+
     internal static void LowOpacityForegroundContrast(FixtureEnvironment environment)
     {
         var view = new GlassLauncherView { Width = 980, Height = 560 };
@@ -175,7 +207,11 @@ internal static class GlassShellChecks
         }
     }
 
-    internal static void Run(FixtureEnvironment environment)
+    internal static void Run(FixtureEnvironment environment) => Run(environment, startupOnly: false);
+
+    internal static void StartupRail(FixtureEnvironment environment) => Run(environment, startupOnly: true);
+
+    private static void Run(FixtureEnvironment environment, bool startupOnly)
     {
         VisualAssetChecks.VerifyChild(environment);
         Native.Check(typeof(GlassLauncherView).Assembly == Native.Main && Application.Current.Dispatcher.CheckAccess(),
@@ -185,12 +221,13 @@ internal static class GlassShellChecks
         ShutdownMode previousMode = app.ShutdownMode;
         int previousWindowCount = app.Windows.Count;
         Window? window = null;
+        GlassLauncherView? view = null;
         try
         {
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             // Window measures content against Win32's monitor/DPI max-track size. The component's
             // intended viewport must remain exact even on a smaller hosted service desktop.
-            var view = new GlassLauncherView { Width = 1120, Height = 720 };
+            view = new GlassLauncherView { Width = 1120, Height = 720 };
             var viewport = new Canvas { ClipToBounds = false };
             viewport.Children.Add(view);
             DrawingImage icon = Image();
@@ -210,17 +247,31 @@ internal static class GlassShellChecks
                 Left = -30000,
                 Top = -30000,
             };
+            if (startupOnly) {
+                // The initial instance can be ready before WPF has even created the window handle.
+                view.SetWallpaper(null!);
+                view.BeginSplash(skipIntro: true);
+                view.CompleteSplash();
+                Native.Check(view.HoldsBackdrop, "Early readiness removed the requested loading scene before Show.");
+            }
             window.Show();
+            if (startupOnly) CheckLoadingFrame(view, cold: true);
             VisualAssetChecks.Pump(() => view.IsLoaded && Math.Abs(view.ActualWidth - 1120) < 1 && Math.Abs(view.ActualHeight - 720) < 1,
                 "Actual glass shell did not load at its exact component viewport.");
             Flush(window);
             Console.WriteLine($"Glass shell component viewport: {view.ActualWidth}x{view.ActualHeight} DIP; native host: {window.ActualWidth}x{window.ActualHeight} DIP.");
+            if (startupOnly)
+            {
+                StartupSplash(window, view, icon);
+                return;
+            }
             ConstrainedHost(window, view);
 
             WorkbenchFrame(view);
             LeftwardRailExpansion(window, view, icon);
             RailMaterialIsolation(window, view, icon);
             DesktopMaterial(window, view, icon);
+            FarewellBackdrop(window, view);
             SystemWallpaperFallback(window, view);
             MusicPlaylistFrost(window, view, icon);
             AudioVisualization();
@@ -242,10 +293,12 @@ internal static class GlassShellChecks
             ContentHost(view, icon);
             GlassMotionChecks.Run(window, view, icon);
             StartupSplash(window, view, icon);
+            SwitchFrameColor(window, view, icon);
             environment.AssertNoForbiddenIo();
         }
         finally
         {
+            view?.Dispose();
             if (window != null)
             {
                 window.Content = null;
@@ -257,6 +310,33 @@ internal static class GlassShellChecks
         }
         Native.Check(app.Windows.Count == previousWindowCount, "Glass shell checks left an owned window open.");
         Console.WriteLine("PASS glass shell: genuine WPF workbench, two rounded surfaces and transparent gap, internal wallpaper, crisp layered pixel avatar, vertical navigation, three-pane single-instance launch pane, default/minimum layout and targets, events, snapshots/toggles, reversible options and accessible panels.");
+    }
+
+    private static void SwitchFrameColor(Window window, GlassLauncherView view, ImageSource icon)
+    {
+        if (SystemParameters.HighContrast) return;
+        view.SetState(State(icon, useDarkText: true));
+        view.SetWallpaper(null!);
+        Flush(window);
+        view.PrepareShellSwitchEnter();
+        try {
+            var body = Part<FrameworkElement>(view, "BodyFrame");
+            var depth = (double[])Native.Get(view, "_depth")!;
+            Array.Fill(depth, .35);
+            Native.Call(typeof(GlassLauncherView), "ApplyDepth", view);
+            Flush(window);
+            Point point = body.TranslatePoint(new Point(body.ActualWidth * .8, body.ActualHeight * .65), view);
+            var frame = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            frame.Render(view);
+            var pixel = new byte[4];
+            frame.CopyPixels(new Int32Rect((int)point.X, (int)point.Y, 1, 1), pixel, 4, 0);
+            Native.Check(pixel[3] > 0 && pixel[2] > pixel[3] * .65,
+                $"The light workbench turned black while switching: BGRA {string.Join(",", pixel)}.");
+            Console.WriteLine($"PASS rendered switch frame: BGRA {string.Join(",", pixel)}.");
+        } finally {
+            view.ResetShellSwitch();
+            Flush(window);
+        }
     }
 
     private static void VideoFrameContinuity(Window window)
@@ -346,6 +426,72 @@ internal static class GlassShellChecks
         Native.Check(sample[3] == 128, "Scaling the fallback image lost its transparency.");
     }
 
+    private static void CheckLoadingLogo(GlassLauncherView view, bool cold = false)
+    {
+        var logo = Part<Image>(view, "SplashLogo");
+        var scale = (ScaleTransform)logo.RenderTransform;
+        VisualAssetChecks.Pump(() => logo.IsVisible && logo.Opacity is > .32 and < .95 &&
+            scale.ScaleX is > .6 and < 1 && scale.ScaleY == scale.ScaleX, "logo scale and fade during direct loading");
+        Native.Check(view.IsSplashLoading && Part<FrameworkElement>(view, "WindowControlsSurface").Opacity == 1 &&
+            Part<FrameworkElement>(view, "NavigationSurface").RenderTransform.Value.IsIdentity,
+            "The loading logo animated the window controls or moved the rail.");
+        Console.WriteLine($"PASS loading logo mid-frame: scale={scale.ScaleX:F2}, opacity={logo.Opacity:F2}, performance={view.PerformanceMode}.");
+        if (cold && Environment.GetEnvironmentVariable("PCLLF_LOADER_PREVIEW") is { Length: > 0 } file) {
+            var frame = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            frame.Render(view);
+            VisualAssetChecks.Save(frame, Path.ChangeExtension(file, "fade.png"));
+        }
+    }
+
+    private static void CheckLoadingFrame(GlassLauncherView view, bool cold = false)
+    {
+        var loader = Part<BlockCurveLoader>(view, "SplashLoader");
+        if (!view.PerformanceMode) CheckLoadingLogo(view, cold);
+        var logo = Part<Image>(view, "SplashLogo");
+        VisualAssetChecks.Pump(() => view.IsSplashLoading && (double)Native.Get(view, "_splashTideShown")! > .32 &&
+            ((ScaleTransform)logo.RenderTransform).ScaleX == 1, "the settled loading logo with the rail filling");
+        var title = Part<TextBlock>(view, "SplashTitle");
+        Native.Check(logo.IsVisible && logo.Source is not null && logo.Opacity == 1 &&
+            ((ScaleTransform)logo.RenderTransform).ScaleX == 1 && title.IsVisible && title.Opacity == 1 &&
+            Part<TextBlock>(view, "SplashStage").IsVisible && Native.Get(view, "_splashTide") is FrameworkElement { IsVisible: true } &&
+            view.IsSplashLoading && loader.IsVisible && loader.IsActive &&
+            Part<FrameworkElement>(view, "WorkspaceContentLayer").Opacity == 0, "Startup hid the loader before presenting it.");
+        var frame = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        frame.Render(view);
+        Point origin = loader.TranslatePoint(default, view);
+        int width = (int)loader.ActualWidth, height = (int)loader.ActualHeight;
+        var pixels = new byte[width * height * 4];
+        frame.CopyPixels(new Int32Rect((int)origin.X, (int)origin.Y, width, height), pixels, width * 4, 0);
+        var ink = pixels.Where((_, index) => index % 4 == 1).ToArray();
+        Native.Check(ink.Max() - ink.Min() > 40, "The loader produced no visible contrast in the composed window.");
+        if (Environment.GetEnvironmentVariable("PCLLF_LOADER_PREVIEW") is { Length: > 0 } file) {
+            string preview = cold ? file : Path.ChangeExtension(file, view.PerformanceMode ? "performance.png" : "reentry.png");
+            VisualAssetChecks.Save(frame, preview);
+        }
+        var workspace = Part<FrameworkElement>(view, "WorkspaceContentLayer");
+        var scale = (ScaleTransform)logo.RenderTransform;
+        bool enlarged = false, overlapping = false;
+        void CheckExit(object? sender, EventArgs args) {
+            if (!view.IsSplashing || view.IsSplashLoading || !logo.IsVisible) return;
+            enlarged |= scale.ScaleX > 1.1 && scale.ScaleX == scale.ScaleY && logo.Opacity is > .35 and < .95;
+            if (overlapping || scale.ScaleX <= 1.3 || logo.Opacity is <= 0 or >= .35 || workspace.Opacity is <= 0 or >= 1) return;
+            overlapping = true;
+            Console.WriteLine($"PASS logo exit overlap: scale={scale.ScaleX:F2}, logo={logo.Opacity:F2}, workspace={workspace.Opacity:F2}, performance={view.PerformanceMode}.");
+            if (Environment.GetEnvironmentVariable("PCLLF_LOADER_PREVIEW") is { Length: > 0 } path && (cold || view.PerformanceMode)) {
+                var exit = new RenderTargetBitmap(frame.PixelWidth, frame.PixelHeight, 96, 96, PixelFormats.Pbgra32);
+                exit.Render(view);
+                VisualAssetChecks.Save(exit, Path.ChangeExtension(path, cold ? "exit.png" : "performance-exit.png"));
+            }
+        }
+        CompositionTarget.Rendering += CheckExit;
+        try { VisualAssetChecks.Pump(() => !view.IsSplashing, "loading-to-workspace crossfade", 4000); }
+        finally { CompositionTarget.Rendering -= CheckExit; }
+        Native.Check(enlarged && overlapping && workspace.Opacity == 1 && workspace.IsHitTestVisible,
+            "The loading logo did not enlarge and fade into the workspace.");
+        Native.Check(!loader.IsActive && Native.Get(view, "_splashTide") is null, "The loading scene remained after startup.");
+        Console.WriteLine("PASS skip-intro rendered the original logo, title, progress rail and loader before the ready workspace.");
+    }
+
     private static void StartupSplash(Window window, GlassLauncherView view, ImageSource icon)
     {
         if (!PCLLF.Wpf.Motion.MotionPreferences.AllowsAnimation) return;
@@ -365,15 +511,20 @@ internal static class GlassShellChecks
         EventHandler shown = (_, _) => Native.Call(preload, "MarkInterfaceShown", null);
         view.SplashFinished += shown;
         Task<bool> prompt = Task.Run(() => (bool)Native.Call(preload, "WaitForInterface", null)!);
-        bool depthBeforeReveal = false, crossfadeFrame = false;
+        bool depthBeforeReveal = false, crossfadeFrame = false, accountCrossfadeFrame = false;
         FrameworkElement brand = Part<FrameworkElement>(view, "SplashLogo");
         var scale = (ScaleTransform)brand.RenderTransform;
         FrameworkElement workspace = Part<FrameworkElement>(view, "WorkspaceContentLayer");
+        Grid? avatar = null;
+        BlockCurveLoader? accountLoader = null;
         EventHandler sampleHandoff = (_, _) =>
         {
             if (!view.IsSplashing) return;
             depthBeforeReveal |= scale.ScaleX > 1.10 && brand.Opacity is > .05 and < .98 && workspace.Opacity <= .01;
             crossfadeFrame |= scale.ScaleX > 1.25 && brand.Opacity < .35 && workspace.Opacity is > 0 and < 1;
+            accountCrossfadeFrame |= avatar is { Opacity: > .05 and < .95 } &&
+                accountLoader is { IsActive: true, IsVisible: true, Opacity: > .05 and < .95 } &&
+                Math.Abs(avatar.Opacity + accountLoader.Opacity - 1) < .001;
         };
         CompositionTarget.Rendering += sampleHandoff;
         try
@@ -388,6 +539,17 @@ internal static class GlassShellChecks
             Native.Check(!prompt.Wait(100) && !(bool)Native.Call(preload, "WaitForInterface", null)!,
                 "An automatic prompt passed the startup gate while the loading page was visible.");
             VisualAssetChecks.Pump(() => view.IsSplashLoading, "startup loader reaches the dark fallback surface", 7000);
+            var navigationSelection = Part<Border>(view, "NavSelection");
+            // Startup often applies a new account/instance snapshot and updates selection before revealing the buttons.
+            Native.Call(typeof(GlassLauncherView), "SetSelectedNavigation", view, true);
+            var launchButton = Part<Button>(view, "NavLaunch");
+            Native.Check(EffectiveOpacity(navigationSelection) <= .001 && EffectiveOpacity(launchButton) <= .001,
+                "A navigation selection refresh painted a rounded highlight over the startup rail's hidden buttons.");
+            avatar = Part<Grid>(view, "AccountAvatarContent");
+            accountLoader = Part<BlockCurveLoader>(view, "SplashAccountLoader");
+            Native.Check(accountLoader.IsActive && accountLoader.IsVisible && EffectiveOpacity(accountLoader) > .98 &&
+                EffectiveOpacity(avatar) <= .001,
+                "The account card did not show just the loading icon while startup was pending.");
             var loadingFrame = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth), (int)Math.Ceiling(view.ActualHeight),
                 96, 96, PixelFormats.Pbgra32);
             loadingFrame.Render(view);
@@ -433,6 +595,8 @@ internal static class GlassShellChecks
             CheckTheme(false);
             SetTheme(true);
             CheckTheme(true);
+            Native.Check(view.AccountAvatarSource == icon && avatar.Opacity == 0 && accountLoader.IsActive,
+                "Refreshing the account state exposed its avatar before the startup handoff.");
             view.SplashProgress = 1;
             view.CompleteSplash();
             VisualAssetChecks.Pump(() => !view.IsSplashing, "complete startup splash", 12000);
@@ -445,6 +609,51 @@ internal static class GlassShellChecks
                 "The first main page did not restore its themed surface fill.");
             Native.Check(ReferenceEquals(Part<GlassSurface>(view, "NavigationSurface").Background, view.FindResource("GlassChromeBrush")),
                 "The finished splash did not restore the normal rail palette.");
+            Native.Check(accountCrossfadeFrame && avatar.Opacity == 1 && accountLoader.Opacity == 0 &&
+                !accountLoader.IsActive && accountLoader.Visibility == Visibility.Collapsed,
+                "The account loader did not crossfade to the avatar and stop when startup finished.");
+            VisualAssetChecks.Pump(() => EffectiveOpacity(navigationSelection) > .98 && EffectiveOpacity(launchButton) > .98,
+                "reveal the launch selection with its navigation button");
+            Console.WriteLine("PASS startup rail selection and account loader crossfade.");
+            view.BeginSplash(skipIntro: true);
+            Native.Check(!view.PerformanceMode && view.IsSplashLoading && brand.IsVisible && brand.Opacity == 0 &&
+                Part<BlockCurveLoader>(view, "SplashLoader").IsActive && PCLLF.Wpf.Motion.MotionPreferences.AllowsAnimation,
+                "Skipping startup must keep the loader and leave routine motion enabled.");
+            view.CompleteSplash();
+            CheckLoadingFrame(view);
+            Native.Check(!view.IsSplashing && workspace.Opacity == 1 && !Part<BlockCurveLoader>(view, "SplashLoader").IsActive,
+                "Skipping startup left the workspace covered.");
+            try {
+                PCLLF.Wpf.Motion.MotionPreferences.Suppressed = true;
+                view.SetPerformanceMode(true);
+                view.SetState(State(icon, reduceMotion: true, useDarkText: true));
+                GlassMaterial.SetOpacityMultiplier(view, .405);
+                view.SetWallpaper(icon);
+                var side = Part<GlassSurface>(view, "SecondarySurface");
+                double alpha = ((SolidColorBrush)side.Background).Color.A / 255d * side.TintOpacity * GlassMaterial.GetOpacityMultiplier(side);
+                Native.Check(alpha > .55 && alpha < 1, "Light performance mode lost its readable semi-transparent sidebar.");
+                view.BeginSplash();
+                Native.Check(view.IsSplashLoading && !PCLLF.Wpf.Motion.MotionPreferences.AllowsAnimation &&
+                    brand.IsVisible && brand.Opacity == 0 && Part<FrameworkElement>(view, "SplashTitle").IsVisible &&
+                    Part<BlockCurveLoader>(view, "SplashLoader").IsActive && view.Opacity == 1,
+                    "Performance mode did not limit startup to the loader.");
+                view.SplashProgress = .5;
+                CheckLoadingLogo(view);
+                VisualAssetChecks.Observe(1050);
+                Native.Check(view.IsSplashLoading && Part<BlockCurveLoader>(view, "SplashLoader").IsActive,
+                    "The minimum interval ended startup before readiness.");
+                view.SplashProgress = 1;
+                view.CompleteSplash();
+                CheckLoadingFrame(view);
+                Native.Check(!view.IsSplashing && !Part<BlockCurveLoader>(view, "SplashLoader").IsActive,
+                    "Performance mode did not finish the loading transition.");
+                Console.WriteLine("PASS performance mode starts at the regular loading stage with light sidebar contrast.");
+            } finally {
+                PCLLF.Wpf.Motion.MotionPreferences.Suppressed = false;
+                view.ClearValue(GlassMaterial.OpacityMultiplierProperty);
+                view.SetPerformanceMode(false);
+                view.SetWallpaper(null!);
+            }
         }
         finally
         {
@@ -453,6 +662,15 @@ internal static class GlassShellChecks
             view.SplashFinished -= shown;
             slot.SetValue(null, previous);
             view.SetLeftExpansionAllowance(originalAllowance);
+        }
+
+        double EffectiveOpacity(UIElement part)
+        {
+            double opacity = 1;
+            for (DependencyObject? visual = part; visual is UIElement element && !ReferenceEquals(visual, view);
+                 visual = VisualTreeHelper.GetParent(visual))
+                opacity *= element.Opacity;
+            return opacity;
         }
     }
 
@@ -515,7 +733,18 @@ internal static class GlassShellChecks
         uint[] palette = { 0xFF000000, 0xFFFFFFFF, 0xFFFF00FF, 0xFF00FFFF };
         foreach (double scale in new[] { 1d, 1.25d, 1.5d, 1.75d })
         {
-            byte[] pixels = AvatarPixels(image, scale);
+            Native.Check(AvatarPixels(image, scale)[3] == 0, "The rounded account avatar painted its outside corner.");
+            // Test the complete pixel grid independently of antialiasing at the rounded clip.
+            var roundedClip = image.Clip;
+            byte[] pixels;
+            try {
+                image.Clip = null;
+                image.UpdateLayout();
+                pixels = AvatarPixels(image, scale);
+            } finally {
+                image.Clip = roundedClip;
+                image.UpdateLayout();
+            }
             int size = (int)(32 * scale), block = size / 8;
             for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
             {
@@ -596,9 +825,14 @@ internal static class GlassShellChecks
         Rect header = Bounds(Part<FrameworkElement>(view, "Header"), view);
         Rect body = Bounds(Part<FrameworkElement>(view, "BodyFrame"), view);
         Rect controls = Bounds(Part<FrameworkElement>(view, "WindowControlsSurface"), view);
-        Native.Check(regions.Count == 3 && Same(regions[0].Bounds, rail) && Same(regions[1].Bounds, body) && Same(regions[2].Bounds, controls) &&
-            regions[0].CornerRadius == 12 && regions[1].CornerRadius == 12 && regions[2].CornerRadius == 12,
-            "Painted surfaces and window shapes must share the exact rail/body/controls bounds and rounded corners.");
+        Rect card = Bounds(Part<FrameworkElement>(view, "AccountCardSurface"), view);
+        Native.Check(regions.Count == 4 && Same(regions[0].Bounds, rail) && Same(regions[1].Bounds, body) && Same(regions[2].Bounds, controls) &&
+            Same(regions[GlassLauncherView.AccountRegionIndex].Bounds, card) && regions.All(region => region.CornerRadius == 12),
+            "Painted surfaces and window shapes must share the exact rail/body/controls/account-card bounds and rounded corners.");
+        // The account is a separate square surface under the rail, divided from it by the body's 12px gap.
+        Native.Check(Math.Abs(card.Width - 64) < 1 && Math.Abs(card.Height - 64) < 1 && Math.Abs(card.Left - rail.Left) < .2 &&
+            Math.Abs(card.Right - rail.Right) < .2 && Math.Abs(card.Top - rail.Bottom - 12) < .2,
+            $"The collapsed account card is not a separate 64px square under the rail. rail={rail}; card={card}.");
         Rect logo = Bounds(Part<FrameworkElement>(view, "AppLogoImage"), view);
         Rect account = Bounds(Part<FrameworkElement>(view, "AccountButton"), view);
         DpiScale dpi = VisualTreeHelper.GetDpi(view);
@@ -611,11 +845,11 @@ internal static class GlassShellChecks
             Math.Abs(controls.Right - view.ActualWidth) < .2 && !Rect.Intersect(controls, body).IsEmpty &&
             logo.Width == 32 && logo.Top < 64 &&
             // The workspace keeps the same 10px inset at the bottom (the bottom-right music dock stands proud of it).
-            Math.Abs((view.ActualHeight - body.Bottom - 10) * dpi.DpiScaleY) <= 1.01 && Math.Abs(rail.Bottom - body.Bottom) < .2 &&
+            Math.Abs((view.ActualHeight - body.Bottom - 10) * dpi.DpiScaleY) <= 1.01 && Math.Abs(card.Bottom - body.Bottom) < .2 &&
             account.Bottom > frame.Bottom - 26 && account.Top > frame.Bottom - 74 &&
             view.FindName("WallpaperButton") is null,
             $"The 12px transparent gap, 10px staggered controls capsule, 10px bottom inset, top app logo or bottom login avatar is misplaced, or a floating wallpaper entry returned (it belongs to settings). frame={frame}; rail={rail}; body={body}; controls={controls}; logo={logo}; account={account}.");
-        double[] avatarInsets = { (account.Left - rail.Left) * dpi.DpiScaleX, (rail.Right - account.Right) * dpi.DpiScaleX, (rail.Bottom - account.Bottom) * dpi.DpiScaleY };
+        double[] avatarInsets = { (account.Left - card.Left) * dpi.DpiScaleX, (card.Right - account.Right) * dpi.DpiScaleX, (card.Bottom - account.Bottom) * dpi.DpiScaleY };
         double[] logoInsets = { (logo.Left - rail.Left) * dpi.DpiScaleX, (rail.Right - logo.Right) * dpi.DpiScaleX, (logo.Top - rail.Top) * dpi.DpiScaleY };
         Native.Check(avatarInsets.Max() - avatarInsets.Min() <= 1.01 && logoInsets.Max() - logoInsets.Min() <= 1.01,
             "Rail avatar/logo outer padding differs by more than one device pixel: avatar=" + string.Join(",", avatarInsets) + "; logo=" + string.Join(",", logoInsets));
@@ -686,12 +920,19 @@ internal static class GlassShellChecks
                 Math.Abs(expandedRail.Width - GlassLauncherView.RailExpandedWidth) < .2,
                 $"Rail did not expand strictly leftward while keeping BodyFrame fixed. collapsedRail={collapsedRail}; expandedRail={expandedRail}; collapsedBody={collapsedBody}; expandedBody={expandedBody}.");
             Native.Check(Part<TextBlock>(view, "RailBrandText").Text == "PCL-LF", "Expanded rail brand wordmark did not display PCL-LF.");
-            foreach (string labelName in new[] { "RailBrandText", "NavLaunchText", "NavDownloadText", "NavFavoritesText", "NavSettingsText", "NavOtherText", "RailToggleText", "AccountNameText" })
+            foreach (string labelName in new[] { "RailBrandText", "NavLaunchText", "NavDownloadText", "NavFavoritesText", "NavSettingsText", "NavOtherText", "RailToggleText" })
             {
                 var label = Part<TextBlock>(view, labelName);
                 Native.Check(label.Visibility == Visibility.Visible && label.Opacity > .99 && Contains(expandedRail, Bounds(label, view)),
                     "Expanded rail label missing or outside rail bounds: " + labelName);
             }
+            // Expanded, the separate account card opens with the rail: as wide, still under it, and tall enough for the profile.
+            Rect accountCard = Bounds(Part<FrameworkElement>(view, "AccountCardSurface"), view);
+            var accountName = Part<TextBlock>(view, "AccountNameText");
+            Native.Check(Math.Abs(accountCard.Width - expandedRail.Width) < .2 && Math.Abs(accountCard.Left - expandedRail.Left) < .2 &&
+                accountCard.Height > 100 && accountCard.Top >= expandedRail.Bottom + 11.8 && accountName.Visibility == Visibility.Visible &&
+                accountName.Opacity > .99 && Contains(accountCard, Bounds(accountName, view)),
+                $"The account card did not open with the expanded rail. rail={expandedRail}; card={accountCard}.");
             Click(toggle);
             Flush(window);
             Rect retractedRail = Bounds(Part<FrameworkElement>(view, "NavigationSurface"), view);
@@ -722,6 +963,72 @@ internal static class GlassShellChecks
             VisualAssetChecks.Pump(() => Math.Abs(view.ActualWidth - 1120) < 1, "Restore 1120 viewport");
             Flush(window);
         }
+    }
+
+    private sealed class RailLayoutProbe : FrameworkElement
+    {
+        public int Measures, Arranges;
+        protected override Size MeasureOverride(Size availableSize) { Measures++; return new Size(); }
+        protected override Size ArrangeOverride(Size finalSize) { Arranges++; return finalSize; }
+    }
+
+    internal static void RailLayout(FixtureEnvironment environment)
+    {
+        VisualAssetChecks.VerifyChild(environment);
+        var view = new GlassLauncherView { Width = 1100, Height = 650 };
+        var window = new Window { Content = view, SizeToContent = SizeToContent.WidthAndHeight,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Left = -30000, Top = -30000,
+            ShowInTaskbar = false, ShowActivated = false };
+        try {
+            double allowance = GlassLauncherView.RailExpandDelta + GlassLauncherView.RailOvershootHeadroom;
+            view.SetLeftExpansionAllowance(allowance);
+            view.SetState(State(Image()));
+            view.SetWallpaper(Image());
+            var rail = Part<Grid>(view, "NavigationRailContent");
+            var probe = new RailLayoutProbe { IsHitTestVisible = false };
+            rail.Children.Add(probe);
+            window.Show();
+            Flush(window);
+            Rect initial = view.GetSurfaceRegions()[0].Bounds;
+            var apply = Native.Method(typeof(GlassLauncherView), "ApplyRailExpansion");
+            probe.Measures = probe.Arranges = 0;
+            int updates = 0;
+            view.RegionsChanged += (_, _) => updates++;
+            long allocated = GC.GetAllocatedBytesForCurrentThread();
+            for (int direction = 0; direction < 2; direction++) {
+                Native.Set(view, "_railExpanded", direction == 0);
+                for (int frame = 1; frame <= 20; frame++) {
+                    double progress = direction == 0 ? frame / 20d : 1 - frame / 20d;
+                    apply.Invoke(view, [progress]);
+                    window.UpdateLayout();
+                    Rect visible = view.GetSurfaceRegions()[0].Bounds;
+                    Native.Check(Math.Abs(visible.Width - (64 + 104 * progress)) <= 1 && Math.Abs(visible.Right - initial.Right) <= 1,
+                        "Rail presentation did not keep its right edge and intermediate spring width.");
+                    var blur = view.GetDesktopBackdropRegions()[0].Bounds;
+                    Native.Check(Same(visible, blur), "The desktop frost diverged from the visible rail.");
+                    var button = Part<Button>(view, "NavLaunch");
+                    var buttonBounds = Bounds(button, view);
+                    static bool InButton(IInputElement? hit, Button target) {
+                        for (var item = hit as DependencyObject; item is Visual; item = VisualTreeHelper.GetParent(item))
+                            if (ReferenceEquals(item, target)) return true;
+                        return false;
+                    }
+                    double y = buttonBounds.Y + buttonBounds.Height / 2;
+                    Native.Check(InButton(view.InputHitTest(new Point(visible.X + 28, y)), button) &&
+                        !InButton(view.InputHitTest(new Point(visible.X - 3, y)), button) &&
+                        !InButton(view.InputHitTest(new Point(visible.Right + 3, y)), button),
+                        "A clipped rail button did not follow its painted position.");
+                }
+            }
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            Console.WriteLine($"Rail layout probe, 40 expansion/collapse frames: Measure={probe.Measures}, Arrange={probe.Arranges}, region updates={updates}, UI thread allocated={bytes} bytes");
+            Native.Check(updates == 40, "Each sampled rail frame should publish exactly one final set of regions.");
+            Native.Check(probe.Measures <= 4 && probe.Arranges <= 4, "The rail content was laid out throughout its animation.");
+        } finally {
+            view.Dispose();
+            window.Close();
+        }
+        environment.AssertNoForbiddenIo();
     }
 
     internal static void CheckChromeTargets(GlassLauncherView view, bool includeWindowOverlays = false)
@@ -920,10 +1227,14 @@ internal static class GlassShellChecks
         foreach (string name in new[] { "选择实例", "最小化窗口", "关闭窗口" }) Target(Button(view, name), width);
         Click(Part<Button>(view, "ExpandButton"));
         VisualAssetChecks.Pump(() => Part<FrameworkElement>(view, "AuxiliaryCards").IsHitTestVisible, "Startup options");
+        Flush(window);
+        launch = Bounds(Part<FrameworkElement>(view, "LaunchButton"), view);
         Rect options = Bounds(Part<FrameworkElement>(view, "AuxiliaryCards"), view);
         Native.Check(Contains(frame, options) && options.Left >= pane.Left - 1 && options.Right <= pane.Right + 1 && options.Top < 140,
             "Header plus did not reveal options near the top inside the home pane: " + options + " pane " + pane + " frame " + frame);
-        NoOverlap(launch, options, "Startup options cover the primary launch action.");
+        NoOverlap(launch, options, $"Startup options cover the primary launch action at {width}: {launch} vs {options}.");
+        Rect movedProfile = Bounds(Part<FrameworkElement>(view, "PrimaryCard"), view);
+        NoOverlap(movedProfile, options, $"Startup options cover the instance at {width}: {movedProfile} vs {options}.");
         NoOverlap(Bounds(Part<FrameworkElement>(view, "DependencyCard"), view), Bounds(Part<FrameworkElement>(view, "RecentWorldCard"), view), "Startup cards overlap.");
         Click(Part<Button>(view, "ExpandButton"));
         VisualAssetChecks.Pump(() => Part<FrameworkElement>(view, "AuxiliaryCards").Visibility == Visibility.Hidden, "Close startup options");
@@ -959,7 +1270,10 @@ internal static class GlassShellChecks
                 Point controlsOverhangPoint = new(controls.Right - 4, controls.Top + controls.Height / 2);
                 Point bodyCornerOutsideArc = new(body.Right - 2, body.Top + 2);
                 byte[] railPixel = Pixel(railPoint), bodyPixel = Pixel(bodyPoint), overhangPixel = Pixel(controlsOverhangPoint);
-                Native.Check(view.GetDesktopBackdropRegions().Count == 3, "The default material no longer covers all three painted surfaces.");
+                Rect account = Bounds(Part<FrameworkElement>(view, "AccountCardSurface"), view);
+                var desktopRegions = view.GetDesktopBackdropRegions();
+                Native.Check(desktopRegions.Count == 4 && Same(desktopRegions[GlassLauncherView.AccountRegionIndex].Bounds, account),
+                    "The default material must cover the rail, workspace, caption controls and account card.");
                 bool transparent = (bool)Native.Property(typeof(GlassSurface), "CanUseTransparency").GetValue(Part<GlassSurface>(view, "ApplicationBackdrop"))!;
                 if (transparent && railPixel[3] > bodyPixel[3] + 1)
                     failures.Add($"rail is more opaque than the body (darkText={darkText}, alpha={railPixel[3]}/{bodyPixel[3]})");
@@ -973,7 +1287,8 @@ internal static class GlassShellChecks
                 var backdropRegions = view.GetDesktopBackdropRegions();
                 Native.Check(GlassMaterial.GetWallpaperSource(Part<GlassSurface>(view, "NavigationSurface")) is null &&
                     GlassMaterial.GetDesktopBackdropEnabled(Part<GlassSurface>(view, "NavigationSurface")) && !GlassMaterial.GetDesktopBackdropEnabled(Part<FrameworkElement>(view, "BodyFrame")) &&
-                    backdropRegions.Count == 2 && Same(backdropRegions[0].Bounds, rail) && Same(backdropRegions[1].Bounds, controls),
+                    backdropRegions.Count == 3 && Same(backdropRegions[0].Bounds, rail) && Same(backdropRegions[1].Bounds, controls) &&
+                    Same(backdropRegions[2].Bounds, account),
                     "Wallpaper mode disabled rail/controls Acrylic or kept native sampling under the wallpaper panel.");
                 view.SetWallpaper(Pattern(true)); Flush(window);
                 byte[] secondRail = Pixel(railPoint), secondBody = Pixel(bodyPoint), secondOverhang = Pixel(controlsOverhangPoint), secondCorner = Pixel(bodyCornerOutsideArc);
@@ -1115,6 +1430,89 @@ internal static class GlassShellChecks
         }
     }
 
+    private static void FarewellBackdrop(Window window, GlassLauncherView view)
+    {
+        if (!MotionPreferences.AllowsAnimation) return;
+        view.SetWallpaper(null!);
+        Flush(window);
+        bool forceEmpty = false;
+        bool desktopEnabled = GlassMaterial.GetDesktopBackdropEnabled(window);
+        GlassMaterial.SetDesktopBackdropEnabled(window, true);
+        using var backdrop = GlassWindowBackdrop.Attach(window, new GlassBackdropOptions {
+            ManageWindowRegion = false, EnableExperimentalWin10Backdrop = true,
+            RegionsForClientSize = size => forceEmpty ? [] : view.GetDesktopBackdropRegions(size)
+        });
+        void UpdateRegions(object? sender, EventArgs args) => backdrop.SetRegions(view.GetDesktopBackdropRegions());
+        view.RegionsChanged += UpdateRegions;
+        try {
+            UpdateRegions(null, EventArgs.Empty);
+            VisualAssetChecks.Pump(() => backdrop.Status != GlassBackdropStatus.Recovering,
+                "the native close fixture's desktop backdrop");
+            var initial = view.GetDesktopBackdropRegions();
+            Native.Check(initial.Count >= 3, "The close fixture has no starting backdrop.");
+            if (backdrop.HasDesktopBackdrop) {
+                // Native window notifications can precede the WPF region update.
+                nint handle = backdrop.NativeBackdropHandle;
+                Native.Check(handle != 0 && IsWindowVisible(handle), "The close fixture did not show the native frost.");
+                forceEmpty = true;
+                backdrop.SetPresence(.99);
+                Native.Check(!IsWindowVisible(handle), "An empty frame reused stale native frost regions.");
+                forceEmpty = false;
+                backdrop.SetPresence(1);
+            }
+            bool completed = false;
+            Native.Check(view.BeginFarewell(() => {
+                Native.Check(view.GetDesktopBackdropRegions().Count == 0 && view.SurfaceClip.Bounds.IsEmpty,
+                    "The window closed before its frosted surfaces disappeared.");
+                Native.Check(backdrop.NativeBackdropHandle == 0 || !IsWindowVisible(backdrop.NativeBackdropHandle),
+                    "The native frosted companion was still visible when closing completed.");
+                completed = true;
+            }), "The loaded workbench could not play the close animation.");
+            void Advance(double controls, double body, double rail) {
+                ((SpringMotion)Native.Get(view, "_byeControls")!).Snap(controls);
+                ((SpringMotion)Native.Get(view, "_byeBody")!).Snap(body);
+                ((SpringMotion)Native.Get(view, "_byeRail")!).Snap(rail);
+                Native.Call(typeof(GlassLauncherView), "ApplyFarewell", view);
+            }
+            Advance(.7, .7, .65);
+            var frame = view.GetDesktopBackdropRegions();
+            var body = Part<FrameworkElement>(view, "BodyFrame");
+            var bodyOpacity = Part<FrameworkElement>(view, "BodyContentRoot").Opacity;
+            var rail = Part<FrameworkElement>(view, "NavigationSurface");
+            var railClip = (RectangleGeometry)rail.Clip;
+            var controls = Part<FrameworkElement>(view, "WindowControlsSurface");
+            Native.Check(frame.Count >= 3 && frame[1].Bounds.Width < initial[1].Bounds.Width &&
+                Same(frame[1].Bounds, body.TransformToAncestor(view).TransformBounds(body.Clip.Bounds)) &&
+                Math.Abs(frame[1].Opacity - bodyOpacity) < .001 && bodyOpacity < .99,
+                "The closing body did not shrink and fade its frost with the WPF surface.");
+            Native.Check(Same(frame[0].Bounds, rail.TransformToAncestor(view).TransformBounds(railClip.Rect)) &&
+                Math.Abs(frame[0].CornerRadius - railClip.RadiusX * ((ScaleTransform)rail.RenderTransform).ScaleX) < .001 &&
+                Math.Abs(frame[0].Opacity - rail.Opacity) < .001,
+                "The closing rail's frost detached from its scaled shape.");
+            Native.Check(Same(frame[2].Bounds, Bounds(controls, view)) &&
+                Math.Abs(frame[2].Opacity - controls.Opacity) < .001 &&
+                frame[2].CornerRadius < initial[2].CornerRadius,
+                "The window buttons kept their original frosted geometry while closing.");
+            Advance(1, 1, .99);
+            Native.Check(view.GetDesktopBackdropRegions().Count == 1 && !completed,
+                "The side rail should remain the last visible surface during close.");
+            Advance(1, 1, 1);
+            VisualAssetChecks.Pump(() => completed, "the workbench close animation to finish");
+            Console.WriteLine($"PASS close frost geometry, fade and final hide ({backdrop.Backend}).");
+        }
+        finally {
+            view.RegionsChanged -= UpdateRegions;
+            view.CancelFarewell();
+            GlassMaterial.SetDesktopBackdropEnabled(window, desktopEnabled);
+            view.SetWallpaper(Image());
+            Flush(window);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint hwnd);
+
     private static void SystemWallpaperFallback(Window window, GlassLauncherView view)
     {
         foreach (GlassBackdropStatus status in Enum.GetValues<GlassBackdropStatus>()) {
@@ -1244,12 +1642,16 @@ internal static class GlassShellChecks
         nint main = new System.Windows.Interop.WindowInteropHelper(window).Handle;
         nint material = backdrop.NativeBackdropHandle;
         var resizeFlags = new List<uint>();
+        var resizeSizes = new List<Size>();
         SubclassProc observe = (hwnd, message, wParam, lParam, _, _) =>
         {
             if (message == 0x0047 && lParam != 0)
             {
                 var position = Marshal.PtrToStructure<WindowPosition>(lParam);
-                if ((position.Flags & 0x0001) == 0) resizeFlags.Add(position.Flags);
+                if ((position.Flags & 0x0001) == 0) {
+                    resizeFlags.Add(position.Flags);
+                    resizeSizes.Add(new Size(position.Width, position.Height));
+                }
             }
             return DefSubclassProc(hwnd, message, wParam, lParam);
         };
@@ -1304,6 +1706,36 @@ internal static class GlassShellChecks
             }
             CheckRailMotion(true, [.25, .70, 1.05]);
             CheckRailMotion(false, [.75, .40, .10]);
+            // Exercise the actual spring, including both idle endpoints, using the
+            // workbench's persistent left inset. Changing the HWND size can flash.
+            if (MotionPreferences.AllowsAnimation) {
+                void FollowRail(object? sender, EventArgs args) =>
+                    backdrop.SetRegions(view.GetDesktopBackdropRegions(), reserveLeftInset: true);
+                FollowRail(null, EventArgs.Empty);
+                Native.Check(GetWindowRect(material, out ClientRect resting), "Missing resting backdrop bounds.");
+                resizeFlags.Clear();
+                resizeSizes.Clear();
+                view.RegionsChanged += FollowRail;
+                try {
+                    foreach (bool expand in new[] { true, false }) {
+                        view.SetRailExpanded(expand);
+                        VisualAssetChecks.Pump(() => !view.IsRailAnimating, "finish the live rail spring");
+                        Flush(window);
+                        Native.Check(GetClientRect(main, out ClientRect client), "Failed to read actual client bounds.");
+                        var painted = view.GetDesktopBackdropRegions(new Size(client.Right / dpi.DpiScaleX, client.Bottom / dpi.DpiScaleY));
+                        var applied = (GlassWindowRegion[])Native.Get(host, "_regions")!;
+                        Native.Check(GetWindowRect(material, out ClientRect current) && current.Left == resting.Left &&
+                            current.Right == resting.Right && resizeFlags.Count == 0 && Same(painted[0].Bounds, applied[0].Bounds) &&
+                            Same(painted[2].Bounds, applied[2].Bounds),
+                            $"Rail expand={expand}, host={resting.Left}..{resting.Right} -> {current.Left}..{current.Right}, resizes={string.Join(" -> ", resizeSizes)}, " +
+                            $"rail={painted[0].Bounds} vs {applied[0].Bounds}, card={painted[2].Bounds} vs {applied[2].Bounds}.");
+                    }
+                    Console.WriteLine("PASS live rail expansion and collapse: zero native backdrop resizes.");
+                } finally {
+                    view.RegionsChanged -= FollowRail;
+                    backdrop.SetRegions(view.GetDesktopBackdropRegions());
+                }
+            }
             foreach (int delta in new[] { -100, 0 })
             {
                 resizeFlags.Clear();
@@ -1324,7 +1756,7 @@ internal static class GlassShellChecks
                 var actual = (GlassWindowRegion[])Native.Get(host, "_regions")!;
                 double widthDelta = primary.Right / dpi.DpiScaleX - view.ActualWidth;
                 double heightDelta = primary.Bottom / dpi.DpiScaleY - view.ActualHeight;
-                Native.Check(actual.Length == 2 &&
+                Native.Check(actual.Length == 3 && Math.Abs(actual[2].Bounds.Bottom - (arranged[2].Bounds.Bottom + heightDelta)) < 1 &&
                     Math.Abs(actual[0].Bounds.Bottom - (arranged[0].Bounds.Bottom + heightDelta)) < 1 &&
                     Math.Abs(actual[1].Bounds.Right - (arranged[1].Bounds.Right + widthDelta)) < 1,
                     "The wallpaper-mode rail or caption frost kept its old composition clip while the window resized.");
@@ -1487,7 +1919,7 @@ internal static class GlassShellChecks
             var dockChrome = (GlassSurface)Native.Property(dock.GetType(), "Chrome").GetValue(dock)!;
             var listChrome = (GlassSurface)Native.Property(card.GetType(), "Chrome").GetValue(card)!;
             Native.Check(ReferenceEquals(PresentationSource.FromVisual(card), PresentationSource.FromVisual(view)) &&
-                Math.Abs(card.ActualWidth - dock.ActualWidth) < 1 && view.GetSurfaceRegions().Count == 5 &&
+                Math.Abs(card.ActualWidth - dock.ActualWidth) < 1 && view.GetSurfaceRegions().Count == 6 &&
                 listChrome.TintOpacity == dockChrome.TintOpacity && listChrome.CornerRadius == dockChrome.CornerRadius,
                 "The playlist is not an aligned surface with the same chrome inside the main window.");
             if (dockChrome.IsTransparencyActive) CheckPlaylistScene(window, view, card);
@@ -1718,11 +2150,11 @@ internal static class GlassShellChecks
         var clip = view.SurfaceClip as GeometryGroup;
         var regions = view.GetSurfaceRegions();
         Native.Check(ReferenceEquals(image.Source, wallpaper) && image.IsVisible && !image.IsHitTestVisible &&
-            clip != null && clip.Children.Count == 3 && clip.Children.Cast<RectangleGeometry>().Select((shape, index) =>
+            clip != null && clip.Children.Count == 4 && clip.Children.Cast<RectangleGeometry>().Select((shape, index) =>
                 Same(shape.Rect, regions[index].Bounds) && shape.RadiusX == regions[index].CornerRadius && shape.RadiusY == regions[index].CornerRadius).All(value => value) &&
             image.Clip is null && Part<Border>(view, "MainSurface").Clip is null &&
             ReferenceEquals(Part<Border>(view, "MainSurface").OpacityMask, view.SurfaceOpacityMask),
-            "The custom wallpaper clip must match all three rounded surfaces and preserve their transparent gaps.");
+            "The custom wallpaper clip must match all four rounded surfaces and preserve their transparent gaps.");
         var wallpaperPixels = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth), (int)Math.Ceiling(view.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         wallpaperPixels.Render(view);
         CheckSurfacePixels(view, wallpaperPixels, "launcher wallpaper");
@@ -1735,7 +2167,7 @@ internal static class GlassShellChecks
         Rect pane = Bounds(Part<FrameworkElement>(view, "SecondarySurface"), view);
         Native.Check(Contains(pane, row) && row.Height > row.Width && row.Left < header.Left,
             "Context navigation is not the shared vertical secondary pane at " + width);
-        Native.Check(view.GetSurfaceRegions().Count == 3, "Context navigation changed the three workspace window shapes.");
+        Native.Check(view.GetSurfaceRegions().Count == 4, "Context navigation changed the four workspace window shapes.");
         view.SetSidebar(Array.Empty<GlassSidebarItem>());
         view.SetState(State(wallpaper));
         Flush(window);
@@ -1845,8 +2277,18 @@ internal static class GlassShellChecks
         Click(Part<Button>(view, "ExpandButton"));
         Click(Part<Button>(view, "RecentWorldButton"));
         Click(Part<Button>(view, "ExpandButton"));
-        view.SetState(State(image, launching: true)); Click(Part<Button>(view, "LaunchButton"));
+        view.SetState(State(image, launching: true));
+        var launchButton = Part<Button>(view, "LaunchButton");
+        var fill = (LinearGradientBrush)launchButton.Background;
+        Native.Call(typeof(GlassLauncherView), "UpdateLaunchProgress", view, .73, "正在检查资源文件");
+        Native.Check(ReferenceEquals(fill, launchButton.Background) && fill.GradientStops[1].Offset == .73 &&
+            fill.GradientStops[2].Offset == .73 && Part<TextBlock>(view, "LaunchStatusText").Text == "正在检查资源文件",
+            "Updating launch progress rebuilt the button fill or lost the current step.");
+        Click(launchButton);
         view.SetState(State(image, back: true)); Click(Button(view, "返回上一页"));
+        Native.Call(typeof(GlassLauncherView), "UpdateLaunchProgress", view, .9, "迟到的进度");
+        Native.Check(!ReferenceEquals(fill, launchButton.Background) && Part<TextBlock>(view, "LaunchStatusText").Text != "迟到的进度",
+            "A queued launch refresh overwrote the page after cancellation.");
         foreach (string name in new[] { "start", "cancel", "select", "settings", "minimize", "close", "world", "back" })
             Native.Check(calls.GetValueOrDefault(name) == 1, "Actual shell action was lost or duplicated: " + name);
         view.SetState(State(image));

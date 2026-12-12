@@ -336,7 +336,8 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
     public PackDependencyGraphResult CheckDependencies(TPlan plan, CancellationToken token = default) {
         token.ThrowIfCancellationRequested();
         var files = FinalModFiles(plan, token).Select(file => file.Path).ToList();
-        PackDependencyGraphResult result = PackDependencyGraph.Check(files, plan.Package!.Minecraft, plan.Package.Loaders, token);
+        PackDependencyGraphResult result = PackDependencyGraph.Check(files, plan.Package!.Minecraft, plan.Package.Loaders, token,
+            fabricOverrides: FinalFabricOverrides(plan, token), protectPackRootIds: true);
         foreach (TChange change in PlanChanges(plan).Where(change => change.ApplyAuthor && ModFile(change.DestinationRelative) &&
             EnabledModFile(change.DestinationRelative) && !LoadedModPath(plan.Package!, change.DestinationRelative))) {
             string[] parts = change.DestinationRelative.Split('/');

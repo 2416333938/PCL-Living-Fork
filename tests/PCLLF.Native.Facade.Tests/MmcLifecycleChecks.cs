@@ -183,8 +183,36 @@ internal static class MmcLifecycleChecks {
             Boolean=(_,_)=>true,Integer=(_,_)=>0,RefreshSettings=()=>{},Error=(error,_)=>throw new IOException("Controlled settings reload failed.",error)
         };
         var settingsView=new InstanceSettingsView<Grid,Grid>{Isolation=isolation,Login=new ComboBox(),NideControls=[null!],SetLoginLast=_=>{}};
-        var settings=new InstanceSettingsController<ModMinecraft.McInstance,ModMinecraft.McInstance.McInstanceState,ModMinecraft.McInstanceCardType,Grid,Grid>(settingsView,settingsHost,null!);
-        settings.Reload();
+        bool first=false, detached=false;
+        int ticks=0, validators=0;
+        var worker=new MeloongCore.RedoableWorker<PCLCS.Java>(()=>null!);
+        settingsHost.JavaWorker=()=>worker;
+        settingsHost.ApplyVisibility=()=>{};
+        settingsHost.AddAnimation=_=>{};
+        settingsView.ScrollHome=()=>{};
+        settingsView.LoadedFirst=()=>first;
+        settingsView.SetLoadedFirst=value=>first=value;
+        settingsView.SetJavaRangeValidator=_=>validators++;
+        var ram=new InstanceRamDisplayController(new InstanceRamDisplayView {Game=new TextBlock(),Used=new TextBlock()},
+            new InstanceRamDisplayHost {Active=()=>{Native.Check(!detached,"Detached settings queried their former window."); ticks++; return false;}});
+        var settings=new InstanceSettingsController<ModMinecraft.McInstance,ModMinecraft.McInstance.McInstanceState,ModMinecraft.McInstanceCardType,Grid,Grid>(settingsView,settingsHost,ram);
+        settings.Loaded();
+        var timer=(System.Windows.Threading.DispatcherTimer)Native.Get(settings,"ramTimer")!;
+        timer.Interval=TimeSpan.FromMilliseconds(25);
+        VisualAssetChecks.Pump(()=>ticks>=2,"instance memory refresh");
+        settings.Unloaded();
+        settings.ReleaseJavaBindings();
+        detached=true;
+        int beforeUnload=ticks;
+        VisualAssetChecks.Observe(90);
+        Native.Check(ticks==beforeUnload && !timer.IsEnabled && Native.Get(settings,"subscribedWorker") is null,"Settings retained a timer or Java subscription.");
+        detached=false;
+        settings.Loaded();
+        VisualAssetChecks.Pump(()=>ticks>=beforeUnload+2,"resuming instance memory refresh");
+        Native.Check(ReferenceEquals(Native.Get(settings,"ramTimer"),timer) && validators==1,"Reload duplicated the timer or Java validator.");
+        settings.Unloaded();
+        settings.ReleaseJavaBindings();
+        Console.WriteLine("PASS instance settings unload/reload: inactive timer, detached Java events and a single resumed timer.");
         Native.Check(!isolation.IsEnabled && isolation.ToolTip is string text && text.Contains("MMC",StringComparison.Ordinal) && ToolTipService.GetShowOnDisabled(isolation),"Disabled MMC isolation control lost its visible refusal reason.");
         settings.IsolationChanged(isolation,new SelectionChangedEventArgs(System.Windows.Controls.Primitives.Selector.SelectionChangedEvent,new object[]{isolation.Items[0]},new object[]{isolation.Items[1]}));
         settings.Reset(); Native.Check(alerts==5 && writes==0,"MMC UI reached name/script/delete/isolation/reset mutation delegates.");

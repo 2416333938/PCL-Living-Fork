@@ -17,15 +17,16 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
         JObject json;
         try { json = (JObject)archive.GetEntry(archiveBaseFolder + "modpack.json")!.Open().ReadString(Encoding.UTF8).DeserializeJson()!; }
         catch (Exception error) { throw new Exception("HMCL 整合包安装信息存在问题", error); }
-        string instanceName = SelectName((string?)(json["name"] ?? new JValue("")))!;
-        string versionFolder = Path.Combine(host.MinecraftFolder(), "versions", instanceName) + "\\";
+        string minecraftFolder = host.MinecraftFolder();
+        string instanceName = SelectName((string?)(json["name"] ?? new JValue("")), minecraftFolder)!;
+        string versionFolder = Path.Combine(minecraftFolder, "versions", instanceName) + "\\";
         string installTemp = host.RequestTempFolder();
         List<TLoader> installLoaders = new() { host.TextIntTask("解压整合包文件", task => {
             ExtractModpackFiles(installTemp, fileAddress, task.Cancellation(), task.ProgressProvider(0.6));
             CopyOverrideDirectory(installTemp + archiveBaseFolder + "minecraft", versionFolder, null!);
         }, new MinecraftDownloadLoaderSettings { ProgressWeight = ExtractWeight(fileAddress), Block = false }) };
         if (json["gameVersion"] is null) throw new Exception("该 HMCL 整合包未提供游戏版本信息，无法安装！");
-        List<TLoader> mergeLoaders = host.InstallGame(instanceName, versionFolder, new McComponents(json["gameVersion"]!.ToString(), new Dictionary<ModLoaders, string>()));
+        List<TLoader> mergeLoaders = host.InstallGame(instanceName, versionFolder, new McComponents(json["gameVersion"]!.ToString(), new Dictionary<ModLoaders, string>()), minecraftFolder);
         return Start("HMCL 整合包安装：" + instanceName + " ", new List<TLoader> { PackCombo(installLoaders), GameCombo(mergeLoaders) }, versionFolder);
     }
     public TLoader InstallPackMCBBS(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null) {
@@ -34,8 +35,9 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             ZipArchiveEntry entry = (archive.GetEntry(archiveBaseFolder + "mcbbs.packmeta") ?? archive.GetEntry(archiveBaseFolder + "manifest.json"))!;
             json = (JObject)entry.Open().ReadString(Encoding.UTF8).DeserializeJson()!;
         } catch (Exception error) { throw new Exception("MCBBS 整合包安装信息存在问题", error); }
-        if (instanceName is null) instanceName = SelectName((string?)(json["name"] ?? new JValue("")));
-        string versionFolder = Path.Combine(host.MinecraftFolder(), "versions", instanceName!) + "\\";
+        string minecraftFolder = host.MinecraftFolder();
+        if (instanceName is null) instanceName = SelectName((string?)(json["name"] ?? new JValue("")), minecraftFolder);
+        string versionFolder = Path.Combine(minecraftFolder, "versions", instanceName!) + "\\";
         string installTemp = host.RequestTempFolder(), setupFile = versionFolder + "PCL\\Setup.ini";
         List<TLoader> installLoaders = new() { host.TextIntTask("解压整合包文件", task => {
             ExtractModpackFiles(installTemp, fileAddress, task.Cancellation(), task.ProgressProvider(0.6));
@@ -65,7 +67,7 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             if (entry is null) throw new Exception("OptiFine 列表中没有整合包所需的 OptiFine " + addons["optifine"] + "（Minecraft " + addons["game"] + "）");
             optiFineEntry = JObject.FromObject(entry);
         }
-        List<TLoader> mergeLoaders = host.InstallGame(instanceName!, versionFolder, new McComponents(addons["game"], versions, optiFineEntry));
+        List<TLoader> mergeLoaders = host.InstallGame(instanceName!, versionFolder, new McComponents(addons["game"], versions, optiFineEntry), minecraftFolder);
         return Start("MCBBS 整合包安装：" + instanceName + " ", new List<TLoader> { PackCombo(installLoaders), GameCombo(mergeLoaders) }, versionFolder);
     }
     public TLoader InstallPackLauncherPack(string fileAddress, ZipArchive archive, string archiveBaseFolder) {

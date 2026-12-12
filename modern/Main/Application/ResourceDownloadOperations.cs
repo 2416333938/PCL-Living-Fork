@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #nullable enable
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using MeloongCore.Wpf;
@@ -12,7 +11,7 @@ namespace PCL;
 
 internal static class ResourceDownloadOperations
 {
-    internal static readonly Dictionary<ResourceTypes, string> CachedFolders = new();
+    internal static readonly ResourceDownloadFolderHistory CachedFolders = ResourceDownloadFolderHistory.LauncherWide;
     internal static readonly ResourceDescriptionTranslation Descriptions = new();
 
     internal static ResourceDetailDownloadHost<ModLoader.LoaderBase, ModNet.NetFile, ResourceVersion, McInstance> CreateHost() => new() {
@@ -23,6 +22,7 @@ internal static class ResourceDownloadOperations
         },
         CachedFolders = CachedFolders,
         MinecraftFolder = () => ModMinecraft.McFolderSelected,
+        RequestTempFolder = () => ModMain.RequestTaskTempFolder(),
         SelectedInstance = () => ModMinecraft.McInstanceSelected,
         Instances = () => ModMinecraft.McInstanceList.Values.SelectMany(instances => instances),
         InstanceListFinished = () => ModMinecraft.McInstanceListLoader.State == ModBase.LoadState.Finished,
@@ -43,12 +43,15 @@ internal static class ResourceDownloadOperations
         NetFile = (version, target, reason, gameVersion, loaders) => version.ToNetFile(target,
             (ResourceVersion.DownloadReason)reason, gameVersion, loaders),
         InstallMod = ModDownloadInstaller.Start,
-        InstallPack = (target, name, logo, source) => ModModpack.ModpackInstall(target, name, logo, source),
+        ConfirmCompatibility = text => ModMain.MyMsgBox(text, "资源版本兼容性", "继续下载", "取消", IsWarn: true) == 1,
+        DownloadPackArchive = ModDownloadLib.DownloadPackArchive,
+        InstallPack = (target, name, logo, source, folder, created) => ModModpack.ModpackInstall(target, name, logo, source, folder, true, created),
+        CancelPackInstall = loader => loader.Cancel(),
+        ReleasePackArchive = (archive, installer) => ModDownloadLib.ReleasePackArchiveAsync(archive, installer),
         MapDownloadFolder = MapDownloadInstaller.GetDownloadFolder,
         InstallMap = MapDownloadInstaller.Install,
         InterruptOnCancel = (loader, value) => ((ModLoader.LoaderTask<int, string>)loader).InterruptOnCancel = value,
         StateHint = ModDownloadLib.LoaderStateChangedHintOnly,
-        ClearFailedFolder = loader => ModDownloadLib.McInstallFailedClearFolder(loader),
         Hint = (text, kind) => ModMain.Hint(text, kind == 1 ? ModMain.HintType.Red : kind == 2 ? ModMain.HintType.Green : ModMain.HintType.Blue),
         SaveFile = (name, folder, extension, description) => Dialogs.SaveFile("选择保存位置", name, folder, new[] { (extension, description) }),
         Explorer = target => ModBase.OpenExplorer(target),

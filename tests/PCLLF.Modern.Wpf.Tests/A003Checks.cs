@@ -41,11 +41,11 @@ internal static class A003Checks {
         internal LegacyMainWindowHost<FakeStack, object, FakeAnim> Build() => new() {
             // Old SystemUpdateLogPrompt=false must never be consulted as a gate.
             ReadBoolean = key => false,
-            ReadString = key => {
+            ReadString = _ => "0|1|2|3|4",
+            IsUpdateLogSuppressed = () => !LegacyUpdateLogPrompt.ShouldShow(_ => {
                 if (ThrowOnRead) throw new InvalidOperationException("synthetic read failure");
-                return key == LegacyUpdateLogPrompt.Key ? Dismissed : "0|1|2|3|4";
-            },
-            UpdateLogIdentity = () => Identity,
+                return Dismissed;
+            }, Identity),
             ShowReleaseNotes = (automatic, _) => { Notices.Add(automatic); return true; },
             NewThread = (work, name, priority) => Threads.Add(work),
             CheckUpdates = noticeClosed => UpdateChecks.Add(noticeClosed),

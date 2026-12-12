@@ -84,8 +84,15 @@
             </local:GlassSettingGroup>
 
             <local:GlassSettingGroup x:Name="GroupCommunity" Title="社区资源">
-                <local:GlassSettingItem Title="下载 Mod 时检查前置" Description="下载前列出缺失的必需前置及兼容版本，确认后一起安装。启动前的依赖检查使用独立设置。">
+                <local:GlassSettingItem Title="下载前检查 Mod 兼容性" Description="将候选 Mod 与目标实例中已启用的 Mod 一起核对，并跳过冲突项。关闭后仍核对游戏版本和加载器。">
+                    <CheckBox Style="{DynamicResource GlassPresentationSwitch}" x:Name="CheckModDownloadCompatibility" local:SettingService.Key="ToolDownloadModCompatibility" />
+                </local:GlassSettingItem>
+                <local:GlassSettingItem Title="下载 Mod 时检查前置" Description="下载前检查缺失的必需前置及兼容版本。启动前的依赖检查使用独立设置。">
                     <CheckBox Style="{DynamicResource GlassPresentationSwitch}" x:Name="CheckModDownloadDependencies" local:SettingService.Key="ToolDownloadModDependencies" />
+                </local:GlassSettingItem>
+                <local:GlassSettingItem Title="自动下载必需前置" Description="匹配到兼容前置后直接下载并安装。无法确认兼容性时仍会提示。">
+                    <CheckBox Style="{DynamicResource GlassPresentationSwitch}" x:Name="CheckModDownloadDependenciesSkipConfirmation"
+                              local:SettingService.Key="ToolDownloadModDependenciesSkipConfirmation" IsEnabled="{Binding IsChecked, ElementName=CheckModDownloadDependencies}" />
                 </local:GlassSettingItem>
                 <local:GlassSettingItem Title="资源来源" Description="获取 Mod、整合包等社区资源时使用的服务器。">
                     <ComboBox Style="{DynamicResource GlassPresentationComboBox}" x:Name="ComboDownloadMod" local:SettingService.Key="ToolDownloadMod">

@@ -47,6 +47,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Application/JavaRuntimeDownloads.cs" />
+    <Compile Include="../../../modern/Main/Application/MinecraftLaunchLogWindow.cs" Link="Application/MinecraftLaunchLogWindow.cs" />
+    <Compile Include="../../../modern/Main/Application/LaunchLogLines.cs" Link="Application/LaunchLogLines.cs" />
+    <Compile Include="../../../modern/Main/Application/LaunchLogSelection.cs" Link="Application/LaunchLogSelection.cs" />
+    <Compile Include="../../../modern/Main/Application/GameResourceMonitor.cs" Link="Application/GameResourceMonitor.cs" />
+    <Compile Include="Application/MinecraftLaunchLogWindow.Classic.cs" />
     <Compile Include="Application/LauncherApplicationServices.cs" />
     <Compile Include="../../../modern/Main/Application/LocalSkinLaunchSupport.cs">
       <Link>Application/LocalSkinLaunchSupport.cs</Link>
@@ -167,6 +172,9 @@
     <Compile Include="Modules/Resource/ResourceProject.cs" />
     <Compile Include="../../../modern/Main/Modules/Resource/ResourceFavorites.cs">
       <Link>Modules/Resource/ResourceFavorites.cs</Link>
+    </Compile>
+    <Compile Include="../../../modern/Main/Modules/Resource/FavoriteModBatch.cs">
+      <Link>Modules/Resource/FavoriteModBatch.cs</Link>
     </Compile>
     <Compile Include="Pages/PageFavorites.xaml.cs" />
     <Compile Include="Modules/Resource/ResourceVersion.cs" />
@@ -355,6 +363,7 @@
     <Compile Include="Pages/PageSetup/Settings.Compatibility.cs" />
     <Compile Include="Pages/PageDownload/Resource/PageResource.xaml.cs" />
     <Compile Include="Pages/PageDownload/Resource/PageResource.Favorites.cs" />
+    <Compile Include="Pages/PageDownload/Resource/ClassicFavoriteBatch.cs" />
     <Compile Include="Pages/PageDownload/Resource/PageDownloadDataPack.xaml.cs" />
     <Compile Include="Pages/PageDownload/Resource/PageDownloadPack.xaml.cs" />
     <Compile Include="Pages/PageDownload/Resource/PageDownloadShader.xaml.cs" />
@@ -1082,6 +1091,9 @@
       <Link>Modules/Minecraft/ModDependencyIndex.cs</Link>
     </Compile>
     <Compile Include="Modules/Minecraft/ModDownloadInstaller.cs" />
+    <Compile Include="../../../modern/Main/Modules/Minecraft/ModDownloadCompatibility.cs">
+      <Link>Modules/Minecraft/ModDownloadCompatibility.cs</Link>
+    </Compile>
     <Compile Include="Modules/Minecraft/ModDownloadDependencies.cs" />
   </ItemGroup>
   <Import Project="ClassicMarkup.targets" />

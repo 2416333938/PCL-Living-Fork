@@ -170,7 +170,8 @@ internal static class MmcJavaDiscoveryChecks {
             var target=createTarget();
             int animation=ModAnimation.AniControlEnabled; ModAnimation.AniControlEnabled=animation+1;
             try {
-                LauncherInstanceContext.Instance=target; Page?.Leave(); Page = new GlassInstanceJavaPage(() => { }); Page.Open(loadData: false);
+                // Real navigation loads the instance. The design preview deliberately never binds a worker.
+                LauncherInstanceContext.Instance=target; Page?.Leave(); Page = new GlassInstanceJavaPage(() => { }); Page.Open(loadData: true);
                 Native.Call(typeof(GlassInstanceJavaPage), "UpdatePreview", Page);
             } finally { ModAnimation.AniControlEnabled=animation; }
             Native.Check(worker.Running,"Switching pages canceled/drained A before exercising the shared running worker.");

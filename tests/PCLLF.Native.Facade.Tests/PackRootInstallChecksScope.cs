@@ -4,6 +4,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using MeloongCore;
 using Newtonsoft.Json.Linq;
@@ -12,6 +13,7 @@ using PCLCS;
 using PCLCS.Network;
 using PCLCS.Loaders;
 using InstallHost = PCLCS.MinecraftInstallHost<PCL.ModLoader.LoaderBase, PCL.ModNet.NetFile, PCL.ModMinecraft.McInstance, PCL.ModDownload.DlForgeVersionEntry, PCL.ModDownload.DlNeoForgeListEntry, PCL.ResourceVersion, PCL.ModMinecraft.McLibEntry>;
+using DetailController = PCLCS.ResourceDetailPageController<PCL.ResourceProject, PCL.ResourceVersion, PCL.GlassResourceVersionCard, PCL.GlassResourceProjectRow, PCL.ModMinecraft.McInstance, PCL.ModMinecraft.McInstance.McInstanceState, PCL.ModMinecraft.McInstanceCardType, PCL.ModLoader.LoaderBase, PCL.ModNet.NetFile, PCL.ModAnimation.AniData>;
 
 namespace PCLLF.Native.Facade.Tests;
 
@@ -31,6 +33,12 @@ internal sealed class PackRootInstallChecksScope
         internal readonly ManualResetEventSlim Scheduled=new(), Release=new(), Returned=new();
         internal Thread? Producer;
         internal int Claimed;
+    }
+    internal sealed class ResourceDetailsInstall {
+        internal ModLoader.LoaderCombo<string> Download = null!;
+        internal volatile ModLoader.LoaderCombo<string>? Installer;
+        internal volatile string? Archive;
+        internal volatile bool CleanupFinished;
     }
     private readonly ConcurrentDictionary<ModLoader.LoaderBase,AdmissionPause> admissionPauses=new();
     private readonly FixtureEnvironment environment;
@@ -103,8 +111,8 @@ internal sealed class PackRootInstallChecksScope
         object installEngine=Native.Field(typeof(ModDownloadLib),"Service").GetValue(null)!;installHost=(InstallHost)Native.Get(installEngine,"host")!;
         installHost.RequestTempFolder=_=>Temp("game");installHost.TempFolder=()=>gameTemp;installHost.PureFolder=()=>pure;
         installHost.ClientJsonUrl=id=>{InstallCase value=current??throw new InvalidOperationException("Unexpected metadata lookup before root admission.");Native.Check(id=="1.20.1","HMCL changed requested vanilla version.");value.MetadataEntered.Set();if(value.Hold&&value.Fail&&!value.Release.Wait(10000))throw new TimeoutException("Owned metadata phase was not released.");if(value.Fail)throw value.Failure;return value.MetadataUrl;};
-        var libraries=installHost.LibraryFiles;installHost.LibraryFiles=instance=>{Interlocked.Increment(ref LibraryAnalyses);return libraries(instance);};
-        var assets=installHost.AssetFiles;installHost.AssetFiles=(instance,hashCheck,loader)=>{Interlocked.Increment(ref AssetAnalyses);return assets(instance,hashCheck,loader);};
+        var libraries=installHost.LibraryFiles;installHost.LibraryFiles=(instance,folder)=>{Interlocked.Increment(ref LibraryAnalyses);return libraries(instance,folder);};
+        var assets=installHost.AssetFiles;installHost.AssetFiles=(instance,hashCheck,loader,folder)=>{Interlocked.Increment(ref AssetAnalyses);return assets(instance,hashCheck,loader,folder);};
         var background=installHost.RunInThread;installHost.RunInThread=work=>{Interlocked.Increment(ref cleanupRunning);background(()=>{cleanupThreads.Add(Thread.CurrentThread);cleanupEvents.Enqueue("cleanup-enter "+DateTime.UtcNow.ToString("O"));try{work();}catch(Exception error){cleanupEvents.Enqueue(error.ToString());throw;}finally{cleanupEvents.Enqueue("cleanup-return "+DateTime.UtcNow.ToString("O"));Interlocked.Decrement(ref cleanupRunning);}});};
         installHost.RefreshDownload=()=>{};installHost.RibbleDownload=()=>{};installHost.RefreshInstanceList=()=>{};
         installHost.Hint=(text,kind)=>Hints.Add((text,kind==1));installHost.Message=message=>{Messages.Add(message);return 1;};
@@ -113,8 +121,8 @@ internal sealed class PackRootInstallChecksScope
         Set(packHost,"RequestTempFolder",new Func<string>(()=>Temp("pack")));
         var names=(Func<string,ModpackNameValidator>)Native.Get(packHost,"NameValidator")!;
         Set(packHost,"NameValidator",new Func<string,ModpackNameValidator>(parent=>{var real=names(parent);return new(){Validate=real.Validate,Prompt=()=>{NamePrompts++;return null;}};}));
-        var install=(Func<string,string,McComponents,List<ModLoader.LoaderBase>>)Native.Get(packHost,"InstallGame")!;
-        Set(packHost,"InstallGame",new Func<string,string,McComponents,List<ModLoader.LoaderBase>>((name,folder,components)=>{InstallGameCalls++;Native.Check(components.MinecraftVersion=="1.20.1"&&components.ModLoaderVersions.Count==0,"HMCL requested unexpected game components.");return install(name,folder,components);}));
+        var install=(Func<string,string,McComponents,string,List<ModLoader.LoaderBase>>)Native.Get(packHost,"InstallGame")!;
+        Set(packHost,"InstallGame",new Func<string,string,McComponents,string,List<ModLoader.LoaderBase>>((name,folder,components,gameFolder)=>{InstallGameCalls++;Native.Check(components.MinecraftVersion=="1.20.1"&&components.ModLoaderVersions.Count==0,"HMCL requested unexpected game components.");return install(name,folder,components,gameFolder);}));
         var start=(Action<ModLoader.LoaderBase,string>)Native.Get(packHost,"Start")!;
         Set(packHost,"Start",new Action<ModLoader.LoaderBase,string>((loader,folder)=>{var root=(ModLoader.LoaderCombo<string>)loader;Native.Check(root.GetType().Assembly==Native.Main,"Root combo must be genuine Main.");roots.Add(root);Starts++;foreach(var node in AllNodes(root))Observe(node);if(current?.Admission is AdmissionPause pause)Native.Check(admissionPauses.TryAdd(root,pause),"A root admission gate was reused.");start(loader,folder);}));
         Set(packHost,"RefreshDownload",new Action(()=>{}));Set(packHost,"RibbleDownload",new Action(()=>{}));Set(packHost,"Hint",new Action<string,bool>((text,red)=>Hints.Add((text,red))));Set(packHost,"Message",new Func<ModpackMessage,int>(message=>{Messages.Add(message);return 1;}));
@@ -129,7 +137,7 @@ internal sealed class PackRootInstallChecksScope
     private string Temp(string kind) {string folder=Path.Combine(Root,"temporary",kind+"-"+Interlocked.Increment(ref nextTemp))+Path.DirectorySeparatorChar;Directory.CreateDirectory(folder);return folder;}
     private static void Set(object host,string name,object value)=>Native.Field(host.GetType(),name).SetValue(host,value);
     private void Guard(object host,string name) {FieldInfo field=Native.Field(host.GetType(),name);MethodInfo invoke=field.FieldType.GetMethod("Invoke")!;var parameters=invoke.GetParameters().Select(p=>Expression.Parameter(p.ParameterType)).ToArray();Action fail=()=>{Interlocked.Increment(ref networkForbidden);throw new InvalidOperationException("Unselected HMCL external dependency: "+name);};field.SetValue(host,Expression.Lambda(field.FieldType,Expression.Block(Expression.Invoke(Expression.Constant(fail)),Expression.Default(invoke.ReturnType)),parameters).Compile());}
-    internal InstallCase Case(string name,bool hold=false,bool fail=false,bool pauseAdmission=false, Action<ZipArchive>? contents = null) {
+    internal InstallCase Case(string name,bool hold=false,bool fail=false,bool pauseAdmission=false, Action<ZipArchive>? contents = null, string? gameFolder = null) {
         string metadata="/"+name+".json";firstMetadataPath??=metadata;string zip=Path.Combine(Root,name+".zip");
         using(var archive=ZipFile.Open(zip,ZipArchiveMode.Create)){
             if (contents is not null) contents(archive);
@@ -140,7 +148,7 @@ internal sealed class PackRootInstallChecksScope
                 Add("minecraft/PCL/Setup.ini","VersionArgumentIndieV2:True\r\nUnknownPackRoot:keep\r\n");
             }
         }
-        var value=new InstallCase(name,Path.Combine(Game,"versions",name),zip,server.Url(metadata),hold,fail,pauseAdmission);
+        var value=new InstallCase(name,Path.Combine(gameFolder ?? Game,"versions",name),zip,server.Url(metadata),hold,fail,pauseAdmission);
         server.Add(metadata,Encoding.UTF8.GetBytes(Metadata.ToString()),hold&&!fail?value.DownloadEntered:null,hold&&!fail?value.Release:null); return value;
     }
     internal JObject PackFile(string relative, string route, string contents, ManualResetEventSlim? entered = null, ManualResetEventSlim? release = null) {
@@ -165,6 +173,72 @@ internal sealed class PackRootInstallChecksScope
     }
     internal bool FabricProfileRequested => server.Requested("/fabric-profile.json");
     internal ModLoader.LoaderCombo<string> Start(InstallCase value){current=value;return ModModpack.ModpackInstall(value.Zip);}
+
+    internal void SelectFolder(string folder) => files.SelectMinecraft(Path.TrimEndingDirectorySeparator(folder));
+
+    internal ResourceDetailsInstall StartFromResourceDetails(InstallCase value, ManualResetEventSlim? archiveEntered = null,
+        ManualResetEventSlim? archiveRelease = null, ManualResetEventSlim? setupEntered = null, ManualResetEventSlim? setupRelease = null,
+        ResourcePlatforms platform = ResourcePlatforms.Modrinth)
+    {
+        current = value;
+        var operation = new ResourceDetailsInstall();
+        string extension = platform == ResourcePlatforms.CurseForge ? ".zip" : ".mrpack";
+        string route = "/" + value.Name + extension;
+        byte[] archive = File.ReadAllBytes(value.Zip);
+        server.Add(route, archive, archiveEntered, archiveRelease);
+        string url = server.Url(route);
+        foreach (string tracked in ResourceVersion.ParseModrinthTrackArguments([url], ResourceVersion.DownloadReason.Standalone, "1.20.1"))
+            if (tracked != url) redirects.Add(tracked, url);
+        var download = ResourceDownloadOperations.CreateHost();
+        download.NameValidator = _ => new() { Validate = _ => "", Prompt = _ => value.Name };
+        download.RequestTempFolder = () => Temp("resource-details");
+        var fetch = download.DownloadPackArchive;
+        download.DownloadPackArchive = (file, token, progress) => {
+            operation.Archive = file.LocalPath;
+            fetch(file, token, progress);
+        };
+        var release = download.ReleasePackArchive;
+        download.ReleasePackArchive = async (file, installer) => {
+            await release(file, installer).ConfigureAwait(false);
+            operation.CleanupFinished = true;
+        };
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var install = download.InstallPack;
+        download.InstallPack = (file, name, logo, source, folder, created) => dispatcher.Invoke(() =>
+            install(file, name, logo, source, folder, loader => {
+                created(loader);
+                var installer = (ModLoader.LoaderCombo<string>)loader;
+                if (setupEntered is not null && setupRelease is not null) {
+                    var setup = AllNodes(installer).OfType<ModLoader.LoaderTask<string, int>>()
+                        .Single(task => task.Name == "应用整合包设置");
+                    setup.InterruptOnCancel = false;
+                    var work = setup.LoadDelegate;
+                    setup.LoadDelegate = task => {
+                        work(task);
+                        setupEntered.Set();
+                        if (!setupRelease.Wait(10000)) throw new TimeoutException("Owned pack setup task was not released.");
+                    };
+                }
+                operation.Installer = installer;
+            }));
+        var detail = new DetailController(new() { HeaderLogo = _ => "" }, download, new()) {
+            Project = new ResourceProject(new JObject {
+                ["Id"] = "issue96pack", ["RawName"] = value.Name, ["Platform"] = (int)platform,
+                ["Types"] = (int)ResourceTypes.ModPack, ["Slug"] = "issue96-pack", ["LastUpdate"] = DateTime.UtcNow,
+                ["DownloadCount"] = 0, ["Tags"] = new JArray(), ["ModLoaders"] = 0
+            })
+        };
+        detail.InstallClick(new Border { Tag = new ResourceVersion {
+            Id = "issue96version", FileName = "fixture" + extension, ResourceType = ResourceTypes.ModPack,
+            GameVersions = ["1.20.1"], DownloadUrls = [url], Size = archive.Length, Hash = Sha(archive)
+        } }, EventArgs.Empty);
+        string taskName = $"{platform} 整合包下载：{detail.Project.TranslatedName} ";
+        operation.Download = ModLoader.LoaderTaskbar.OfType<ModLoader.LoaderCombo<string>>().SingleOrDefault(loader => loader.Name == taskName)
+            ?? throw new InvalidOperationException("The resource page did not register " + taskName + "\n" + string.Join("\n", cleanupEvents.TakeLast(6)));
+        roots.Add(operation.Download);
+        foreach (var node in AllNodes(operation.Download)) Observe(node);
+        return operation;
+    }
     internal void AwaitAdmission(InstallCase value,ModLoader.LoaderCombo<string> root, int children = 2){AdmissionPause pause=value.Admission??throw new InvalidOperationException("Missing owned admission phase.");Until(()=>pause.Scheduled.IsSet,"genuine root Update queued at admission");Native.Check(pause.Claimed==1&&Volatile.Read(ref pause.Producer)?.IsAlive==true&&root.State==ModBase.LoadState.Loading&&ModLoader.LoaderTaskbar.Contains(root)&&!Directory.Exists(value.Folder)&&root.Loaders.Count==children&&root.Loaders.All(loader=>loader.State==ModBase.LoadState.Waiting),"Real duplicate fixture must be Loading/taskbar-registered with its complete pack/game graph before any target-directory write.");}
     internal void ReleaseAdmission(InstallCase value)=>(value.Admission??throw new InvalidOperationException("Missing owned admission phase.")).Release.Set();
     internal List<ModLoader.LoaderBase> AllNodes(ModLoader.LoaderCombo<string> root){List<ModLoader.LoaderBase> result=new(){root};void Visit(ModLoader.LoaderBase node){Type type=node.GetType();if(type.IsGenericType&&type.GetGenericTypeDefinition()==typeof(ModLoader.LoaderCombo<>)){foreach(ModLoader.LoaderBase child in (IEnumerable<ModLoader.LoaderBase>)Native.Get(node,"Loaders")!){result.Add(child);Visit(child);}}}Visit(root);return result;}
@@ -237,6 +311,7 @@ internal sealed class PackRootInstallChecksScope
     private sealed class CleanupObserver(BaseLogger original,ConcurrentQueue<string> events):BaseLogger{
         public override void Log(Exception? error,string? message,LogLevel level,LogBehavior behavior,string filePath){
             if(Path.GetFileName(filePath)=="MinecraftInstallWorkflow.cs")events.Enqueue((message??"")+(error is null?"":"\n"+error));
+            if (message == "下载资源整合包失败") events.Enqueue(message + "\n" + error);
             original.Log(error,message,level,behavior,filePath);
         }
     }

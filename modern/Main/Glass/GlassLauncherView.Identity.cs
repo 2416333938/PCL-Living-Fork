@@ -29,7 +29,11 @@ public partial class GlassLauncherView
 {
     private Button? _homeIdentity;
     private Image? _homeAvatar;
-    private TextBlock? _homeFallback, _homeName, _homeMethod;
+    private Border? _homeFallback;
+    private TextBlock? _homeName, _homeMethod, _homeCaption;
+    private ImageSource? _homePicture;
+    private Border? _homePictureFill;
+    private RectangleGeometry? _homePictureClip;
     private FrameworkElement? _homeEyebrow;
     private Ellipse? _homeEyebrowDot;
     private readonly TranslateTransform _homeGlide = new();
@@ -44,11 +48,12 @@ public partial class GlassLauncherView
     {
         AccountNameText.Inlines.Clear();
         AccountNameText.Inlines.Add(new Run(name));
-        if (method.Length == 0) return;
-        AccountNameText.Inlines.Add(new LineBreak());
-        var detail = new Run(method) { FontSize = 11, FontWeight = FontWeights.Normal };
-        detail.SetResourceReference(TextElement.ForegroundProperty, "GlassSecondaryTextBrush");
-        AccountNameText.Inlines.Add(detail);
+        if (method.Length > 0)
+        {
+            AccountNameText.Inlines.Add(new LineBreak());
+            AccountNameText.Inlines.Add(new Run(method) { FontSize = 11.5, FontWeight = FontWeights.Normal });
+        }
+        ApplyAccountCardTone();
     }
 
     private void ShowHomeIdentity(string name, string method, ImageSource? avatar, bool launching)
@@ -75,6 +80,8 @@ public partial class GlassLauncherView
         identity.Cursor = launching ? null : Cursors.Hand;
         identity.HorizontalAlignment = launching ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         identity.Margin = launching ? LaunchMargin : RestingMargin;
+        // The picture fades in with the floating plate (and out with it), never popping in on its own.
+        ApplyHomeIdentityPicture(_homePicture, animate);
         _homeEyebrow!.Visibility = launching ? Visibility.Visible : Visibility.Collapsed;
         Breathe(launching && MotionPreferences.AllowsAnimation);
 
@@ -128,12 +135,12 @@ public partial class GlassLauncherView
     {
         _homeAvatar = new Image { Stretch = Stretch.UniformToFill, SnapsToDevicePixels = true, UseLayoutRounding = true };
         RenderOptions.SetBitmapScalingMode(_homeAvatar, BitmapScalingMode.NearestNeighbor);
-        _homeFallback = new TextBlock { Text = "?", FontSize = 18, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        _homeFallback.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
-        // The head is shown as is: square, pixel for pixel, no rounding.
-        var head = new Border { Width = 38, Height = 38, VerticalAlignment = VerticalAlignment.Center,
-            Child = new Grid { Children = { _homeFallback, _homeAvatar } } };
-        head.SetResourceReference(Border.BackgroundProperty, "GlassSelectedBrush");
+        var glyph = new TextBlock { Text = "?", FontSize = 18, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        glyph.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
+        _homeFallback = new Border { CornerRadius = new CornerRadius(8), Child = glyph };
+        _homeFallback.SetResourceReference(Border.BackgroundProperty, "GlassSelectedBrush");
+        var head = new Grid { Width = 38, Height = 38, VerticalAlignment = VerticalAlignment.Center,
+            Children = { _homeFallback, _homeAvatar } };
         _homeName = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         _homeName.SetResourceReference(TextBlock.ForegroundProperty, "GlassTextBrush");
         if (TryFindResource("GlassDisplayFont") is FontFamily display) _homeName.FontFamily = display;
@@ -143,7 +150,7 @@ public partial class GlassLauncherView
         // 本次游戏使用, shown only while a game launches: a breathing accent dot and a caption above the name.
         _homeEyebrowDot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(1, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         _homeEyebrowDot.SetResourceReference(Shape.FillProperty, "GlassAccentBrush");
-        var caption = new TextBlock { Text = "本次游戏使用", FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var caption = _homeCaption = new TextBlock { Text = "本次游戏使用", FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         caption.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
         _homeEyebrow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3), Visibility = Visibility.Collapsed,
             Children = { _homeEyebrowDot, caption } };
@@ -164,6 +171,81 @@ public partial class GlassLauncherView
         return button;
     }
 
+    /// <summary>
+    /// The account's own picture (bound in the account switcher) shows behind the title while the pointer rests on it,
+    /// and on the floating plate for as long as a game launches: frosted, shaded towards the words, which turn white
+    /// with it. The title keeps its size either way.
+    /// </summary>
+    private void ApplyHomeIdentityPicture(ImageSource? picture, bool animate = false)
+    {
+        _homePicture = picture;
+        if (_homeIdentity is not { } identity) return;
+        identity.ApplyTemplate();
+        if (identity.Template.FindName("Picture", identity) is not Grid layer) return;
+        if (_homePictureFill is null)
+        {
+            // Painted with a brush: an Image would ask for the picture's own proportions and stretch the title to the
+            // full height of the sidebar card. A brush takes no part in layout, so the title keeps its size.
+            _homePictureFill = new Border { Margin = new Thickness(-14),
+                Effect = new BlurEffect { Radius = 6, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality },
+                CacheMode = new BitmapCache() };
+            RenderOptions.SetBitmapScalingMode(_homePictureFill, BitmapScalingMode.HighQuality);
+            var shade = new Border { Background = new LinearGradientBrush(new GradientStopCollection {
+                new GradientStop(Color.FromArgb(0xB3, 0, 0, 0), 0), new GradientStop(Color.FromArgb(0x66, 0, 0, 0), .6), new GradientStop(Color.FromArgb(0x33, 0, 0, 0), 1) },
+                new Point(0, .5), new Point(1, .5)) };
+            layer.Children.Add(_homePictureFill);
+            layer.Children.Add(shade);
+            layer.Clip = _homePictureClip = new RectangleGeometry { RadiusX = 12, RadiusY = 12 };
+            layer.SizeChanged += (_, args) => _homePictureClip.Rect = new Rect(args.NewSize);
+            layer.Opacity = 0;
+            identity.MouseEnter += (_, _) => ShowHomePicture(true);
+            identity.MouseLeave += (_, _) => ShowHomePicture(false);
+        }
+        _homePictureFill.Background = picture is null ? null : new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
+        layer.Visibility = picture is null ? Visibility.Collapsed : Visibility.Visible;
+        ShowHomePicture(identity.IsMouseOver, instant: !animate);
+    }
+
+    private void ShowHomePicture(bool hover, bool instant = false)
+    {
+        if (_homeIdentity is not { } identity || identity.Template?.FindName("Picture", identity) is not Grid layer) return;
+        bool launching = Equals(identity.Tag, LaunchTag);
+        bool shown = _homePicture is not null && (launching || hover);
+        if (_homePictureClip is { } clip) clip.RadiusX = clip.RadiusY = launching ? 16 : 12;
+        bool animate = !instant && MotionPreferences.AllowsAnimation;
+        // At a launch the picture comes with the plate (same pace); under the pointer it answers quicker.
+        TimeSpan duration = TimeSpan.FromMilliseconds(launching ? shown ? 360 : 220 : shown ? 200 : 160);
+        if (!animate) { layer.BeginAnimation(OpacityProperty, null); layer.Opacity = shown ? 1 : 0; }
+        else layer.BeginAnimation(OpacityProperty, new DoubleAnimation(shown ? 1 : 0, duration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        // The words turn white over the picture and back to the theme's colours without it, at the picture's pace.
+        Color soft = Color.FromArgb(0xD9, 255, 255, 255);
+        TintHomeWords(_homeName!, shown ? Colors.White : null, "GlassTextBrush", duration, animate);
+        TintHomeWords(_homeMethod!, shown ? soft : null, "GlassSecondaryTextBrush", duration, animate);
+        TintHomeWords(_homeCaption!, shown ? soft : null, "GlassSecondaryTextBrush", duration, animate);
+        _homeName!.Effect = shown
+            ? new DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = .5, Color = Colors.Black, RenderingBias = RenderingBias.Performance }
+            : null;
+    }
+
+    // Moves a word's colour to `colour`, or back to the theme's `resource` (which it then follows again) when null.
+    private void TintHomeWords(TextBlock block, Color? colour, string resource, TimeSpan duration, bool animate)
+    {
+        Color target = colour ?? (TryFindResource(resource) as SolidColorBrush)?.Color ?? Colors.Gray;
+        Color from = (block.Foreground as SolidColorBrush)?.Color ?? target;
+        if (!animate || from == target)
+        {
+            if (colour is { } fixedColour) block.Foreground = new SolidColorBrush(fixedColour);
+            else block.SetResourceReference(TextBlock.ForegroundProperty, resource);
+            return;
+        }
+        var brush = new SolidColorBrush(from);
+        block.Foreground = brush;
+        var fade = new ColorAnimation(target, duration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        if (colour is null)
+            fade.Completed += (_, _) => { if (ReferenceEquals(block.Foreground, brush)) block.SetResourceReference(TextBlock.ForegroundProperty, resource); };
+        brush.BeginAnimation(SolidColorBrush.ColorProperty, fade);
+    }
+
     // A quiet button at rest (the row lights up under the pointer and gives a little when pressed); while a game
     // launches, a floating plate with a soft shadow and roomier padding.
     private static ControlTemplate IdentityTemplate()
@@ -182,10 +264,15 @@ public partial class GlassLauncherView
         var shadow = new DropShadowEffect { Color = Colors.Black, Opacity = .26, BlurRadius = 22, ShadowDepth = 4, Direction = 270 };
         shadow.Freeze();
         plate.SetValue(UIElement.EffectProperty, shadow);
+        // The account's picture, filled in from code (ApplyHomeIdentityPicture); collapsed without one.
+        var picture = new FrameworkElementFactory(typeof(Grid), "Picture");
+        picture.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        picture.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter), "Presenter");
         presenter.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 5, 10, 5));
         root.AppendChild(hover);
         root.AppendChild(plate);
+        root.AppendChild(picture);
         root.AppendChild(presenter);
 
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };

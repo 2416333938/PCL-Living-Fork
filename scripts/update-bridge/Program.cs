@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Windows.Forms;
+using PCLCS;
 
 // This executable intentionally retains the old assembly/product identity.
 // Published old clients validate it, then it hands the existing update protocol
@@ -21,7 +22,7 @@ internal static class Program
             string self = Assembly.GetExecutingAssembly().Location;
             bool legacy = args.Length != 0;
             int parentId;
-            string targetName, root;
+            string targetName, root, folder;
             if (legacy)
             {
                 if (args.Length != 4 || args[0] != "--livingpcl-update" ||
@@ -30,15 +31,17 @@ internal static class Program
                 if (!string.Equals(Hash(self), args[3], StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("兼容更新程序校验失败。");
                 var updates = new DirectoryInfo(Path.GetDirectoryName(self));
-                if (!updates.Name.Equals("Updates", StringComparison.OrdinalIgnoreCase) || updates.Parent == null ||
-                    !updates.Parent.Name.Equals("PCL", StringComparison.OrdinalIgnoreCase) || updates.Parent.Parent == null)
+                var install = updates.Parent?.Parent;
+                if (install == null || !LauncherUpdatePaths.IsStagingFolder(updates.FullName))
                     throw new InvalidOperationException("兼容更新程序的位置无效。");
-                root = updates.Parent.Parent.FullName;
+                root = install.FullName;
+                folder = updates.FullName;
                 targetName = args[2];
             }
             else
             {
                 root = Path.GetDirectoryName(self);
+                folder = Path.Combine(root, LauncherUpdatePaths.DataDirectoryName, LauncherUpdatePaths.LegacyStagingName);
                 targetName = Path.GetFileName(self);
                 parentId = Process.GetCurrentProcess().Id;
             }
@@ -54,7 +57,6 @@ internal static class Program
             }
             catch (ArgumentException) { }
 
-            string folder = Path.Combine(root, "PCL", "Updates");
             Directory.CreateDirectory(folder);
             string payload = Path.Combine(folder, "pcl-fork-" + Guid.NewGuid().ToString("N") + ".exe");
             try

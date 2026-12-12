@@ -45,6 +45,7 @@ namespace PCL
             KeyDown += FormMain_KeyDown;
             MouseDown += FormMain_MouseDown;
             Activated += (_, _) => FormMain_Activated();
+            PreviewDrop += Controller.PreviewDrop;
             Drop += FrmMain_Drop;
             MouseMove += FormMain_MouseMove;
             Controller.ConstructBeforeXaml(IsShellReplacement);
@@ -216,7 +217,7 @@ namespace PCL
             HandleDirectMessageKey = key => glassShell?.HandleDirectMessageKey(key) == true,
             // Enter launches the game only from the plain home page: not over the account page, the startup splash or the guide.
             SuppressesLaunchKey = () => GlassAccountPageOpen || GlassOnboardingActive || GlassView?.IsSplashing == true,
-            PlayClose = done => glassShell?.View.BeginFarewell(done) == true,
+            PlayClose = done => !Settings.Get<bool>("UiSkipWindowAnimations") && glassShell?.View.BeginFarewell(done) == true,
             Resizer = index => glassShell.ResizeGrip(index)
         };
 
@@ -243,13 +244,12 @@ namespace PCL
                         ? Math.Max(980, Convert.ToInt32(Math.Round(Convert.ToDouble(value) - GlassShellIntegration.LeftOverhangAllowance)))
                         : value),
                 ResetSetting = key => Settings.Reset(key),
-                UpdateLogIdentity = () => CurrentUpdateLogIdentity,
+                IsUpdateLogSuppressed = () => IsCurrentUpdateLogSuppressed,
                 HasIniKey = (file, key) => ModBase.HasIniKey(file, key), ThemeRefresh = value => ModSecret.ThemeRefresh(value),
                 ThemeRefreshMain = RefreshGlassShell, RefreshHidden = RefreshGlassShell,
                 RefreshBackground = (first, second) => LauncherAppearanceSettings.BackgroundRefresh(first, second), RefreshMusic = (first, second) => ModMusic.MusicRefreshPlay(first, second),
                 CreateResizer = target => new MyResizer(target), WorkingAreaHeight = () => My.MyWpfExtension.Computer.Screen.WorkingArea.Height,
                 WorkingAreaWidth = () => My.MyWpfExtension.Computer.Screen.WorkingArea.Width, PixelToWpf = value => ModBase.GetWPFSize(value),
-                HasStartWindow = () => ModMain.FrmStart != null, CloseStartWindow = value => ModMain.FrmStart.Close(value),
                 IsAdmin = () => WindowsUtils.HasAdminRole(), IsDebug = () => ModBase.ModeDebug,
                 PackEnabled = () => ModModpackMode.Enabled, ApplyPackVisibility = target => ModModpackMode.ApplyVisibility((FormMain)target),
                 PackBlocksPage = value => ModModpackMode.BlocksPage((PageType)value),
@@ -298,6 +298,7 @@ namespace PCL
                 InstanceBlocksNavigation = value => ModMinecraft.McInstanceLock.BlocksNavigation(value),
                 WriteInstanceSetting = (key, value, target) => Settings.Set(key, value, Instance: target),
                 UsesGlobalAccounts = true,
+                OpenExternalLogin = address => glassShell.OpenExternalLogin(address),
                 RefreshLaunchPage = () => RefreshLaunchAccount(true, false), RefreshCustomHome = RefreshHomepage,
                 InstallMods = value => PageInstanceMod.InstallMods(value), InstallModpack = value => ModModpack.ModpackInstall(value), CreateCrashAnalyzer = CrashPort,
                 HelpTitle = value => value is ModMain.HelpEntry entry ? entry.Title : value?.ToString() ?? string.Empty,
@@ -334,8 +335,7 @@ namespace PCL
             ModBase.VersionBaseName, ModBase.ReleaseBaselineVersion, ModBase.ReleaseBaselineIsPrerelease,
             ModBase.VersionCode, (int)ModBase.BuildType);
 
-        internal static bool IsCurrentUpdateLogSuppressed => !LegacyUpdateLogPrompt.ShouldShow(
-            key => Settings.Get<string>(key), CurrentUpdateLogIdentity);
+        internal static bool IsCurrentUpdateLogSuppressed => LegacyUpdateLogPrompt.IsLauncherSuppressed(CurrentUpdateLogIdentity);
 
         internal static bool PersistUpdateLogSuppression(bool suppress)
         {

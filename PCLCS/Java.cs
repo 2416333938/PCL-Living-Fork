@@ -58,6 +58,11 @@ namespace PCLCS;
     /// </summary>
     public Task<bool> CheckAsync(CancellationToken cancellationToken = default) => CheckCoreAsync(cancellationToken, null);
 
+    // An unchanged discovery result can rule out a runtime, but never authorize a launch.
+    internal bool MatchesDiscoveredVersion(Version version) =>
+        probeCache is { Stamp: not null } cached && cached.Version == version.ToString() &&
+        cached.Stamp == WindowsJavaDiscovery.ProbeStamp(JavaExePath);
+
     /// <summary>Explicit host runner for isolated MMC probes. Use a fresh Java object; ordinary checks retain their existing cache/environment contract.</summary>
     public Task<bool> CheckAsync(CancellationToken cancellationToken, Func<string, CancellationToken, Task<string>> runProbe) {
         ArgumentNullException.ThrowIfNull(runProbe);

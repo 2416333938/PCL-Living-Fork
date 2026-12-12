@@ -68,7 +68,7 @@ public sealed class LegacyMainWindowHost<TStack, TInstance, TAnimation>
     public Func<string, object?> DefaultValue = null!;
     public Action<string, object?> WriteSetting = null!;
     public Action<string> ResetSetting = null!;
-    public Func<string> UpdateLogIdentity = null!;
+    public Func<bool> IsUpdateLogSuppressed = null!;
     public Func<string, string, bool> HasIniKey = null!;
     public Action<int> ThemeRefresh = null!;
     public Action ThemeRefreshMain = null!, RefreshHidden = null!;
@@ -76,8 +76,7 @@ public sealed class LegacyMainWindowHost<TStack, TInstance, TAnimation>
     public Func<Window, WindowResizer> CreateResizer = null!;
     public Func<double> WorkingAreaHeight = null!, WorkingAreaWidth = null!;
     public Func<double, double> PixelToWpf = null!;
-    public Func<bool> HasStartWindow = null!, IsAdmin = null!, IsDebug = null!, PackEnabled = null!;
-    public Action<TimeSpan> CloseStartWindow = null!;
+    public Func<bool> IsAdmin = null!, IsDebug = null!, PackEnabled = null!;
     public Action<Window> ApplyPackVisibility = null!;
     public Func<int, bool> PackBlocksPage = null!;
     public Func<int, int> NormalizeSetupPage = null!, NormalizeInstancePage = null!;
@@ -121,6 +120,7 @@ public sealed class LegacyMainWindowHost<TStack, TInstance, TAnimation>
     public Func<TInstance, bool> InstanceLocked = null!;
     public Func<TInstance?, bool> InstanceBlocksNavigation = null!;
     public Action<string, object?, TInstance> WriteInstanceSetting = null!;
+    public Action<string>? OpenExternalLogin;
     public bool UsesGlobalAccounts;
     public Func<string, string?> ValidateHttp = null!;
     public Action ReloadInstanceSetup = null!, RefreshLaunchPage = null!, RefreshCustomHome = null!;

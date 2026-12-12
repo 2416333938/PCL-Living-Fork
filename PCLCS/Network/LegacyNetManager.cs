@@ -124,9 +124,10 @@ public abstract class LegacyNetManager<TSource, TThread, TFile, TDownload, TMana
     {
         checked
         {
-            if (_StartManager_IsStarted)
-                return;
-            _StartManager_IsStarted = true;
+            lock (RegistrationLock) {
+                if (_StartManager_IsStarted) return;
+                _StartManager_IsStarted = true;
+            }
             // 获取文件列表
             // 为等待中的文件开始线程
             // 为进行中的文件追加线程
@@ -139,8 +140,12 @@ public abstract class LegacyNetManager<TSource, TThread, TFile, TDownload, TMana
                     while (true)
                     {
                         Thread.Sleep(20);
-                        if (FileRemain == 0)
-                            continue;
+                        if (Volatile.Read(ref FileRemain) == 0) {
+                            lock (RegistrationLock) {
+                                while (Volatile.Read(ref FileRemain) == 0)
+                                    Monitor.Wait(RegistrationLock);
+                            }
+                        }
                         if (NetTaskThreadCount >= NetTaskThreadLimit)
                             continue;
                         var WaitingFiles = new List<TFile>();
@@ -244,6 +249,15 @@ public abstract class LegacyNetManager<TSource, TThread, TFile, TDownload, TMana
                     long NextTick = Host.Clock();
                     while (true)
                     {
+                        // Drain terminal tasks and the speed history before sleeping. Registration
+                        // owns the same lock, so a new download cannot race past the wait.
+                        if (Speed == 0 && Volatile.Read(ref FileRemain) == 0 && Tasks.IsEmpty) {
+                            lock (RegistrationLock) {
+                                while (Volatile.Read(ref FileRemain) == 0 && Tasks.IsEmpty)
+                                    Monitor.Wait(RegistrationLock);
+                            }
+                            NextTick = RefreshStatLast = Host.Clock();
+                        }
                         if (NetTaskSpeedLimitHigh > 0L)
                             Host.AddSpeedLimitLeft(Convert.ToInt64(NetTaskSpeedLimitHigh / 10d));
                         RefreshStat();
@@ -307,6 +321,9 @@ public abstract class LegacyNetManager<TSource, TThread, TFile, TDownload, TMana
                 Task.CoreFiles = new ConcurrentQueue<TFile>();
                 lock (RegistrationLock)
                 {
+                    // Wake both file partitions and the statistics worker. They can resume only
+                    // once this registration has published its files and task and released the lock.
+                    Monitor.PulseAll(RegistrationLock);
                     foreach (var inputFile in inputs)
                     {
                         TFile File = inputFile;

@@ -11,6 +11,7 @@ internal static class MmcProfileTests {
         yield return ("MMC source boundary reads optional cfg and ordered metadata requests", OptionalCfg);
         yield return ("MMC legacy cfg includes first line BOM equals escaped hash and General marker", LegacyCfg);
         yield return ("MMC Qt scalar cfg preserves quotes continuations and escaped Unicode", QtCfg);
+        yield return ("Prism retains passive instance metadata and refuses active unsupported overrides", PrismSettings);
         yield return ("MMC cfg command aliases and inactive dangerous values are explicit", CfgCapabilities);
         yield return ("MMC cfg active environment mapping is decoded in source order", CfgEnvironment);
         yield return ("MMC cfg inactive environment value is preserved and never applied", CfgEnvironmentInactive);
@@ -64,6 +65,33 @@ internal static class MmcProfileTests {
         string cfg = input.Metadata.TryGetValue("instance.cfg", out string? text) ? text.Replace("\n", "\\n") : "";
         Require(result.HasErrors && result.Diagnostics.Any(d => d.Code == code && d.Severity == MmcDiagnosticSeverity.Error),
             $"Missing {code} for [{cfg}]: " + string.Join(" | ", result.Diagnostics.Select(d => d.Code + " " + d.Message)));
+    }
+    private static void PrismSettings() {
+        const string cfg = """
+            [General]
+            ConfigVersion=1.3
+            uuid=12345678-1234-1234-1234-123456789abc
+            lastTimePlayed=900
+            AutomaticJava=true
+            CountGameTime=true
+            linkedInstances=[]
+            shortcuts=
+            Profiler=
+            ManagedPackURL=https://example.invalid/metadata
+            OverrideNativeWorkarounds=false
+            UseNativeGLFW=true
+            CustomGLFWPath=C:/unused/glfw.dll
+            OverridePerformance=false
+            UseDiscreteGpu=true
+            UseLatestMinecraftVersion=false
+            UseLatestMinecraftVersionType=release
+            """;
+        var values = Good(Input(cfg: cfg)).Configuration.Values;
+        Require(values["lastTimePlayed"] == "900" && values["CustomGLFWPath"] == "C:/unused/glfw.dll", "Inactive settings lost.");
+        Error(Input(cfg: cfg.Replace("Workarounds=false", "Workarounds=true")), "MMC_UNSUPPORTED_REQUIRED");
+        Error(Input(cfg: cfg.Replace("Performance=false", "Performance=true")), "MMC_UNSUPPORTED_REQUIRED");
+        Error(Input(cfg: cfg.Replace("Version=false", "Version=true")), "MMC_UNSUPPORTED_REQUIRED");
+        Error(Input(cfg: "OverrideJavaLocation=true\nIgnoreJavaCompatibility=true"), "MMC_UNSUPPORTED_REQUIRED");
     }
     private static void OptionalCfg() {
         MmcPackage result = Good(Input());

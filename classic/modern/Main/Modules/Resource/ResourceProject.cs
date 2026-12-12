@@ -121,7 +121,7 @@ namespace PCL
         internal static readonly ResourceCatalogPipeline<ResourceProject, ResourceVersion> Pipeline = new ResourceCatalogPipeline<ResourceProject, ResourceVersion>(new ResourceCatalogHost<ResourceProject, ResourceVersion>()
         {
             ProjectCache = new Func<Dictionary<string, ResourceProject>>(() => ResourceProject.Cache),
-            VersionCache = new Func<Dictionary<string, List<ResourceVersion>>>(() => ResourceVersion.ProjectFilesCache),
+            VersionCache = () => ResourceVersion.ProjectFilesCache,
             CreateProject = new Func<JObject, ResourceProject>(Data => new ResourceProject(Data)),
             CreateVersion = new Func<ResourceVersion>(() => new ResourceVersion()),
             Request = new Func<string, HttpMethod, string, string, JToken>((Url, Method, Content, ContentType) => ModDownload.DlModRequest(Url, Method, Content, ContentType)),

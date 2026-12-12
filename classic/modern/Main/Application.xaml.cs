@@ -194,12 +194,6 @@ namespace PCL
                 {
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls12;
                 }
-                // 设置初始窗口
-                if (Settings.Get<bool>("UiLauncherLogo"))
-                {
-                    ModMain.FrmStart = new SplashScreen(@"Images\Branding\LivingPCL-256.png");
-                    ModMain.FrmStart.Show(false, true);
-                }
                 // 基础信息
                 Logger.Info($"程序版本：{ModBase.VersionDisplay} ({ModBase.VersionCode}{(string.IsNullOrEmpty(ModBase.CommitHash) ? "" : $"，#{ModBase.CommitHash}")})");
                 Logger.Info($"识别码：{ModBase.Identify}");

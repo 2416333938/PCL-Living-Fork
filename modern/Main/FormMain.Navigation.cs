@@ -44,6 +44,9 @@ public partial class FormMain
                 subPage = PageSubType.InstanceOverall;
             }
         }
+        else if (target.Page == PageType.Favorites && ResourceBrowserCatalog.Find(subPage) is null)
+            // There is no mixed favorites list: reopen the last category, starting with Mod.
+            subPage = ResourceBrowserCatalog.Find(GlassFavoritesSubPage) is null ? PageSubType.DownloadMod : GlassFavoritesSubPage;
         else if (target.Page == PageType.Setup)
             subPage = ModModpackMode.NormalizeSetupPage(subPage == PageSubType.SetupLink ? PageSubType.SetupLaunch : subPage);
         else if (target.Page == PageType.Other) {

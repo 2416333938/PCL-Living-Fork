@@ -9,51 +9,40 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Shapes;
 using System.Windows.Threading;
-using Path = System.Windows.Shapes.Path;
 using PCLLF.Wpf.Motion;
 
 namespace PCLLF.Wpf.Glass;
 
 /// <summary>
-/// Switching between the classic window and the workbench. Leaving, the surfaces sink into depth from the top of the
-/// stack down (window buttons, rail, body): each shrinks and fades into darkness, then vanishes. Arriving, they rise
-/// out of depth in stacking order (body, rail, window buttons): each appears dark, grows back to full size and lights
-/// up. The darkness is one rounded shape over each surface; the native blur follows every surface frame by frame.
-/// Inside the body, the sidebar card's content and the page content are layers of their own: arriving, they rise out
-/// of depth after the body (and fade in), so the stack reads body → rail → sidebar card → page → window buttons.
+/// Surfaces scale and fade in stacking order. The native blur tracks the same bounds and opacity.
+/// The incoming window overlaps the outgoing one, keeping the selected theme visible throughout.
 /// </summary>
 public partial class GlassLauncherView
 {
     private const double DepthScale = .9, InnerDepthScale = .94, DepthEnterSeconds = .46, DepthExitSeconds = .3,
         DepthStagger = .09, DepthExitStagger = .06;
-    // Of a layer's depth progress p (0 = deep, 1 = in place): it is fully dark below DarkSpan and visible above FadeSpan.
-    private const double DarkSpan = .35, FadeSpan = .3;
-    private static readonly Brush SwitchDarkBrush = Freeze(new SolidColorBrush(Color.FromRgb(8, 8, 10)));
     private bool _depthActive;
-    private readonly double[] _depth = { 1, 1, 1 }; // body, rail, window buttons: the stacking order
+    internal bool IsSwitchingShell => _depthActive;
+    private readonly double[] _depth = { 1, 1, 1, 1 }; // body, rail, window buttons, account card: the stacking order
     private readonly double[] _innerDepth = { 1, 1 }; // the sidebar card's content, the page content (inside the body)
     private Transform?[]? _depthSavedTransforms;
+    private ScaleTransform[]? _depthScales;
+    private FrameworkElement[]? _depthLayers, _innerDepthLayers;
     private (Transform Transform, double Opacity)[]? _innerSaved;
     private ScaleTransform[]? _innerScales;
     // Stack position of each layer (bottom first) — the entering order; leaving runs it backwards.
-    private static readonly int[] DepthStack = { 0, 1, 4 }, InnerStack = { 2, 3 };
+    private static readonly int[] DepthStack = { 0, 1, 4, 1 }, InnerStack = { 2, 3 };
     private const int StackHeight = 5;
     private EventHandler? _depthFrame;
-    private Canvas? _darkLayer;
     private IReadOnlyList<GlassWindowRegion> _lastDepthBackdrop = Array.Empty<GlassWindowRegion>();
 
-    private FrameworkElement[] DepthLayers => new FrameworkElement[] { BodyFrame, NavigationSurface, WindowControlsSurface };
-    private FrameworkElement[] InnerDepthLayers => new FrameworkElement[] { SecondaryContent, PageScene };
-    // Inner layers have no dark shape of their own (the body's covers them): they fade in a little later instead.
+    private FrameworkElement[] DepthLayers => _depthLayers ??= [BodyFrame, NavigationSurface, WindowControlsSurface, AccountCardSurface];
+    private FrameworkElement[] InnerDepthLayers => _innerDepthLayers ??= [SecondaryContent, PageScene];
     private static double InnerOpacity(double p) => Math.Clamp((p - .08) / .55, 0, 1);
 
-    private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
-    private static double LayerOpacity(double p) => Math.Clamp(p / FadeSpan, 0, 1);
-    private static double LayerDarkness(double p) => Math.Clamp((1 - p) / (1 - DarkSpan), 0, 1);
+    private static double LayerOpacity(double p) => Math.Clamp(p / .85, 0, 1);
 
     /// <summary>Hides the surfaces in depth before the window is shown, so it can rise into view.</summary>
     public void PrepareShellSwitchEnter()
@@ -127,8 +116,16 @@ public partial class GlassLauncherView
     private void BeginDepth()
     {
         if (_depthActive) return;
+        SettleRailForWindowMotion();
+        CancelAccountCardShuffle();
         _depthActive = true;
-        _depthSavedTransforms = DepthLayers.Select(layer => layer.RenderTransform).ToArray();
+        FrameworkElement[] layers = DepthLayers;
+        _depthSavedTransforms = layers.Select(layer => layer.RenderTransform).ToArray();
+        _depthScales = layers.Select(_ => new ScaleTransform(1, 1)).ToArray();
+        for (int index = 0; index < layers.Length; index++) {
+            layers[index].RenderTransformOrigin = new Point(.5, .5);
+            layers[index].RenderTransform = _depthScales[index];
+        }
         // The inner layers keep their own (live) transforms: the depth scale is added after them and removed again.
         FrameworkElement[] inner = InnerDepthLayers;
         _innerSaved = inner.Select(layer => (layer.RenderTransform ?? Transform.Identity, layer.Opacity)).ToArray();
@@ -148,8 +145,8 @@ public partial class GlassLauncherView
         {
             double p = _depth[index];
             double scale = DepthScale + (1 - DepthScale) * p;
-            layers[index].RenderTransformOrigin = new Point(.5, .5);
-            layers[index].RenderTransform = new ScaleTransform(scale, scale);
+            ScaleTransform transform = _depthScales![index];
+            transform.ScaleX = transform.ScaleY = scale;
             layers[index].Opacity = LayerOpacity(p);
         }
         FrameworkElement[] inner = InnerDepthLayers;
@@ -159,87 +156,33 @@ public partial class GlassLauncherView
             _innerScales[index].ScaleX = _innerScales[index].ScaleY = scale;
             inner[index].Opacity = _innerSaved[index].Opacity * InnerOpacity(p);
         }
+        // Fade the root fill and any floating overlays as well as the individual panels.
+        _surfaceMaskHost.Opacity = Math.Clamp(_depth[0] / .3, 0, 1);
         SyncDepthShapes();
     }
 
-    // Everything shaped after the surfaces follows the scaled ones: the surface mask over the whole view, the dark
-    // shapes, the native blur and the window shape. A RenderTransform reaches TransformToAncestor only after the next
-    // arrange, so arrange first; otherwise the shapes lag a frame behind, and a frame that jumps straight to the end
-    // of the motion would leave the mask at the previous (smaller) size and clip the interface.
+    // Arrange the transforms once before measuring the mask and native blur.
     private void SyncDepthShapes()
     {
         if (IsLoaded) UpdateLayout();
-        UpdateWallpaperClip();
-        PlaceDarkShapes();
-        IReadOnlyList<GlassWindowRegion> blur = DepthBackdropRegions();
+        var surfaces = GetSurfaceRegions();
+        UpdateWallpaperClip(surfaces);
+        IReadOnlyList<GlassWindowRegion> blur = DepthBackdropRegions(surfaces);
         if (!blur.SequenceEqual(_lastDepthBackdrop)) { _lastDepthBackdrop = blur; RegionsChanged?.Invoke(this, EventArgs.Empty); }
     }
 
     // The depth progress of each surface in GetSurfaceRegions order (rail, body, window buttons, music dock...).
-    private double SurfaceDepth(int surface) => surface switch { 0 => _depth[1], 1 => _depth[0], _ => _depth[2] };
-    // Stacking order of each surface, bottom first: the body, the rail, then the window buttons and the dock.
-    private static int SurfaceStack(int surface) => surface switch { 0 => 1, 1 => 0, _ => surface };
-
-    // One dark shape over each surface, cut where a surface higher in the stack covers it (the window buttons sit in
-    // the body's notch), so a lit surface is never darkened by the one below it.
-    private void PlaceDarkShapes()
-    {
-        IReadOnlyList<GlassWindowRegion> surfaces = _depthActive ? GetSurfaceRegions() : Array.Empty<GlassWindowRegion>();
-        if (surfaces.Count == 0)
-        {
-            if (_darkLayer is not null) _darkLayer.Visibility = Visibility.Collapsed;
-            return;
-        }
-        Canvas layer = DarkLayer();
-        layer.Visibility = Visibility.Visible;
-        GeneralTransform toLayer;
-        try { toLayer = TransformToDescendant(layer); }
-        catch (InvalidOperationException) { return; }
-        while (layer.Children.Count > surfaces.Count) layer.Children.RemoveAt(layer.Children.Count - 1);
-        while (layer.Children.Count < surfaces.Count) layer.Children.Add(new Path { Fill = SwitchDarkBrush });
-        Geometry Shape(int index)
-        {
-            Rect bounds = toLayer.TransformBounds(surfaces[index].Bounds);
-            double radius = surfaces[index].CornerRadius * (DepthScale + (1 - DepthScale) * Math.Clamp(SurfaceDepth(index), 0, 1));
-            return new RectangleGeometry(bounds, radius, radius);
-        }
-        for (int index = 0; index < surfaces.Count; index++)
-        {
-            Geometry shape = Shape(index);
-            for (int other = 0; other < surfaces.Count; other++)
-                if (SurfaceStack(other) > SurfaceStack(index) && surfaces[other].Bounds.IntersectsWith(surfaces[index].Bounds))
-                    shape = new CombinedGeometry(GeometryCombineMode.Exclude, shape, Shape(other));
-            double p = Math.Clamp(SurfaceDepth(index), 0, 1);
-            var path = (Path)layer.Children[index];
-            path.Data = shape;
-            path.Opacity = LayerOpacity(p) * surfaces[index].Opacity * LayerDarkness(p);
-        }
-    }
-
-    private Canvas DarkLayer()
-    {
-        if (_darkLayer is not null) return _darkLayer;
-        _darkLayer = new Canvas { IsHitTestVisible = false };
-        Grid.SetColumnSpan(_darkLayer, 99);
-        Grid.SetRowSpan(_darkLayer, 99);
-        Panel.SetZIndex(_darkLayer, int.MaxValue);
-        ShellRoot.Children.Add(_darkLayer);
-        // The surfaces settle (window size, rail space) while the window is still in depth: keep the shapes on them.
-        ShellRoot.SizeChanged += (_, _) => { if (_depthActive) PlaceDarkShapes(); };
-        return _darkLayer;
-    }
-
+    private double SurfaceDepth(int surface) => surface switch { 0 => _depth[1], 1 => _depth[0], AccountRegionIndex => _depth[3], _ => _depth[2] };
     // The native blur under each surface: the surface's scaled bounds, faded with it.
-    private IReadOnlyList<GlassWindowRegion> DepthBackdropRegions()
+    private IReadOnlyList<GlassWindowRegion> DepthBackdropRegions(IReadOnlyList<GlassWindowRegion> surfaces)
     {
-        IReadOnlyList<GlassWindowRegion> surfaces = GetSurfaceRegions();
         if (surfaces.Count < 3) return surfaces;
         var regions = new List<GlassWindowRegion>(surfaces.Count);
         for (int index = 0; index < surfaces.Count; index++)
         {
-            double p = Math.Clamp(SurfaceDepth(index), 0, 1), visible = LayerOpacity(p);
+            double p = Math.Clamp(SurfaceDepth(index), 0, 1), visible = LayerOpacity(p) * _surfaceMaskHost.Opacity;
             if (visible <= .001 || index == 1 && WallpaperImage.Source is not null) continue;
-            double radius = index <= 2 ? surfaces[index].CornerRadius * (DepthScale + (1 - DepthScale) * p) : surfaces[index].CornerRadius;
+            double radius = index <= AccountRegionIndex ? surfaces[index].CornerRadius * (DepthScale + (1 - DepthScale) * p) : surfaces[index].CornerRadius;
             regions.Add(surfaces[index] with { CornerRadius = radius, Opacity = surfaces[index].Opacity * visible });
         }
         return regions;
@@ -263,9 +206,10 @@ public partial class GlassLauncherView
         _innerSaved = null;
         _innerScales = null;
         _depthActive = false;
+        _depthScales = null;
         _depthSavedTransforms = null;
         _lastDepthBackdrop = Array.Empty<GlassWindowRegion>();
-        PlaceDarkShapes();
+        _surfaceMaskHost.Opacity = 1;
         IsHitTestVisible = true;
         RefreshShapesAfterDepth();
         // Once more after the window has settled (its size and the rail space can still change right after a switch).

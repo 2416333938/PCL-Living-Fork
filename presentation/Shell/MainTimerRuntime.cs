@@ -9,6 +9,8 @@ namespace PCLLF.Presentation.Shell;
 
 public sealed class MainTimerHost {
     public Action HintTick = null!, MessageTick = null!, DragTick = null!, TaskbarRefresh = null!;
+    // Optional thread-safe queue check for shells without a periodic UI drag handler.
+    public Func<bool>? HasPendingFeedback;
     public Action<Action> Ui = null!, UiWait = null!;
     public Action<Action, string> StartThread = null!;
     public Func<Window> Window = null!;
@@ -41,13 +43,14 @@ public sealed class MainTimerRuntime {
             return aprilEnabled.Value;
         }
     }
-    public void Tick() {
+    public void Tick() => Tick(1);
+    private void Tick(int elapsedTicks) {
         try {
             host.HintTick(); host.MessageTick(); host.DragTick(); host.TaskbarRefresh();
         } catch (Exception ex) { Logger.Error(ex, "短程主时钟执行异常", LogBehavior.AlertThenCrash); }
-        timer150Count = checked(timer150Count + 1);
-        if (timer150Count != 150) return;
-        timer150Count = 0;
+        timer150Count += elapsedTicks;
+        if (timer150Count < 150) return;
+        timer150Count -= 150;
         try {
             if (host.ShowAprilButton() && difficultyDistance != 0) host.AprilRibble();
             host.Ui(() => {
@@ -125,9 +128,16 @@ public sealed class MainTimerRuntime {
         var run = lifetime = new CancellationTokenSource();
         host.StartThread(() => {
             try {
+                int elapsed = 0;
+                Action tick = () => { if (!run.IsCancellationRequested) Tick(elapsed); };
                 while (!run.IsCancellationRequested) {
-                    host.UiWait(() => { if (!run.IsCancellationRequested) Tick(); });
-                    Thread.Sleep(49);
+                    // Poll taskbar state at its own ~200 ms cadence without synchronously waking
+                    // the UI every 49 ms. Queued prompts and hints still get the next tick.
+                    if (++elapsed >= 4 || host.HasPendingFeedback?.Invoke() != false) {
+                        host.UiWait(tick);
+                        elapsed = 0;
+                    }
+                    Thread.Sleep(host.HasPendingFeedback is null ? 49 : 51);
                 }
             } catch (Exception ex) { Logger.Error(ex, "程序主时钟出错"); }
         }, "Timer Main");

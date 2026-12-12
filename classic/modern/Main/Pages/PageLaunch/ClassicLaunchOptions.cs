@@ -91,7 +91,7 @@ internal sealed class ClassicLaunchOptions
         recent.ToolTip = "继续游玩这个世界";
         _recent.Children.Add(recent);
         _recent.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(UIElement.Visibility)) { Source = right.CardRecentWorlds });
-        foreach (MyCheckBox check in new[] { right.CheckModDependencies, right.CheckAutoFillDependencies })
+        foreach (MyCheckBox check in new[] { right.CheckModDependencies, right.CheckAutoFillDependencies, right.CheckLaunchLog })
             _checks.Children.Add(ClassicJavaParts.Take(check));
     }
 
@@ -106,6 +106,11 @@ internal sealed class ClassicLaunchOptions
     private void SetOpen(bool open)
     {
         if (_open == open) return;
+        if (open) {
+            ModAnimation.AniControlEnabled++;
+            try { SettingService.RefreshSettings(_checks); }
+            finally { ModAnimation.AniControlEnabled--; }
+        }
         _open = open;
         AutomationProperties.SetName(_plus, open ? "收起启动选项" : "启动选项");
         bool animate = ModAnimation.AniControlEnabled == 0 && SystemParameters.ClientAreaAnimation && _root.IsLoaded;

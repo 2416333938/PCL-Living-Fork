@@ -11,6 +11,9 @@ internal static class Program
         ["application-services"] = ApplicationServiceChecks.Run,
         ["glass-context-navigation"] = GlassContextNavigationChecks.Run,
         ["glass-shell"] = GlassShellChecks.Run,
+        ["glass-startup-rail"] = GlassShellChecks.StartupRail,
+        ["glass-rail-layout"] = GlassShellChecks.RailLayout,
+        ["glass-system-wallpaper-poll"] = GlassShellChecks.SystemWallpaperPoll,
         ["glass-low-opacity-contrast"] = GlassShellChecks.LowOpacityForegroundContrast,
         ["glass-download-scroll"] = GlassMotionChecks.DownloadProgressDuringScroll,
         ["legacy-animation-scheduler"] = GlassMotionChecks.LegacyScheduler,
@@ -19,7 +22,10 @@ internal static class Program
         ["glass-choice-menu"] = GlassFeedbackChecks.ChoiceMenu,
         ["glass-onboarding-contrast"] = GlassFeedbackChecks.OnboardingContrast,
         ["shell-personalization"] = ShellPersonalizationChecks.Run,
+        ["classic-frost"] = _ => ShellPersonalizationChecks.ClassicFrostSamplesWallpaper(),
+        ["shell-style-chooser"] = ShellPersonalizationChecks.ChooserSavesBothStyles,
         ["glass-window"] = environment => GlassWindowIntegrationChecks.Run(environment),
+        ["glass-sidebar-refresh"] = environment => GlassWindowIntegrationChecks.Run(environment, sidebarRefreshOnly: true),
         ["classic-shell"] = OriginalClassicFrontendChecks.Run,
         ["glass-tooltip-hover"] = _ => GlassWindowIntegrationChecks.CheckScrollingToolTip(),
         ["terracotta-lobby"] = TerracottaLobbyChecks.Run,
@@ -31,6 +37,7 @@ internal static class Program
         ["glass-reported-regressions"] = GlassProjectionRegressionChecks.ReportedRegressions,
         ["resource-filter-defaults"] = GlassProjectionRegressionChecks.ResourceFilterDefaults,
         ["resource-detail-loader-filters"] = ResourceDetailLoaderFilterChecks.Run,
+        ["resource-shell-sync"] = ResourceShellSyncChecks.Run,
         ["glass-modal-lifecycle"] = GlassModalLifecycleChecks.Run,
         ["custom-content-security"] = CustomContentSecurityChecks.Run,
         ["workbench-commands"] = WorkbenchCommandChecks.Run,
@@ -61,6 +68,9 @@ internal static class Program
         ["world-backup-global"] = BackupResourceWorldChecks.RunGlobal,
         ["backup-preferences"] = BackupPreferenceChecks.Run,
         ["instance-list-scan"] = InstanceListScanChecks.Run,
+        ["shell-instance-selection"] = ShellInstanceSelectionChecks.Run,
+        ["shell-music-handoff"] = ShellMusicHandoffChecks.Run,
+        ["shell-switch-memory"] = ShellSwitchMemoryChecks.Run,
         ["instance-clone"] = CloneNativeChecks.Run,
         ["modpack-update"] = ModpackUpdateChecks.Run,
         ["modpack-update-origins"] = ModpackUpdateChecks.RunOrigins,
@@ -139,6 +149,8 @@ internal static class Program
         ["skin-site-authentication"] = SkinSiteAuthenticationChecks.Run,
         ["skin-library"] = SkinLibraryChecks.Run,
         ["mod-favorites"] = ModFavoriteChecks.Run,
+        ["favorite-batch"] = ModFavoriteChecks.Batch,
+        ["cross-shell-favorites"] = ModFavoriteChecks.CrossShell,
         ["glass-favorites-browse"] = ModFavoriteChecks.BrowseManyFavorites,
         ["update-log-prompt"] = UpdateLogPromptChecks.Run,
         ["instance-sidebar"] = InstanceSidebarChecks.Run,
@@ -163,6 +175,7 @@ internal static class Program
     };
     // These groups use a fresh profile or other explicit fixture inputs.
     private static readonly Dictionary<string, Action<FixtureEnvironment>> ExplicitCases = new(StringComparer.Ordinal) {
+        ["ordinary-launch-assets"] = OrdinaryLaunchAssetChecks.Run,
         ["glass-onboarding-tour"] = environment => GlassWindowIntegrationChecks.Run(environment, onboardingOnly: true),
         ["launch-settings-reset"] = LaunchOptionsResetChecks.Run,
         ["launch-relaunch"] = LaunchRelaunchChecks.Run,
@@ -313,7 +326,9 @@ internal static class Program
             Stopwatch run = Stopwatch.StartNew();
             bool interactiveGlass = args.SequenceEqual(new[] { "--groups", "glass-window" }, StringComparer.Ordinal) &&
                 Environment.GetEnvironmentVariable("PCLLF_GLASS_INTERACTIVE") == "1";
-            int budget = interactiveGlass ? 600000 : 60000;
+            bool measureMmc = args.SequenceEqual(new[] { "--groups", "mmc-launch-replay" }, StringComparer.Ordinal) &&
+                Environment.GetEnvironmentVariable("PCLLF_MMC_REPLAY_ASSETS") == "1";
+            int budget = interactiveGlass ? 600000 : measureMmc ? 125000 : 60000;
             int Remaining() => Math.Max(0, budget - checked((int)run.ElapsedMilliseconds));
             stdout = process.StandardOutput.ReadToEndAsync(); ObserveFault(stdout);
             stderr = process.StandardError.ReadToEndAsync(); ObserveFault(stderr);
@@ -347,7 +362,7 @@ internal static class Program
                 return 0;
             }
             if (!process.WaitForExit(Remaining()) || !Task.WaitAll(drains, Remaining()) || run.ElapsedMilliseconds >= budget)
-                throw new TimeoutException("Native facade host/output exceeded the same60-second deadline.");
+                throw new TimeoutException($"Native facade host/output exceeded the {budget / 1000}-second deadline.");
             Console.Write(stdout.GetAwaiter().GetResult()); Console.Error.Write(stderr.GetAwaiter().GetResult());
             outputPrinted = true;
             return process.ExitCode;

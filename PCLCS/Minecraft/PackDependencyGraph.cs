@@ -29,12 +29,14 @@ public sealed class PackDependencyProblem {
 /// </summary>
 public static class PackDependencyGraph {
     public static PackDependencyGraphResult Check(IEnumerable<string> enabledJars, string? minecraft,
-        Dictionary<ModLoaders, string> loaders, CancellationToken token = default, string? javaVersion = null) {
+        Dictionary<ModLoaders, string> loaders, CancellationToken token = default, string? javaVersion = null,
+        string? fabricOverrides = null, bool protectPackRootIds = false) {
         if (enabledJars is null) throw new ArgumentNullException(nameof(enabledJars));
         if (loaders is null) throw new ArgumentNullException(nameof(loaders));
         token.ThrowIfCancellationRequested();
         PackDependencyGraphResult result = new();
         PackUpdateModInspection.InspectionContext context = new() { MinecraftVersion = minecraft, JavaVersion = javaVersion, LoaderKnown = loaders.Count > 0, IgnoreJavaRequirements = true };
+        context.FabricDependencyOverridesContents = fabricOverrides;
         foreach (var loader in loaders) {
             string? id = loader.Key switch {
                 ModLoaders.Fabric => "fabricloader", ModLoaders.Forge => "forge",
@@ -69,6 +71,13 @@ public static class PackDependencyGraph {
         }
         token.ThrowIfCancellationRequested();
         Inspection.BuildReport(report, token);
+        if (protectPackRootIds) {
+            // The author's pack update must explicitly choose which physical root file to retain.
+            foreach (var issue in report.Issues.Where(issue => issue.KindValue == ModDependencyIssueKind.DuplicateId && !issue.IsError)) {
+                issue.IsError = true;
+                issue.Message += "。更新整合包前，请选择要保留的模组文件。";
+            }
+        }
         result.Report = report;
         result.Problems.AddRange(report.Issues.Select(issue => new PackDependencyProblem {
             Kind = issue.KindValue, IsError = issue.IsError, OwnerPath = issue.Owner?.RootPath ?? "",
@@ -80,7 +89,10 @@ public static class PackDependencyGraph {
         var unknownRequired = report.Edges.Where(edge => edge.Evaluated && !edge.ConditionBypassed &&
             edge.Requirement.KindValue == ModDependencyKind.Required &&
             (edge.Requirement.IsUnknown || edge.StateValue == ModDependencyMatchState.Unknown)).ToArray();
-        result.HasUnknown |= report.MetadataIncomplete || unknownRequired.Length > 0;
+        var unknownSelection = report.Issues.Where(issue =>
+            issue.KindValue is ModDependencyIssueKind.DependencySelection or ModDependencyIssueKind.DuplicateId && !issue.IsError).ToArray();
+        result.HasUnknown |= report.MetadataIncomplete || unknownRequired.Length > 0 || unknownSelection.Length > 0;
+        result.UnverifiedFiles.AddRange(unknownSelection.Select(issue => issue.Owner.RootPath));
         result.UnverifiedFiles.AddRange(unknownRequired.Select(edge => edge.Owner.RootPath));
         result.Warnings.AddRange(unknownRequired.Select(edge => "文件 " + Path.GetFileName(edge.Owner.RootPath) + "：" +
             edge.Owner.Display + " 需要 " + edge.Requirement.Display + "，当前无法完整确认。"));

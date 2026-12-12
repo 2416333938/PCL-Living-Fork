@@ -151,14 +151,14 @@ public partial class GlassLauncherView
     private Canvas? _farewellDecor;
     private Rectangle? _farewellSeam;
     private readonly TranslateTransform _farewellSlide = new();
+    private readonly RectangleGeometry _farewellBodyClip = new(), _farewellRailClip = new();
     private ScaleTransform? _railBreath;
 
     // As the body folds towards the rail, its content slides along under it and a seam of light runs on the edge.
-    private void ApplyBodyFarewell(double body)
+    private void ApplyBodyFarewell(double body, Rect visible)
     {
         if (!ReferenceEquals(BodyContentRoot.RenderTransform, _farewellSlide)) BodyContentRoot.RenderTransform = _farewellSlide;
         _farewellSlide.X = -BodyFrame.ActualWidth * .3 * EaseOutCubic(body);
-        Rect visible = FarewellBodyRect();
         if (_farewellDecor is null)
         {
             Color ink = DecorColor;
@@ -197,8 +197,11 @@ public partial class GlassLauncherView
         double breath = SplashSegment(rail, .42, 1);
         double visible = height - (height - SplashTile) * roll;
         double corner = NavigationSurface.CornerRadius.TopLeft;
-        NavigationSurface.Clip = new RectangleGeometry(new Rect(0, 0, width, Math.Max(SplashTile, visible)), corner, corner);
+        _farewellRailClip.Rect = new Rect(0, 0, width, Math.Max(SplashTile, visible));
+        _farewellRailClip.RadiusX = _farewellRailClip.RadiusY = corner;
+        NavigationSurface.Clip = _farewellRailClip;
         foreach (UIElement item in RailItems) item.Opacity = 1 - Math.Clamp(roll * 1.4, 0, 1);
+        AccountCardSurface.Opacity = 1 - Math.Clamp(roll * 1.4, 0, 1);
         if (_railBreath is null)
         {
             _railBreath = new ScaleTransform(1, 1);
@@ -208,14 +211,6 @@ public partial class GlassLauncherView
         // A little swell, then gone: like a bubble letting go.
         _railBreath.ScaleX = _railBreath.ScaleY = 1 + .08 * Math.Sin(Math.PI * breath) - .3 * breath * breath;
         NavigationSurface.Opacity = 1 - breath * breath;
-    }
-
-    // The rail's blur follows its rolled-up shape.
-    private GlassWindowRegion RailFarewellRegion(GlassWindowRegion rail, double opacity)
-    {
-        if (NavigationSurface.Clip is not RectangleGeometry clip || clip.Rect.IsEmpty) return rail with { Opacity = rail.Opacity * opacity };
-        try { return rail with { Bounds = NavigationSurface.TransformToAncestor(this).TransformBounds(clip.Rect), Opacity = rail.Opacity * opacity }; }
-        catch (InvalidOperationException) { return rail with { Opacity = rail.Opacity * opacity }; }
     }
 
     private void ResetFarewellDecor()
@@ -229,5 +224,6 @@ public partial class GlassLauncherView
         NavigationSurface.RenderTransform = Transform.Identity;
         _railBreath = null;
         foreach (UIElement item in RailItems) item.Opacity = 1;
+        AccountCardSurface.Opacity = 1;
     }
 }

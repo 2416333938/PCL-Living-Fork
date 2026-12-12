@@ -148,6 +148,13 @@ internal static class MmcCompilationTests {
     private static void Logging() {
         var profile = Good(Compile(new() { ["logging"] = new { argument = "-Dlog4j.configurationFile=${path}", type = "log4j2-xml", file = new { id = "fixture.xml", url = "https://example.invalid/log.xml", sha1 = new string('a', 40), size = 10 } } }));
         Require(profile.AuxiliaryArtifacts.Any(a => a.Role == MmcArtifactRole.LoggingConfiguration && a.RelativePath == "logging/fixture.xml") && profile.JvmArguments[^1].Value == "-Dlog4j.configurationFile=${mmc_logging_config}", "Logging file/argument binding lost.");
+        var client = new { argument = "-Dlog4j.configurationFile=${path}", type = "log4j2-xml",
+            file = new { id = "client.xml", url = "https://example.invalid/client.xml", sha1 = new string('b', 40), size = 20 } };
+        var nested = Good(Compile(new() { ["logging"] = new { client } }));
+        Require(nested.AuxiliaryArtifacts.Single(a => a.Role == MmcArtifactRole.LoggingConfiguration).RelativePath == "logging/client.xml" &&
+            nested.JvmArguments[^1].Value == profile.JvmArguments[^1].Value, "Nested client logging did not use the verified logging path.");
+        Error(Compile(new() { ["logging"] = new { client, file = client.file } }), "MMC_UNSUPPORTED_REQUIRED");
+        Error(Compile(new() { ["logging"] = new { client = new { client.argument, type = "other", client.file } } }), "MMC_UNSUPPORTED_REQUIRED");
     }
     private static void Provenance() {
         var first = Good(Compile(new() { ["libraries"] = new[] { Library("fixture:a:1") } }));

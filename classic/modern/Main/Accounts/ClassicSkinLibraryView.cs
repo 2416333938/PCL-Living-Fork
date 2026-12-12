@@ -266,16 +266,16 @@ internal sealed class ClassicSkinLibraryView : ClassicAccountsPage.ISectionView
     {
         try
         {
-            BitmapSource image = await Task.Run(() =>
+            var (image, cape) = await Task.Run<(BitmapSource Image, BitmapSource? Cape)>(() =>
             {
                 SkinLibraryPreview preview = _library.LoadPreview(entry.Id, entry.Kind);
-                if (entry.Kind == SkinTextureKind.Cape) return GlassSkinTexture.CapeFront(preview.Texture);
+                if (entry.Kind == SkinTextureKind.Cape) return (GlassSkinTexture.CapeFront(preview.Texture), preview.Texture);
                 uint[] pixels = GlassSkinTexture.Normalise(preview.Texture);
                 lock (_skins) _skins[entry.Id] = (pixels, preview.Texture, preview.Model);
-                return GlassSkinTexture.FrontViewLayered(pixels, preview.Model);
+                return (GlassSkinTexture.FrontViewLayered(pixels, preview.Model), null);
             }, token);
             if (token.IsCancellationRequested) return;
-            if (entry.Kind == SkinTextureKind.Cape) _capes[entry.Id] = await Task.Run(() => _library.LoadPreview(entry.Id, entry.Kind).Texture, token);
+            if (cape is not null) _capes[entry.Id] = cape;
             picture.Source = image;
             if (entry.Id == _selectedSkin || entry.Id == _selectedCape) RefreshViewer();
         }

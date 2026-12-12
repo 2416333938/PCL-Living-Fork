@@ -31,7 +31,7 @@ internal static class PackUpdateMetadataTests {
             string content = Toml("appliedenergistics2") +
                 "# modId='comment_is_not_a_mod'\n[[mods]]\nmodId = 'appliedflux' # own second module\nversion='2'\n" +
                 "description = '''A multiline description\nmodId='text_is_not_a_mod'\n[[mods]]\n'''\n" +
-                "[[dependencies.appliedflux]]\nmodId='" + (kind == ModLoaders.NeoForge ? "neoforge" : "forge") + "'\ntype='required'\nversionRange='[21,)'\n";
+                "[[dependencies.appliedflux]]\nmodId='" + (kind == ModLoaders.NeoForge ? "neoforge" : "forge") + "'\ntype='required'\nmandatory=true\nversionRange='[21,)'\n";
             PackModInspection result = PackUpdateModInspection.Read(f.Jar(kind + ".jar", (entry, Utf8(content))), mc, Loader(kind, loader));
             Check(result.Confirmed && result.OwnIds.SetEquals(new[] { "appliedenergistics2", "appliedflux" }), "TOML dependencies/comment/string leaked into own identities.");
             Check(result.ProvidedIds.Count == 0, "TOML dependency became a provided alias.");

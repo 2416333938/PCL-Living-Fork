@@ -20,7 +20,7 @@ using Microsoft.VisualBasic.CompilerServices;
 namespace PCLCS;
 // Full LF declarations at 50b028da5fcad2226d74d901a41d8c43a249bfb2 (MPL-2.0 for PCLLF-original code).
 // PCL/CE fixed-source provenance remains in Contracts; no CE policy imported.
-public static class ModDependencyVersions {
+public static partial class ModDependencyVersions {
         public static ModDependencyMatchState Combine(global::System.Collections.Generic.IEnumerable<ModDependencyMatchState> states, global::System.Boolean all)
         {
             ModDependencyMatchState[] Values = states.ToArray();
@@ -42,10 +42,12 @@ public static class ModDependencyVersions {
         {
             return MatchVersions(actual, new global::Newtonsoft.Json.Linq.JValue(requirement), syntax);
         }
-        public static ModDependencyMatchState MatchVersions(global::System.String actual, global::Newtonsoft.Json.Linq.JToken requirement, global::System.String syntax, global::System.Int32 depth = 0)
+        public static ModDependencyMatchState MatchVersions(global::System.String actual, global::Newtonsoft.Json.Linq.JToken requirement, global::System.String syntax, global::System.Int32 depth = 0, string fabricLoaderVersion = null)
         {
             if ((((depth) > (32)) || requirement is null))
                 return ModDependencyMatchState.Unknown;
+            if (syntax == "fabric")
+                return MatchFabric(actual, requirement, fabricLoaderVersion);
             if (requirement is global::Newtonsoft.Json.Linq.JArray)
                 return Combine(((global::Newtonsoft.Json.Linq.JArray)(requirement)).Select(Value => MatchVersions(actual, Value, syntax, (depth) + (1))), false);
             if (requirement is global::Newtonsoft.Json.Linq.JObject)
@@ -61,13 +63,13 @@ public static class ModDependencyVersions {
             }
             if ((requirement.Type != global::Newtonsoft.Json.Linq.JTokenType.String))
                 return ModDependencyMatchState.Unknown;
+            if (syntax == "maven")
+                return MatchMaven(actual, requirement.ToString());
             global::System.String Range = requirement.ToString().Trim();
             if ((string.IsNullOrEmpty(Range) || (Range == "*")))
                 return ModDependencyMatchState.Satisfied;
             if ((((((global::System.String.IsNullOrWhiteSpace(actual)) || (actual == "未知版本")) || (actual.Equals("unknown", global::System.StringComparison.OrdinalIgnoreCase))) || (actual.Contains("$" + "{"))) || (Range.Contains("$" + "{"))))
                 return ModDependencyMatchState.Unknown;
-            if ((syntax == "maven"))
-                return MatchMaven(actual, Range);
             if (Range.Contains("||"))
                 return Combine(Range.Split(new string[] { "||" }, global::System.StringSplitOptions.None).Select(Value => MatchVersion(actual, Value, syntax)), false);
             Range = global::System.Text.RegularExpressions.Regex.Replace(Range, @"([><=~^]+)\s+", "$1");
@@ -244,80 +246,4 @@ public static class ModDependencyVersions {
                     }
             }
         }
-        private static bool TryCompareOrderedMaven(string left, string right, out int comparison) {
-            comparison = 0;
-            const string supported = @"^\d+(?:\.\d+)*(?:-(?:alpha|beta|milestone|rc|cr|snapshot)(?:[.-]?\d+)?)?$";
-            if (!Regex.IsMatch(left, supported, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
-                !Regex.IsMatch(right, supported, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return false;
-            var first = ParseVersion(left); var second = ParseVersion(right);
-            if (first is null || second is null) return false;
-            comparison = CompareVersions(new NumericVersion { Parts = first.Parts }, new NumericVersion { Parts = second.Parts });
-            if (comparison != 0) return true;
-            if (first.Prerelease is null) comparison = second.Prerelease is null ? 0 : 1;
-            else if (second.Prerelease is null) comparison = -1;
-            else if (!string.Equals(first.Prerelease, second.Prerelease, StringComparison.OrdinalIgnoreCase)) return false;
-            return true;
-        }
-        private static ModDependencyMatchState MatchMaven(global::System.String Actual, global::System.String Range)
-        {
-            // Maven's bare version is a soft preference, not an exact constraint.
-            if (((!(Range.StartsWith("[", global::System.StringComparison.Ordinal))) && (!(Range.StartsWith("(", global::System.StringComparison.Ordinal)))))
-                return ModDependencyMatchState.Unknown;
-            var Intervals = global::System.Text.RegularExpressions.Regex.Matches(Range, @"[\[\(][^\[\]\(\)]*[\]\)]");
-            if ((((Intervals.Count) == (0)) || !string.IsNullOrEmpty(global::System.Text.RegularExpressions.Regex.Replace(Range, @"[\[\(][^\[\]\(\)]*[\]\)]", "").Trim(' ', ','))))
-                return ModDependencyMatchState.Unknown;
-            var Values = new global::System.Collections.Generic.List<ModDependencyMatchState>();
-            foreach (global::System.Text.RegularExpressions.Match Interval in Intervals)
-            {
-                global::System.String Raw = Interval.Value;
-                global::System.String Body = Raw.Substring(1, (Raw.Length) - (2));
-                global::System.String[] Parts = Body.Split(',');
-                if (((Parts.Length) == (1)))
-                {
-                    if ((((Raw[0]) != ('[')) || ((Raw.Last()) != (']'))))
-                    {
-                        Values.Add(ModDependencyMatchState.Unknown);
-                    }
-                    else
-                    {
-                        if (!TryCompareOrderedMaven(Actual, Parts[0].Trim(), out int equalComparison))
-                        {
-                            Values.Add((global::System.String.Equals(Actual, Parts[0].Trim(), global::System.StringComparison.Ordinal)) ? (ModDependencyMatchState.Satisfied) : (ModDependencyMatchState.Unknown));
-                        }
-                        else
-                        {
-                            Values.Add(equalComparison == 0 ? ModDependencyMatchState.Satisfied : ModDependencyMatchState.Unsatisfied);
-                        }
-                    }
-                    continue;
-                }
-                // Known prereleases have a proven relation to numeric releases.
-                // Distinct qualifier spellings/orders stay deliberately unknown.
-                if (Parts.Length != 2)
-                {
-                    Values.Add(ModDependencyMatchState.Unknown);
-                    continue;
-                }
-                var Bounds = new global::System.Collections.Generic.List<ModDependencyMatchState>();
-                for (global::System.Int32 Index = 0; Index <= 1; Index++)
-                {
-                    global::System.String Bound = Parts[Index].Trim();
-                    if (string.IsNullOrEmpty(Bound))
-                    {
-                        Bounds.Add(ModDependencyMatchState.Satisfied);
-                        continue;
-                    }
-                    if (!TryCompareOrderedMaven(Actual, Bound, out int Compare))
-                    {
-                        Bounds.Add(ModDependencyMatchState.Unknown);
-                        continue;
-                    }
-                    global::System.Boolean Fits = ((Index) == (0)) ? (((Compare) > (0)) || (((((Compare) == (0)) && ((Raw[0]) == ('[')))))) : (((Compare) < (0)) || (((((Compare) == (0)) && ((Raw.Last()) == (']'))))));
-                    Bounds.Add((Fits) ? (ModDependencyMatchState.Satisfied) : (ModDependencyMatchState.Unsatisfied));
-                }
-                Values.Add(Combine((global::System.Collections.Generic.IEnumerable<ModDependencyMatchState>)Bounds, true));
-            }
-            return Combine((global::System.Collections.Generic.IEnumerable<ModDependencyMatchState>)Values, false);
-        }
-
 }

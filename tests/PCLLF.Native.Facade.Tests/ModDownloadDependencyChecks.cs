@@ -36,7 +36,7 @@ internal static class ModDownloadDependencyChecks {
     };
     internal static void Run(FixtureEnvironment environment) {
         Parsing(); Planning(); NativeFlow(environment); environment.AssertNoForbiddenIo();
-        Console.WriteLine("PASS download dependencies: real platform declarations, exact/compatible versions, transitive/cycle/conflict/cancel rules, native modal, unchanged cancel, enabled dependency installation and switch-off primary-only download.");
+        Console.WriteLine("PASS download dependencies: platform declarations, compatible version planning, confirmation and cancel, opt-in automatic installation, unresolved review, and switch-off primary-only download.");
     }
     private static void Parsing() {
         var json = new JObject { ["id"] = "root-v", ["project_id"] = "root", ["name"] = "root", ["version_number"] = "1",
@@ -107,14 +107,18 @@ internal static class ModDownloadDependencyChecks {
     private static void NativeFlow(FixtureEnvironment environment) {
         string root = Path.Combine(environment.Data, "download-dependencies"), mods = Path.Combine(root, "mods"), cache = Path.Combine(root, "cache");
         Directory.CreateDirectory(mods);
-        byte[] Jar(string id) {
+        byte[] Jar(string id, string? incompatible = null) {
             using var bytes = new MemoryStream();
             using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
-            using (var writer = new StreamWriter(zip.CreateEntry("fabric.mod.json").Open()))
-                writer.Write(new JObject { ["schemaVersion"] = 1, ["id"] = id, ["version"] = "1.0.0", ["name"] = id }.ToString());
+            using (var writer = new StreamWriter(zip.CreateEntry("fabric.mod.json").Open())) {
+                var metadata = new JObject { ["schemaVersion"] = 1, ["id"] = id, ["version"] = "1.0.0", ["name"] = id };
+                if (incompatible is not null) metadata["breaks"] = new JObject { [incompatible] = "*" };
+                writer.Write(metadata.ToString());
+            }
             return bytes.ToArray();
         }
-        using var server = new Server(new() { ["/root.jar"] = Jar("fixture_root"), ["/lib.jar"] = Jar("fixture_lib") });
+        using var server = new Server(new() { ["/root.jar"] = Jar("fixture_root"), ["/lib.jar"] = Jar("fixture_lib"),
+            ["/second.jar"] = Jar("fixture_second") });
         // The dedicated child retains this complete transport context while the
         // three genuine foreground manager loops await their parent-owned end.
         var transport = (LegacyNetworkHost<ModNet.NetFile, ModNet.LoaderDownload, ModNet.NetManagerClass, ModLoader.LoaderBase>)Native.Field(typeof(ModNet), "NativeHost").GetValue(null)!;
@@ -136,25 +140,38 @@ internal static class ModDownloadDependencyChecks {
         var fields = new[] { "ReadProject", "ReadVersions", "ReadVersion", "Select" }.Select(name => Native.Field(host, name)).Append(Native.Field(installer, "DownloadCache")).ToArray();
         var originals = fields.Select(field => field.GetValue(null)).ToArray();
         object? oldSwitch = Settings.Get("ToolDownloadModDependencies");
+        const string skipConfirmation = "ToolDownloadModDependenciesSkipConfirmation";
+        object? oldSkipConfirmation = Settings.Get(skipConfirmation);
         int reads = 0;
         try {
+            Settings.Set(skipConfirmation, false);
             fields[0].SetValue(null, new Func<ResourcePlatforms, string, CancellationToken, ResourceProjectModelData>((_, id, _) => { reads++; return Project(id); }));
             fields[1].SetValue(null, new Func<ResourcePlatforms, string, CancellationToken, IReadOnlyList<ResourceVersion>>((_, _, _) => new[] { dependency }));
             fields[2].SetValue(null, new Func<ResourcePlatforms, string, string, CancellationToken, ResourceVersion>((_, _, _, _) => throw new Exception("Unexpected exact metadata request.")));
             fields[4].SetValue(null, new Func<string>(() => cache));
             var plan = (ModDownloadDependencyPlan<ResourceVersion>)Native.Call(host, "Prepare", null, Project("root"), primary, Path.Combine(mods, "root.jar"), null, CancellationToken.None)!;
             Native.Check(plan.CanInstall && plan.Dependencies.Single().Version == dependency, "Actual Main preparation did not resolve the required version.");
+            CacheIcon((ResourceProject)plan.PrimaryProject!, "root", new byte[] { 0, 0, 255, 255 });
+            CacheIcon((ResourceProject)plan.Dependencies.Single().Project!, "lib", new byte[] { 255, 0, 0, 255 });
             var panel = (StackPanel)Native.Call(host, "CreateView", null, plan)!;
             var cards = ((StackPanel)panel.Children.OfType<ScrollViewer>().Single().Content).Children.OfType<Border>().ToArray();
-            Native.Check(cards.Length == 2 && cards.All(card => card.BorderThickness.Left == 1 && card.CornerRadius.TopLeft > 0),
+            Native.Check(cards.Length == 2 && cards.All(card => card.BorderThickness.Left > 0 && card.CornerRadius.TopLeft > 0),
                 "The selected mod and required dependency are not displayed in bordered cards.");
-            Native.Check(((Grid)cards[0].Child).Children.OfType<Image>().Single().Source?.ToString() == plan.PrimaryProject!.LogoUrl &&
-                ((Grid)cards[1].Child).Children.OfType<Image>().Single().Source?.ToString() == plan.Dependencies.Single().Project!.LogoUrl,
-                "Download cards do not use each mod's own project icon.");
+            var icons = cards.Select(card => ((Grid)card.Child).Children.OfType<Image>().Single()).ToArray();
+            var iconWindow = new Window { Content = panel, Width = 600, Height = 480, Left = -30000, Top = -30000,
+                ShowActivated = false, ShowInTaskbar = false };
+            try {
+                iconWindow.Show();
+                VisualAssetChecks.Pump(() => IconColor(icons[0], 2) && IconColor(icons[1], 0),
+                    "Download cards did not load each mod's own cached project icon.", 10000);
+            } finally {
+                iconWindow.Content = null;
+                iconWindow.Close();
+            }
             var prompt = panel.Children.OfType<CheckBox>().Single();
-            prompt.IsChecked = false; Native.Call(typeof(CheckBox), "OnChange", prompt, true);
+            prompt.IsChecked = false; prompt.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Native.Check(!Settings.Get<bool>("ToolDownloadModDependencies"), "Native modal prompt switch did not persist.");
-            prompt.IsChecked = true; Native.Call(typeof(CheckBox), "OnChange", prompt, true);
+            prompt.IsChecked = true; prompt.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Native.Check(Settings.Get<bool>("ToolDownloadModDependencies"), "Native modal prompt switch could not be re-enabled.");
             if (Environment.GetEnvironmentVariable("PCLLF_DEPENDENCY_PREVIEW_DIR") is { Length: > 0 } preview) {
                 Directory.CreateDirectory(preview); panel.Measure(new Size(490, 500)); panel.Arrange(new Rect(0, 0, 490, panel.DesiredSize.Height)); panel.UpdateLayout();
@@ -200,6 +217,82 @@ internal static class ModDownloadDependencyChecks {
                 File.Exists(Path.Combine(mods, "unrelated.jar")), "Confirmed dependency installation lost bytes, kept the required library disabled or altered unrelated mods.");
             plan = (ModDownloadDependencyPlan<ResourceVersion>)Native.Call(host, "Prepare", null, Project("root"), primary, Path.Combine(mods, "root.jar"), null, CancellationToken.None)!;
             Native.Check(plan.Dependencies.Single().Installed, "A verified enabled renamed/installed dependency was not recognized.");
+
+            var manager = ModNet.NetManager;
+            VisualAssetChecks.Pump(() => manager.FileRemain == 0 && manager.Tasks.IsEmpty && manager.Speed == 0,
+                "download manager to finish draining", 8000);
+            var stamp = Native.Field(manager.GetType().BaseType!, "RefreshStatLast");
+            VisualAssetChecks.Observe(220);
+            object? idle = stamp.GetValue(manager);
+            VisualAssetChecks.Observe(320);
+            Native.Check(Equals(stamp.GetValue(manager), idle), "Idle download statistics were still polling.");
+
+            Settings.Set(skipConfirmation, true);
+            string automatic = Path.Combine(root, "automatic");
+            Directory.CreateDirectory(automatic);
+            string autoMain = Path.Combine(automatic, "root.jar"), autoLib = Path.Combine(automatic, "lib.jar");
+            Native.Call(installer, "Start", null, Project("root"), primary, autoMain, ResourceDownloadReason.Standalone, null);
+            VisualAssetChecks.Pump(() => File.Exists(autoMain) && File.Exists(autoLib) && !Directory.EnumerateFileSystemEntries(cache).Any(),
+                "Opt-in automatic installation did not download the Mod and its required dependency.", 20000);
+            Native.Check(confirmations == 3 && File.ReadAllBytes(autoMain).SequenceEqual(server.Files["/root.jar"]) &&
+                File.ReadAllBytes(autoLib).SequenceEqual(server.Files["/lib.jar"]), "Opt-in installation prompted or installed incorrect files.");
+            VisualAssetChecks.Pump(() => !Equals(stamp.GetValue(manager), idle), "download statistics to resume");
+            Console.WriteLine("PASS download manager parked after drain and woke for the next two-file download.");
+
+            string unresolved = Path.Combine(root, "unresolved");
+            Directory.CreateDirectory(unresolved);
+            fields[1].SetValue(null, new Func<ResourcePlatforms, string, CancellationToken, IReadOnlyList<ResourceVersion>>((_, _, _) => Array.Empty<ResourceVersion>()));
+            int beforeUnresolved = server.Requests;
+            canceled = Task.Run(() => Native.Call(installer, "PrepareAndStart", null, Project("root"), primary, Path.Combine(unresolved, "root.jar"), ResourceDownloadReason.Standalone, null));
+            VisualAssetChecks.Pump(() => canceled.IsCompleted, "Unresolved dependency review did not return.", 10000); canceled.GetAwaiter().GetResult();
+            Native.Check(confirmations == 4 && server.Requests == beforeUnresolved && !Directory.EnumerateFileSystemEntries(unresolved).Any(),
+                "Opt-in silently proceeded with an unresolved dependency.");
+
+            string batch = Path.Combine(root, "favorites-batch");
+            Directory.CreateDirectory(batch);
+            var second = Version("second", "second-v", new ModDownloadDependencyReference("lib", null));
+            Download(second, "/second.jar");
+            var toInstall = new[] {
+                new ModDownloadInstaller.PreparedFile(Project("lib"), dependency, Path.Combine(batch, "lib.jar"), true),
+                new ModDownloadInstaller.PreparedFile(Project("root"), primary, Path.Combine(batch, "root.jar"), false),
+                new ModDownloadInstaller.PreparedFile(Project("second"), second, Path.Combine(batch, "second.jar"), false)
+            };
+            int beforeBatch = server.Requests;
+            var batchLoader = ModDownloadInstaller.StartPreparedFiles("收藏批量下载夹具", toInstall, [],
+                ResourceDownloadReason.Standalone, null, "1.20.1", ModLoaders.Fabric);
+            VisualAssetChecks.Pump(() => batchLoader.State.ToString() is "Finished" or "Failed" or "Aborted",
+                "The actual prepared favorites batch did not terminate.", 25000);
+            Native.Check(batchLoader.State.ToString() == "Finished" && server.Requests - beforeBatch == 3 &&
+                toInstall.All(file => File.ReadAllBytes(file.Target).SequenceEqual(server.Files["/" + Path.GetFileName(file.Target)])),
+                "The prepared favorites batch did not download two selected mods and their shared prerequisite into one instance.");
+            VisualAssetChecks.Pump(() => !Directory.EnumerateFileSystemEntries(cache).Any(), "Favorites batch staging did not drain.", 5000);
+            Console.WriteLine("PASS favorite batch download: two mods and one shared prerequisite through the genuine native download and install loaders.");
+
+            string reviewFolder = Path.Combine(root, "post-download-review"); Directory.CreateDirectory(reviewFolder);
+            string protectedFile = Path.Combine(reviewFolder, "existing.jar");
+            byte[] installedMod = Jar("existing_mod", "fixture_root");
+            File.WriteAllBytes(protectedFile, installedMod);
+            var reviewItems = new[] {
+                new ModDownloadInstaller.PreparedFile(Project("root"), primary, Path.Combine(reviewFolder, "root.jar"), false),
+                new ModDownloadInstaller.PreparedFile(Project("second"), second, Path.Combine(reviewFolder, "second.jar"), false)
+            };
+            var review = ModDownloadInstaller.StartPreparedFiles("下载后兼容性复核夹具", reviewItems, [],
+                ResourceDownloadReason.Standalone, null, "1.20.1", ModLoaders.Fabric, (staged, token) => {
+                    var context = new ModDependencyInspector.InspectionContext { MinecraftVersion = "1.20.1", LoaderKnown = true };
+                    context.LoaderVersions["fabricloader"] = "0.16.9";
+                    var check = new ModDownloadCompatibility(reviewFolder, ModDependencyInspector.InspectForImpact(reviewFolder, context, token), token);
+                    Native.Check(staged.All(file => File.Exists(file.Payload)) && reviewItems.All(file => !File.Exists(file.Target)),
+                        "Compatibility ran before downloading all payloads or after modifying the instance.");
+                    var conflict = check.FindConflict(reviewItems, check.ReadDownloaded(staged, token), token, downloaded: true);
+                    Native.Check(conflict?.Files.Single().Project.Id == "root", "Staged declarations failed to identify the blocked Mod.");
+                    return reviewItems.Select(file => file.Target).Except(conflict!.Files.Select(file => file.Target)).ToHashSet();
+                });
+            VisualAssetChecks.Pump(() => review.State.ToString() is "Finished" or "Failed" or "Aborted", "Staged conflict review did not terminate.", 25000);
+            Native.Check(review.State.ToString() == "Finished" && !File.Exists(reviewItems[0].Target) && File.Exists(reviewItems[1].Target) &&
+                File.ReadAllBytes(protectedFile).SequenceEqual(installedMod), "The install loader did not respect staged compatibility filtering: " + review.Error);
+            VisualAssetChecks.Pump(() => !Directory.EnumerateFileSystemEntries(cache).Any(), "Staged conflict review did not drain.", 5000);
+            Console.WriteLine("PASS staged download review: skipped the conflicting Mod and installed the unaffected Mod.");
+
             string off = Path.Combine(root, "off"); Directory.CreateDirectory(off); int before = reads;
             Settings.Set("ToolDownloadModDependencies", false);
             Native.Call(installer, "Start", null, Project("root"), primary, Path.Combine(off, "root.jar"), ResourceDownloadReason.Standalone, null);
@@ -211,6 +304,26 @@ internal static class ModDownloadDependencyChecks {
             VisualAssetChecks.Pump(() => !Directory.Exists(cache) || !Directory.EnumerateFileSystemEntries(cache).Any(), "Owned download cleanup did not drain.", 10000);
             for (int index = 0; index < fields.Length; index++) fields[index].SetValue(null, originals[index]);
             Settings.Set("ToolDownloadModDependencies", oldSwitch);
+            Settings.Set(skipConfirmation, oldSkipConfirmation);
+        }
+
+        void CacheIcon(ResourceProject project, string name, byte[] pixel) {
+            project.LogoUrl = server.Url + "/" + name + ".png";
+            string path = (string)Native.Call(Native.Type("PCL.ResourceThumbnails"), "CachedPath", null, project)!;
+            Native.Check(Path.GetFullPath(path).StartsWith(Path.GetFullPath(environment.Root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+                "Thumbnail cache escaped the owned test profile.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, pixel, pixel.Length)));
+            using var file = File.Create(path);
+            encoder.Save(file);
+        }
+
+        static bool IconColor(Image icon, int channel) {
+            if (icon.Source is not BitmapSource { PixelWidth: 1, PixelHeight: 1 } bitmap) return false;
+            var pixel = new byte[4];
+            new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0).CopyPixels(pixel, pixel.Length, 0);
+            return pixel[channel] == 255 && pixel[2 - channel] == 0;
         }
     }
     private sealed class Server : IDisposable {

@@ -145,6 +145,14 @@ public sealed class GlassSurface : Border {
 
     internal void InvalidateMaterialPaint(bool includeBackdrop) => _material?.InvalidatePaint(includeBackdrop);
 
+    private double? _paintWidth;
+    /// <summary>Draw the tint and outline at the revealed width of a clipped surface during a transition.</summary>
+    public void SetPaintWidth(double? width) {
+        if (_paintWidth == width) return;
+        _paintWidth = width;
+        InvalidateMaterialPaint(includeBackdrop: false);
+    }
+
     private static void OnPaintPropertyChanged(DependencyObject element, DependencyPropertyChangedEventArgs args) {
         if (!ReferenceEquals(args.OldValue, args.NewValue)) ((GlassSurface)element).InvalidateMaterialPaint(includeBackdrop: false);
     }
@@ -299,10 +307,11 @@ public sealed class GlassSurface : Border {
         }
     }
     private void RelativeTransformChanged() {
-        if (!IsLoaded || !PaintsWallpaper || WallpaperSource is null || !CanUseTransparency) return;
-        // WPF may not have applied RenderTransformOrigin to VisualTransform yet.
-        // Invalidate once now; OnRender samples the final matrix after the event batch.
-        _material.InvalidateWallpaper();
+        // Moving a surface only changes its sample rectangle. Update the retained brush in place;
+        // LayoutUpdated also picks up deferred origin/arrange changes before composition.
+        if (_layoutSubscribed) RefreshWallpaperSample();
+        else if (IsLoaded && PaintsWallpaper && WallpaperSource is not null && CanUseTransparency)
+            _material.InvalidateWallpaper();
     }
     public void RefreshWallpaperSample() {
         if (!IsLoaded || !IsVisible || !PaintsWallpaper || WallpaperSource is not { } source ||
@@ -315,12 +324,36 @@ public sealed class GlassSurface : Border {
     private Rect GetWallpaperBounds(Visual target, double padding = 0) {
         var host = WallpaperCoordinateHost;
         try {
-            if (host.RenderSize.Width > 0 && host.RenderSize.Height > 0)
-                return host.TransformToVisual(target).TransformBounds(new Rect(-padding, -padding, host.RenderSize.Width + padding * 2, host.RenderSize.Height + padding * 2));
+            if (host.RenderSize.Width > 0 && host.RenderSize.Height > 0) {
+                var bounds = new Rect(-padding, -padding, host.RenderSize.Width + padding * 2, host.RenderSize.Height + padding * 2);
+                // TransformToVisual requests the whole scene's descendant bounds for Effect mappings.
+                // Blur and shadow leave coordinates unchanged. Compose only the actual 2D transforms
+                // on this hot path, and keep WPF's mapping for shaders, 3D and separate windows.
+                if (host.FindCommonVisualAncestor(target) is Visual common &&
+                    TryToAncestor(host, common, out var source) && TryToAncestor(target, common, out var destination) &&
+                    destination.HasInverse) {
+                    destination.Invert();
+                    return Rect.Transform(bounds, source * destination);
+                }
+                return host.TransformToVisual(target).TransformBounds(bounds);
+            }
         } catch (InvalidOperationException) {
             // Disconnected designer trees use a local preview until the shared host is loaded.
         }
         return new Rect(RenderSize);
+    }
+
+    private static bool TryToAncestor(Visual node, Visual ancestor, out Matrix matrix) {
+        matrix = Matrix.Identity;
+        while (!ReferenceEquals(node, ancestor)) {
+            if (VisualTreeHelper.GetEffect(node) is not (null or BlurEffect or DropShadowEffect) ||
+                VisualTreeHelper.GetParent(node) is not Visual parent) return false;
+            if (VisualTreeHelper.GetTransform(node) is { } transform) matrix.Append(transform.Value);
+            Vector offset = VisualTreeHelper.GetOffset(node);
+            matrix.Translate(offset.X, offset.Y);
+            node = parent;
+        }
+        return true;
     }
 
     private static bool IsZeroRadius(CornerRadius corners) =>
@@ -544,7 +577,11 @@ public sealed class GlassSurface : Border {
                 Math.Max(0, corners.TopRight - Math.Max(thickness.Right, thickness.Top)),
                 Math.Max(0, corners.BottomRight - Math.Max(thickness.Right, thickness.Bottom)),
                 Math.Max(0, corners.BottomLeft - Math.Max(thickness.Left, thickness.Bottom)));
-            var border = new CombinedGeometry(GeometryCombineMode.Exclude, outer, RoundedGeometry(innerBounds, innerRadius));
+            // CombinedGeometry reconstructs path figures on every bounds walk beneath an Effect,
+            // even when frozen. Ordinary concentric outlines need only two cached contours.
+            Geometry border = thickness.Left == thickness.Right && thickness.Top == thickness.Bottom && thickness.Left == thickness.Top
+                ? RoundedGeometry(new Rect(size), corners, innerBounds, innerRadius)
+                : Geometry.Combine(outer, RoundedGeometry(innerBounds, innerRadius), GeometryCombineMode.Exclude, null, .03, ToleranceType.Absolute);
             border.Freeze();
             _borderGeometry = border;
             return border;
@@ -552,6 +589,7 @@ public sealed class GlassSurface : Border {
 
         protected override void OnRender(DrawingContext drawingContext) {
             var size = RenderSize;
+            if (owner._paintWidth is { } width) size.Width = Math.Min(size.Width, width);
             if (size.Width <= 0 || size.Height <= 0) return;
             var outer = layer.GetOuterGeometry(size);
             var transparent = owner.CanUseTransparency || (GlassMaterial.GetAlphaFallback(owner) && GlassMaterial.AllowsTransparency(owner));
@@ -598,14 +636,22 @@ public sealed class GlassSurface : Border {
         }
     }
 
-    private static Geometry RoundedGeometry(Rect bounds, CornerRadius corners) {
+    private static Geometry RoundedGeometry(Rect bounds, CornerRadius corners, Rect inner = default, CornerRadius innerCorners = default) {
         if (bounds.Width <= 0 || bounds.Height <= 0) return Geometry.Empty;
-        var tl = Math.Min(corners.TopLeft, Math.Min(bounds.Width, bounds.Height) / 2);
-        var tr = Math.Min(corners.TopRight, Math.Min(bounds.Width, bounds.Height) / 2);
-        var br = Math.Min(corners.BottomRight, Math.Min(bounds.Width, bounds.Height) / 2);
-        var bl = Math.Min(corners.BottomLeft, Math.Min(bounds.Width, bounds.Height) / 2);
-        var geometry = new StreamGeometry();
+        var geometry = new StreamGeometry { FillRule = FillRule.EvenOdd };
         using (var context = geometry.Open()) {
+            WriteContour(context, bounds, corners);
+            if (inner.Width > 0 && inner.Height > 0) WriteContour(context, inner, innerCorners);
+        }
+        geometry.Freeze();
+        return geometry;
+
+        static void WriteContour(StreamGeometryContext context, Rect bounds, CornerRadius corners) {
+            double limit = Math.Min(bounds.Width, bounds.Height) / 2;
+            var tl = Math.Min(corners.TopLeft, limit);
+            var tr = Math.Min(corners.TopRight, limit);
+            var br = Math.Min(corners.BottomRight, limit);
+            var bl = Math.Min(corners.BottomLeft, limit);
             context.BeginFigure(new Point(bounds.Left + tl, bounds.Top), true, true);
             context.LineTo(new Point(bounds.Right - tr, bounds.Top), true, false);
             context.ArcTo(new Point(bounds.Right, bounds.Top + tr), new Size(tr, tr), 0, false, SweepDirection.Clockwise, true, false);
@@ -616,7 +662,5 @@ public sealed class GlassSurface : Border {
             context.LineTo(new Point(bounds.Left, bounds.Top + tl), true, false);
             context.ArcTo(new Point(bounds.Left + tl, bounds.Top), new Size(tl, tl), 0, false, SweepDirection.Clockwise, true, false);
         }
-        geometry.Freeze();
-        return geometry;
     }
 }

@@ -38,14 +38,15 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         BuildShellStyleChoice();
         var basic = GlassSettingRows.Group(_sections, "基础");
         GlassSettingRows.Row(basic, "外观主题", "启动器使用浅色或深色界面。", Choice("UiLauncherColorMode", (0, "浅色"), (1, "深色")));
+        GlassSettingRows.Row(basic, "跳过启动和关闭动画", "启动时直接显示加载进度，退出时跳过关闭动画。经典界面也会跳过关闭动画。",
+            Toggle("UiSkipWindowAnimations"));
         GlassSettingRows.Row(basic, "面板不透明度", "降低不透明度可更清楚地看到窗后的磨砂背景。文字和图标仍保持清晰。",
             Valued(SliderEditor("UiPanelOpacity", 1000, value => $"{value / 10:0.#}%"), value => $"{value / 10:0.#}%"));
-        // Performance mode: opaque surfaces, no motion, a still video wallpaper and no audio spectrum (the shell applies it
-        // at once; the rail shows a 性能模式 tag while it is on).
+        // Apply immediately, including the unblurred panel contrast.
         var performance = Toggle(GlassShellIntegration.PerformanceModeKey);
         performance.Checked += (_, _) => ApplyShellNow();
         performance.Unchecked += (_, _) => ApplyShellNow();
-        GlassSettingRows.Row(basic, "性能模式", "关闭磨砂模糊与动效（面板保留半透明，进度改为低帧率变化），动态壁纸停在当前画面，音频可视化也会关闭。适合配置较低的电脑或游戏时减少占用。",
+        GlassSettingRows.Row(basic, "性能模式", "启动时仅显示加载进度，跳过开场动画。关闭日常动效、面板模糊和音频可视化，暂停动态壁纸。",
             performance);
 
         var wallpaper = GlassSettingRows.Group(_sections, "背景图片");
@@ -268,11 +269,10 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
             int value = id;
             // The page lives in the workbench, so the workbench is the style in use.
             tile.Click += (_, _) => { if (_active && value != 1) LauncherShellSession.RequestSwitch(value); };
-            _readers.Add(() => {
-                bool current = value == 1;
-                frame.SetResourceReference(Border.BorderBrushProperty, current ? "GlassPresentationAccent" : "GlassPresentationEdge");
-                badge.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
-            });
+            // This view only exists in the modern shell. DynamicResource already tracks theme changes.
+            bool current = value == 1;
+            frame.SetResourceReference(Border.BorderBrushProperty, current ? "GlassPresentationAccent" : "GlassPresentationEdge");
+            badge.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
             choices.Children.Add(tile);
         }
         group.Children.Add(choices);

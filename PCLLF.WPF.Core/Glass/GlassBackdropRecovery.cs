@@ -27,7 +27,8 @@ internal enum GlassBackdropRefreshReason {
     PowerSource = 2048,
     EnergySaver = 4096,
     CompositionFailure = 8192,
-    RebuildReasons = DisplayTopology | Monitor | Dpi | DesktopComposition | SystemResume | DisplayWake | PowerSource | EnergySaver
+    VirtualDesktop = 16384,
+    RebuildReasons = DisplayTopology | Monitor | Dpi | DesktopComposition | SystemResume | DisplayWake | PowerSource | EnergySaver | VirtualDesktop
 }
 
 internal readonly record struct GlassBackdropRefresh(GlassBackdropRefreshReason Reasons, int Attempt) {

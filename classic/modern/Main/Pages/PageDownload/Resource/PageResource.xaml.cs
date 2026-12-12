@@ -71,10 +71,11 @@ namespace PCL
                 ComboResultPageSize.Items.Add(new MyComboBoxItem { Content = $"{size} 条/页", Tag = size });
             SyncResultPageSize();
             ComboResultPageSize.SelectionChanged += (_, _) => {
-                if (syncingResultPageSize || FavoriteStore is not null || ComboResultPageSize.SelectedItem is not MyComboBoxItem { Tag: int size } ||
+                if (syncingResultPageSize || ComboResultPageSize.SelectedItem is not MyComboBoxItem { Tag: int size } ||
                     size == resultPageSize) return;
-                resultPageSize = size;
                 Settings.Set(ResultPageSizeSetting, size);
+                if (FavoriteStore is not null) { ResizeFavoritePage(size); return; }
+                resultPageSize = size;
                 RestartForPageSize();
             };
         }
@@ -239,7 +240,13 @@ namespace PCL
 
         private void PageResource_Loaded(global::System.Object sender, global::System.EventArgs e)
         {
-            if (FavoriteStore is not null) { FavoritesChanged(); return; }
+            if (FavoriteStore is not null) {
+                // The page size may have been changed on a downloads page meanwhile.
+                int first = Page * resultPageSize;
+                if (SyncResultPageSize()) { Page = first / resultPageSize; RenderFavorites(); }
+                FavoritesChanged();
+                return;
+            }
             if (SyncResultPageSize() && TargetInstance is null) RestartForPageSize();
             this.Service.Loaded();
             if (Loader.State == ModBase.LoadState.Loading)

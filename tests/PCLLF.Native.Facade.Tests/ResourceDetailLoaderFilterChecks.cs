@@ -2,7 +2,9 @@
 extern alias classic;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Newtonsoft.Json.Linq;
@@ -19,8 +21,50 @@ internal static class ResourceDetailLoaderFilterChecks
     {
         CheckModern();
         CheckClassic();
+        CheckModernVersionActions();
         CheckModernDeepScrollWallpaper();
         environment.AssertNoForbiddenIo();
+    }
+
+    private static void CheckModernVersionActions() {
+        var root = new Grid();
+        root.Resources.MergedDictionaries.Add(GlassPageResources.GetSharedResources());
+        var resources = new GlassPageResources(root);
+        resources.ApplyPalette();
+        var row = new GlassResourceVersionRow(resources);
+        root.Children.Add(row);
+        var version = File<ResourceVersion>("PackFile", "1.21.1", ModLoaders.Fabric);
+        row.Configure(version, "Fixture modpack", ModBase.PathImage + "ReleaseTypes/Release.png");
+        int installed = 0, saved = 0;
+        row.Handle = (_, _) => installed++;
+        row.ShowSave((sender, _) => {
+            Native.Check(sender is Button { Parent: GlassResourceVersionRow parent } &&
+                ReferenceEquals(parent.Tag, version), "Save action lost the version row expected by the downloader.");
+            saved++;
+        });
+        Native.Check(row.Children.Count == 1, "An unvisited version row constructed its save button.");
+        double saveSlot = row.ColumnDefinitions[1].Width.Value;
+        void Hover(bool over) {
+            row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) {
+                RoutedEvent = over ? Mouse.MouseEnterEvent : Mouse.MouseLeaveEvent
+            });
+        }
+        Hover(true);
+        var save = row.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "另存为");
+        Native.Check(save.Visibility == Visibility.Visible && save.Content is System.Windows.Shapes.Path &&
+            ReferenceEquals(row.Background, row.TryFindResource("GlassPresentationHoverBand")),
+            "Modpack version hover must use the shared band and show the compact save action.");
+        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((Button)row.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Native.Check(saved == 1 && installed == 1, "Install and save actions did not stay independent.");
+        Hover(false);
+        Native.Check(save.Visibility == Visibility.Hidden && row.Background == Brushes.Transparent &&
+            row.ColumnDefinitions[1].Width.Value == saveSlot, "Leaving the row changed its layout or left hover chrome visible.");
+        var ordinary = new GlassResourceVersionRow(resources);
+        root.Children.Add(ordinary);
+        ordinary.Configure(version, "Fixture resource", ModBase.PathImage + "ReleaseTypes/Release.png");
+        Native.Check(ReferenceEquals(((Image)Native.Get(row, "_logo")!).Source, ((Image)Native.Get(ordinary, "_logo")!).Source),
+            "Matching release icons were decoded separately for identical version rows.");
     }
 
     private static void CheckModernDeepScrollWallpaper()

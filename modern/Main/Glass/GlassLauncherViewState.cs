@@ -22,6 +22,8 @@ public sealed record GlassLauncherViewState
     public ImageSource AccountAvatar { get; init; }
     /// <summary>How the account signs in: 正版登录, 离线登录, or the external server's name.</summary>
     public string AccountMethod { get; init; } = "";
+    internal string AccountPictureKey { get; init; }
+    internal string AccountUuid { get; init; }
     public bool HasInstance { get; init; }
     public string InstanceName { get; init; } = "选择实例";
     public string InstanceDescription { get; init; } = string.Empty;
@@ -34,6 +36,7 @@ public sealed record GlassLauncherViewState
     public double? LaunchProgress { get; init; }
     public bool DependencyCheckEnabled { get; init; } = true;
     public bool AutoFillEnabled { get; init; } = true;
+    public bool ShowLaunchLog { get; init; }
     public bool RecentWorldAvailable { get; init; }
     public string RecentWorldName { get; init; } = string.Empty;
     public string RecentWorldDetail { get; init; } = string.Empty;

@@ -246,8 +246,7 @@ namespace PCL
             }
         }
 
-        internal static bool ShowStartupLogo() =>
-            Get<int>("UiShellStyle") == 0 ? (bool)Backend.Get("UiLauncherLogo") : Get<bool>("UiLauncherLogo");
+        internal static void SaveInitialShellStyle(int style) => Backend.SetQuietly("UiShellStyle", style);
 
         public static void Set(string Key, object Value, ModMinecraft.McInstance Instance = null)
         {

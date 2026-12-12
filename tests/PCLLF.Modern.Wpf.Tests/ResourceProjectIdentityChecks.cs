@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using PCLCS;
 
@@ -10,10 +11,12 @@ internal static class ResourceProjectIdentityChecks {
     internal static void Run() {
         ResourceWikiIdentityChecks.Run();
         var projects = new Dictionary<string, ResourceProjectModel>();
-        var versions = new Dictionary<string, List<ResourceVersionModel>>();
+        var versions = new ResourceVersionListCache<ResourceVersionModel>();
         var requests = new List<string>();
         var versionServices = new ResourceVersionServices { MirrorUrl = value => value, DebugMode = () => false, ImageRoot = () => "" };
         ResourceVersionModel Version() => new(versionServices);
+        bool expandedResponse = false;
+        bool evictDuringDependencyLoad = false;
         var services = new ResourceProjectServices {
             ReadVersion = (json, type) => ResourceVersionRules.FromPlatformJson(json, type, Version),
             StoreCache = project => projects[ResourceProjectKey.Get(project.Platform, project.Id)] = (ResourceProjectModel)project,
@@ -26,8 +29,21 @@ internal static class ResourceProjectIdentityChecks {
                 requests.Add(url);
                 bool cf = url.Contains("curseforge.com");
                 if (url.Contains("/files?")) return new JObject { ["pagination"] = new JObject { ["resultCount"] = 1, ["totalCount"] = 1 }, ["data"] = new JArray(CfVersion()) };
-                if (url.Contains("/version?")) return new JArray(MrVersion());
+                if (url.Contains("/version?")) {
+                    var version = MrVersion();
+                    if (!expandedResponse) return new JArray(version);
+                    version["dependencies"] = new JArray(new JObject { ["dependency_type"] = "required", ["project_id"] = "Dependency1" });
+                    var second = MrVersion();
+                    second["id"] = "MrV54321";
+                    return new JArray(version, second);
+                }
                 if (cf) return new JObject { ["data"] = method is null ? Metadata(ResourcePlatforms.CurseForge) : new JArray(Metadata(ResourcePlatforms.CurseForge)) };
+                if (url.Contains("Dependency1")) {
+                    if (evictDuringDependencyLoad) versions.Store("other-project", new() { Version() });
+                    var dependency = Metadata(ResourcePlatforms.Modrinth);
+                    dependency["Id"] = "Dependency1";
+                    return new JArray(dependency);
+                }
                 return url.Contains("/projects?") ? new JArray(Metadata(ResourcePlatforms.Modrinth)) : Metadata(ResourcePlatforms.Modrinth);
             }
         });
@@ -46,8 +62,20 @@ internal static class ResourceProjectIdentityChecks {
             pipeline.FromProjectIds(new[] { "123" }, ResourcePlatforms.Modrinth).Single().Platform == ResourcePlatforms.Modrinth, "Batch platform response was mis-cached");
         projects[ResourceProjectKey.Get(ResourcePlatforms.CurseForge, "123")] = mr;
         Check(pipeline.FromProjectId("123", ResourcePlatforms.CurseForge).Platform == ResourcePlatforms.CurseForge, "A cache hit with mismatched platform was trusted");
-        versions["123"] = new(); ResourceProjectKey.Invalidate(versions, "123"); Check(versions.Count == 0, "Invalidation left a raw or provider-specific stale version list");
+        versions.Store("123", new()); versions.InvalidateProject("123"); Check(versions.Snapshot().Length == 0, "Invalidation left a raw or provider-specific stale version list");
         Check(pipeline.VersionsFromProjectId("123", ResourcePlatforms.Modrinth).Single().Id == "MrV12345" && pipeline.VersionsFromProjectId("123", ResourcePlatforms.CurseForge).Single().Id == "9001", "Invalidated providers did not re-fetch their own versions");
+        CheckVersionCacheBounds(Version);
+        expandedResponse = true;
+        versions = new ResourceVersionListCache<ResourceVersionModel>(maxProjects: 1, maxVersions: 1);
+        var oversized = pipeline.VersionsFromProjectId("123", ResourcePlatforms.Modrinth);
+        Check(oversized.Count == 2 && oversized[0].Dependencies.SequenceEqual(new[] { "Dependency1" }) &&
+            versions.Snapshot().Length == 0, "An oversized version response must remain complete and resolve dependencies without being cached");
+        projects.Remove(ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "Dependency1"));
+        versions = new ResourceVersionListCache<ResourceVersionModel>(maxProjects: 1, maxVersions: 2);
+        evictDuringDependencyLoad = true;
+        var evicted = pipeline.VersionsFromProjectId("123", ResourcePlatforms.Modrinth);
+        Check(evicted.Count == 2 && evicted[0].Dependencies.SequenceEqual(new[] { "Dependency1" }) &&
+            versions.Snapshot().Single().Key == "other-project", "Evicting an in-use version list must not interrupt dependency resolution");
         Check(ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "AbCd1234") != ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "abcd1234"), "Cache key lowercased Modrinth IDs");
         var rawMr = new JObject { ["id"] = "Exact123", ["slug"] = "fixture", ["title"] = "Compatibility fixture", ["description"] = "fixture", ["updated"] = new DateTime(2024, 1, 1),
             ["downloads"] = 0, ["project_type"] = "mod", ["categories"] = new JArray("fabric"), ["versions"] = new JArray("AbCd1234") };
@@ -58,6 +86,32 @@ internal static class ResourceProjectIdentityChecks {
         var known = Create(rawMr); var restored = Create(known.ToJson());
         Check(restored.KnownGameVersions.SequenceEqual(new[] { "1.21.1", "1.21.11" }) && McVersion.VersionToDrop("1.21.1") == McVersion.VersionToDrop("1.21.11"), "Exact compatibility was lost to a coarse Drop during cache serialization");
         Console.WriteLine("PASS resource catalog identity: real project/batch/version pipeline with synthetic CF/MR responses for the same ID, platform-aware equality/hash, correct cached re-query, mismatched-hit rejection and all-provider invalidation.");
+    }
+
+    private static void CheckVersionCacheBounds(Func<ResourceVersionModel> createVersion) {
+        var cache = new ResourceVersionListCache<ResourceVersionModel>(maxProjects: 2, maxVersions: 5);
+        List<ResourceVersionModel> Versions(int count) => Enumerable.Range(0, count).Select(_ => createVersion()).ToList();
+        var retained = Versions(2);
+        cache.Store("first", retained);
+        cache.Store("old", Versions(2));
+        Check(cache.TryGetValue("first", out var used) && ReferenceEquals(used, retained), "Cache lookup must keep the same list");
+        cache.Store("latest", Versions(1));
+        Check(!cache.TryGetValue("old", out _) && cache.Snapshot().Length == 2, "Project limit did not evict the least recently used list");
+        cache.Store("large", Versions(5));
+        Check(cache.Snapshot().Single().Key == "large" && retained.Count == 2, "The total version limit must evict old lists without changing them");
+        cache.Store("large", Versions(6));
+        Check(cache.Snapshot().Length == 0, "An oversized replacement must not retain the stale cached list");
+        Parallel.For(0, 128, index => {
+            string key = index.ToString();
+            cache.Store(key, Versions(index % 5 + 1));
+            cache.TryGetValue(key, out _);
+        });
+        var entries = cache.Snapshot();
+        Check(entries.Length is > 0 and <= 2 && entries.Sum(entry => entry.Value.Count) <= 5,
+            "Concurrent writes exceeded the resource version cache budget");
+        cache.Clear();
+        Check(cache.Snapshot().Length == 0, "Cache clear left resource version lists");
+        Console.WriteLine("PASS resource version cache count, total entries, LRU, oversized lists and concurrent eviction.");
     }
     private static JObject Metadata(ResourcePlatforms platform) => new() {
         ["Platform"] = (int)platform, ["Types"] = (int)ResourceTypes.Mod, ["Id"] = "123", ["Slug"] = "same-slug", ["RawName"] = "Same display name",

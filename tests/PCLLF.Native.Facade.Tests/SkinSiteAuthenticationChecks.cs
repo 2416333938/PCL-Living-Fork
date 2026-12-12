@@ -1,7 +1,13 @@
 using System.Net;
 using System.Net.Http;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using PCL;
+using PCLCS;
 using PCLLF.Presentation.Accounts;
+using PCLLF.Wpf.Glass;
+using MainHost = PCLLF.Presentation.Windowing.LegacyMainWindowHost<PCL.FormMain.PageStackData, PCL.ModMinecraft.McInstance, PCL.ModAnimation.AniData>;
 
 namespace PCLLF.Native.Facade.Tests;
 
@@ -10,12 +16,100 @@ internal static class SkinSiteAuthenticationChecks {
     private const string OtherSite = "https://skins-b.invalid/api/yggdrasil";
 
     internal static void Run(FixtureEnvironment environment) {
+        DraggedServerAddress();
+        DragIntoModernWindow();
         GlobalSelection(environment);
         AsyncLoaderCancellation();
         HttpsTransport();
         DelegatedCredentialConsent();
         BoundedHeadDecode();
         environment.AssertNoForbiddenIo();
+    }
+
+    private static void DraggedServerAddress() {
+        const string prefix = "authlib-injector:yggdrasil-server:";
+        const string api = "https://skin.invalid/api/A+B%2Fmore/";
+        Native.Check(AuthlibEndpoint.TryParseDragLink(" \t" + prefix + Uri.EscapeDataString(api) + "\r\n", out var encoded) &&
+            AuthlibEndpoint.TryParseDragLink(prefix + api, out var raw) && encoded.AbsoluteUri == api && raw.AbsoluteUri == api,
+            "Yggdrasil cards must decode the protocol wrapper once and preserve URL path escapes and literal plus signs.");
+        foreach (string address in new[] { "", "http://skin.invalid/", "file:///test", "https://user:secret@skin.invalid/",
+            "https://skin.invalid/?key=value", "https://skin.invalid/#fragment", "https://skin.invalid/\n/api/" })
+            Native.Check(!AuthlibEndpoint.TryParseDragLink(prefix + Uri.EscapeDataString(address), out _),
+                "The drag parser accepted an invalid or insecure endpoint.");
+        Native.Check(!AuthlibEndpoint.IsDragLink(api) && !AuthlibEndpoint.TryParseDragLink(api, out _),
+            "A plain web address should not be imported as a Yggdrasil card.");
+    }
+
+    private static void DragIntoModernWindow() {
+        const string prefix = "authlib-injector:yggdrasil-server:";
+        string sites = Settings.Get<string>("LfSkinSites");
+        string selection = Settings.Get<string>("LfSkinSiteSelection");
+        int active = Settings.Get<int>("LfSkinSiteActive");
+        var app = System.Windows.Application.Current;
+        var previousWindow = app.MainWindow;
+        var previousMain = ModMain.FrmMain;
+        var settingsHost = Native.Get(Native.Field(typeof(Settings), "Backend").GetValue(null)!, "host")!;
+        var readField = Native.Field(settingsHost.GetType(), "ReadRegistry");
+        var read = (Func<string, string, string?, string?>)readField.GetValue(settingsHost)!;
+        readField.SetValue(settingsHost, new Func<string, string, string?, string?>((folder, key, fallback) => {
+            if (folder == @"HKEY_CURRENT_USER\Software\" + LfRegistryStorage.Folder && key == LfRegistryStorage.LoginTypeName) return "0";
+            if (folder == @"HKEY_CURRENT_USER\Software\PCL" && key == "LoginLegacyName") return null;
+            return read(folder, key, fallback);
+        }));
+        List<string> hints = new();
+        Action<MainHost> configure = host => {
+            host.ThemeRefresh = _ => { };
+            host.ApplyPackVisibility = _ => { };
+            host.StartFolderLoader = () => { };
+            host.IsAdmin = () => false;
+            host.IsDebug = () => false;
+            host.Ui = _ => { }; // Keep the owned fixture offscreen when Drop requests foreground focus.
+            host.Hint = (text, _) => hints.Add(text);
+        };
+        FormMain? window = null;
+        try {
+            window = (FormMain)Activator.CreateInstance(typeof(FormMain), Native.Flags, null, [configure, true], null)!;
+            var view = (GlassLauncherView)Native.Property(typeof(FormMain), "GlassView").GetValue(window)!;
+            DragEventArgs Drop(string text, string format, bool preview = false) {
+                var data = new DataObject(format, text, autoConvert: false);
+                var args = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs), Native.Flags, null,
+                    [data, DragDropKeyStates.None, DragDropEffects.Copy, window, new Point()], null)!;
+                args.RoutedEvent = preview ? DragDrop.PreviewDropEvent : DragDrop.DropEvent;
+                window.RaiseEvent(args);
+                return args;
+            }
+
+            Native.Check(!Drop(SavedSite, DataFormats.UnicodeText).Handled && !view.IsAccountWorkspaceOpen,
+                "A plain URL opened the external login form.");
+            Native.Check(Drop(prefix + "http%3A%2F%2Fskin.invalid", DataFormats.UnicodeText).Handled &&
+                hints.Any(hint => hint.Contains("HTTPS", StringComparison.Ordinal)) && !view.IsAccountWorkspaceOpen,
+                "An HTTP card opened the external login form or failed to report an invalid address.");
+
+            foreach (var (api, format) in new[] { (SavedSite, DataFormats.UnicodeText), (OtherSite, DataFormats.Text) }) {
+                var drop = Drop(prefix + Uri.EscapeDataString(api), format, preview: format == DataFormats.UnicodeText);
+                var shell = Native.Get(window, "glassShell")!;
+                var workspace = Native.Get(shell, "_accountWorkspace");
+                Native.Check(drop.Handled && drop.Effects == DragDropEffects.Copy && view.IsAccountWorkspaceOpen && workspace is not null,
+                    "The real window drop did not open the account workspace.");
+                var form = (Panel)Native.Get(workspace!, "_stageCurrent")!;
+                var fields = form.Children.OfType<Border>().SelectMany(border => ((Grid)border.Child).Children.OfType<Control>());
+                var server = fields.OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Yggdrasil 地址");
+                var user = fields.OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "账号 / 邮箱");
+                Native.Check(server.Text == api && user.Text.Length == 0 && fields.OfType<PasswordBox>().Single().Password.Length == 0,
+                    "The dropped address did not reach a fresh external sign-in form.");
+                user.Text = "unsubmitted";
+                fields.OfType<PasswordBox>().Single().Password = "unsubmitted";
+            }
+            Native.Check(Settings.Get<string>("LfSkinSites") == sites && Settings.Get<string>("LfSkinSiteSelection") == selection &&
+                Settings.Get<int>("LfSkinSiteActive") == active, "Dropping a card changed saved accounts or the active role before sign-in.");
+            Console.WriteLine("PASS browser Yggdrasil card through the real modern Window Drop route: address prefill, legacy text format, invalid and plain URL rejection, and no account writes.");
+        } finally {
+            if (window is not null) Native.Call(typeof(FormMain), "CloseForShellSwitch", window);
+            readField.SetValue(settingsHost, read);
+            app.MainWindow = previousWindow;
+            ModMain.FrmMain = previousMain;
+            VisualAssetChecks.Drain();
+        }
     }
 
     private static void AsyncLoaderCancellation()

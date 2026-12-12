@@ -61,6 +61,7 @@ internal static partial class MmcInstanceBackendTests {
     internal static IEnumerable<(string Name, Action Run)> Cases() {
         yield return ("MMC import preparation measures the full archive and keeps opaque docs outside live settings", SourcePreparation);
         yield return ("MMC backend imports real files and repairs offline after original ZIP deletion without touching player data", ImportRepair);
+        yield return ("MMC launch requests shared recovery only after an adopted object is missing", () => MissingLaunchObject().GetAwaiter().GetResult());
         yield return ("MMC backend rejects damaged authority and retains interrupted import ownership", FailureIsolation);
         yield return ("MMC launch preparation keeps complete generations and repairs only missing managed inputs offline", LaunchPreparation);
         yield return ("MMC launch preparation rejects stale identity, new variants and damaged support without adopting bytes", LaunchRefusals);
@@ -267,6 +268,28 @@ internal static partial class MmcInstanceBackendTests {
             } else { Equal(true, conflicted); Equal("external private bytes", File.ReadAllText(occupied)); }
         }
     }
+    private static async Task MissingLaunchObject() {
+        using Fixture fixture = new(withAssetObject: true);
+        var environment = new MmcRuntimeEnvironment("windows", "x86_64", 8);
+        var backend = fixture.Backend();
+        var imported = await backend.ImportAsync(new(fixture.Archive, fixture.VersionRoot, "fixture", environment));
+        Equal(MmcInstanceBackendStatus.Succeeded, imported.Status);
+        var asset = imported.Definition!.DerivedOutputs.Single(value => value.Kind == MmcDerivedOutputKind.AssetObject);
+        string original = imported.Paths!.ResolveRelative(MmcPathRole.Instance, asset.RecoveryObjectRelativePath!);
+        File.Delete(original);
+        Directory.Delete(fixture.CacheRoot, true);
+        int previous = fixture.Downloads;
+        var phases = new List<string>();
+        var ready = await backend.PrepareLaunchAsync(new(fixture.VersionRoot, environment, imported.Definition.InstanceId, 1),
+            progress: new BackendProgress(item => { lock (phases) phases.Add(item.Phase); }));
+        if (ready.Status != MmcInstanceBackendStatus.Succeeded) throw new Exception(ready.Failure);
+        // Restoring a missing content-addressed original needs no new published generation.
+        Equal(false, ready.Repaired);
+        Equal(1L, ready.Snapshot!.Definition.Generation);
+        Equal(previous + 1, fixture.Downloads);
+        Equal(1, phases.Count(phase => phase == "launch-prefetch-start"));
+        Equal("owned original asset", File.ReadAllText(original));
+    }
     private static void LaunchPreparation() => LaunchPreparationAsync().GetAwaiter().GetResult();
     private static async Task LaunchPreparationAsync() {
         using Fixture fixture = new();
@@ -288,6 +311,29 @@ internal static partial class MmcInstanceBackendTests {
         byte[] supportBytes = Encoding.UTF8.GetBytes("owned reviewed support"); string digest = Convert.ToHexStringLower(SHA256.HashData(supportBytes));
         var support = await MmcInstanceBackend<MmcArtifactDownloadSpec>.PrepareLaunchSupportAsync(ready.Snapshot, [new("wrapper.jar", supportBytes, digest)]);
         Equal(digest, Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(support[0].ActualPath))));
+        var bundled = await backend.PrepareLaunchAsync(request with {
+            ExpectedPrimarySha256 = ready.Snapshot.PrimarySha256,
+            SupportInputs = [new("wrapper.jar", supportBytes, digest)]
+        });
+        Equal(MmcInstanceBackendStatus.Succeeded, bundled.Status);
+        Equal(support[0], bundled.Support.Single());
+        // An in-place edit with the same length and timestamps must not hit either decode cache.
+        DateTime stamp = File.GetLastWriteTimeUtc(primary);
+        byte[] modified = before.ToArray();
+        modified[0] = (byte)'!';
+        try {
+            File.WriteAllBytes(primary, modified);
+            File.SetLastWriteTimeUtc(primary, stamp);
+            Equal(MmcManagementState.ManagedMmcRepairRequired, MmcManagementProbe.Read(fixture.VersionRoot).State);
+            bool rejected = false;
+            try { MmcSavedSourceStore.ReadPrimary(ready.Snapshot.Paths); }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        } finally {
+            File.WriteAllBytes(primary, before);
+            File.SetLastWriteTimeUtc(primary, stamp);
+        }
+        Equal(MmcManagementState.ManagedMmc, MmcManagementProbe.Read(fixture.VersionRoot).State);
         Equal(true, before.SequenceEqual(File.ReadAllBytes(primary)));
         File.Delete(Path.Combine(fixture.VersionRoot, "fixture.json"));
         foreach (var target in ready.Snapshot.Targets) File.Delete(target.ActualPath);
@@ -479,8 +525,10 @@ internal static partial class MmcInstanceBackendTests {
         if (ready.Status != MmcInstanceBackendStatus.Succeeded) throw new Exception(ready.Failure);
         Equal(false, ready.Repaired);
         Equal(imported.BoundPlan!.BoundFingerprint, ready.Snapshot!.BoundPlan.BoundFingerprint);
+        Equal(false, phases.Contains("launch-prefetch-start"));
+        Equal(false, phases.Contains("launch-prefetch-complete"));
         string[] expectedPhases = [
-            "launch-sources-start", "launch-prefetch-start", "launch-prefetch-complete",
+            "launch-sources-start", "launch-compile-complete",
             "launch-artifact-scope-start", "launch-final-validation-start", "launch-final-validation-complete"
         ];
         int lastPhaseIndex = -1;

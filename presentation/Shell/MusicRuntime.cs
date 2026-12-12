@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using MeloongCore;
 using MeloongCore.Extensions;
 using NAudio;
@@ -45,7 +46,7 @@ public sealed class MusicRuntime {
     /// <summary>Number of tracks found in PCL\Musics.</summary>
     public int Count => host.All()?.Count ?? 0;
     /// <summary>All tracks (full paths) in their folder order; empty before the list has been read.</summary>
-    public IReadOnlyList<string> Tracks => host.All() is { } all ? all.ToArray() : Array.Empty<string>();
+    public IReadOnlyList<string> Tracks { get { lock (startGate) return host.All()?.ToArray() ?? Array.Empty<string>(); } }
     /// <summary>Full path of the track in use (empty before anything has played).</summary>
     public string CurrentPath => current;
 
@@ -54,38 +55,85 @@ public sealed class MusicRuntime {
     // The first automatic start can be held (the glass shell holds it until its startup splash has finished).
     private readonly object startGate = new();
     private volatile bool shellAudioActive = true;
-    private int shellAudioGeneration;
+    private PlaybackRequest? playbackRequest;
+    private Task deviceReleased = Task.CompletedTask;
+    private bool startHeld, startPending;
+
+    private sealed class PlaybackRequest(string path, TimeSpan position, TimeSpan duration,
+        MusicPlaybackState state, Task previousDevice, Task sourceDevice) {
+        internal readonly string Path = path;
+        internal readonly TimeSpan Position = position;
+        internal readonly TimeSpan Duration = duration;
+        internal readonly Task PreviousDevice = previousDevice, SourceDevice = sourceDevice;
+        internal readonly TaskCompletionSource<bool> Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal MusicPlaybackState State = state;
+        internal bool Started;
+    }
+
+    public ShellMusicSnapshot CaptureShellAudio() {
+        lock (startGate) {
+            return new ShellMusicSnapshot(current, Position, Duration, (ShellMusicState)State,
+                host.All()?.ToArray() ?? Array.Empty<string>(), host.Waiting()?.ToArray() ?? Array.Empty<string>(),
+                history.ToArray(), deviceReleased);
+        }
+    }
+
+    public void RestoreShellAudio(ShellMusicSnapshot snapshot) {
+        lock (startGate) {
+            if (!shellAudioActive) return;
+            RetirePlayback();
+            current = snapshot.Path;
+            Progress = 0;
+            host.SetAll(snapshot.Tracks.ToList());
+            host.SetWaiting(snapshot.Queue.ToList());
+            history.Clear();
+            history.AddRange(snapshot.History);
+            if (snapshot.State != ShellMusicState.Stop && File.Exists(snapshot.Path)) {
+                StartPlay(snapshot.Path, remember: false, restore: snapshot);
+            }
+        }
+        RefreshUi();
+    }
 
     public void SetShellAudioActive(bool active) {
         lock (startGate) {
             if (shellAudioActive == active) return;
             shellAudioActive = active;
-            shellAudioGeneration++;
             if (!active) {
-                var playback = host.Playback();
-                host.SetPlayback(null);
-                startHeld = startPending = false;
-                if (playback is not null) {
-                    try { StopPlayback(playback); }
-                    catch (Exception error) { Logger.Warn(error, "切换界面时停止背景音乐失败"); }
-                }
+                startHeld = false;
+                RetirePlayback();
             }
         }
     }
-    private bool startHeld, startPending;
+
+    private void RetirePlayback() {
+        playbackRequest = null;
+        startPending = false;
+        var playback = host.Playback();
+        host.SetPlayback(null);
+        activeReader = null;
+        if (playback is not null) {
+            try { StopPlayback(playback); }
+            catch (Exception error) { Logger.Warn(error, "停止背景音乐失败"); }
+        }
+    }
     /// <summary>Holds the first automatic start (the track loads paused) until <see cref="ReleaseStart"/>.</summary>
     public void HoldStart() { lock (startGate) startHeld = true; }
     /// <summary>Releases a held first start: a track that was held back starts playing now.</summary>
     public void ReleaseStart() {
-        object? playback;
         lock (startGate) {
             if (!startHeld) return;
             startHeld = false;
             if (!startPending) return;
             startPending = false;
-            playback = host.Playback();
+            if (playbackRequest is { } request) {
+                request.State = MusicPlaybackState.Play;
+                if (host.Playback() is { } playback) {
+                    PlayPlayback(playback);
+                    request.Started = true;
+                }
+            }
         }
-        if (playback is not null && PlaybackStateOf(playback) == MusicPlaybackState.Pause) PlayPlayback(playback);
         RefreshUi();
     }
     /// <summary>The most recent samples sent to the audio device (mono), for visualisation.</summary>
@@ -93,8 +141,10 @@ public sealed class MusicRuntime {
     private readonly List<string> history = new();
 
     /// <summary>Elapsed and total time of the track in use (zero while nothing is loaded).</summary>
-    public TimeSpan Position => activeReader is { } reader ? ReaderPosition(reader) : TimeSpan.Zero;
-    public TimeSpan Duration => activeReader is { } reader ? ReaderDuration(reader) : TimeSpan.Zero;
+    public TimeSpan Position { get { lock (startGate) return activeReader is { } reader
+        ? ReaderPosition(reader) : playbackRequest?.Position ?? TimeSpan.Zero; } }
+    public TimeSpan Duration { get { lock (startGate) return activeReader is { } reader
+        ? ReaderDuration(reader) : playbackRequest?.Duration ?? TimeSpan.Zero; } }
     [MethodImpl(MethodImplOptions.NoInlining)] private static TimeSpan ReaderPosition(object reader) => ((WaveStream)reader).CurrentTime;
     [MethodImpl(MethodImplOptions.NoInlining)] private static TimeSpan ReaderDuration(object reader) => ((WaveStream)reader).TotalTime;
     [MethodImpl(MethodImplOptions.NoInlining)] private static void ReaderSeek(object reader, double fraction) {
@@ -104,36 +154,48 @@ public sealed class MusicRuntime {
 
     /// <summary>Moves the track in use to <paramref name="fraction"/> of its length.</summary>
     public void Seek(double fraction) {
-        if (activeReader is not { } reader) return;
-        try { ReaderSeek(reader, fraction); Progress = Math.Clamp(fraction, 0, 1); }
-        catch (Exception ex) { Logger.Warn(ex, "调整音乐播放进度失败"); }
+        lock (startGate) {
+            if (activeReader is not { } reader) return;
+            try { ReaderSeek(reader, fraction); Progress = Math.Clamp(fraction, 0, 1); }
+            catch (Exception ex) { Logger.Warn(ex, "调整音乐播放进度失败"); }
+        }
     }
 
     /// <summary>Like a player's "previous": back to the start after the first seconds, otherwise the track before.</summary>
     public void ControlPrevious() {
-        if (Position.TotalSeconds > 3 || history.Count == 0) { Seek(0); if (State == MusicPlaybackState.Pause) Resume(); return; }
-        string previous = history[^1];
-        history.RemoveAt(history.Count - 1);
-        if (!File.Exists(previous)) { ControlPrevious(); return; }
-        if (!string.IsNullOrEmpty(current)) Waiting.Insert(0, current);
-        StartPlay(previous, remember: false);
-        Hint("正在播放：" + PathUtils.GetLastPart(previous), 1);
-        RefreshUi();
+        lock (startGate) {
+            while (Position.TotalSeconds <= 3 && history.Count > 0) {
+                string previous = history[^1];
+                history.RemoveAt(history.Count - 1);
+                if (!File.Exists(previous)) continue;
+                if (!string.IsNullOrEmpty(current)) Waiting.Insert(0, current);
+                StartPlay(previous, remember: false);
+                Hint("正在播放：" + PathUtils.GetLastPart(previous), 1);
+                RefreshUi();
+                return;
+            }
+            Seek(0);
+            if (State == MusicPlaybackState.Pause) Resume();
+        }
     }
 
     /// <summary>Plays <paramref name="path"/> from the list right away.</summary>
     public void PlayTrack(string path) {
-        if (string.IsNullOrEmpty(path) || host.All() is null || !All.Contains(path)) return;
-        Waiting.Remove(path);
-        StartPlay(path);
+        lock (startGate) {
+            if (string.IsNullOrEmpty(path) || host.All() is null || !All.Contains(path)) return;
+            Waiting.Remove(path);
+            StartPlay(path);
+        }
         RefreshUi();
     }
 
     /// <summary>Re-deals the queue after the shuffle setting changed (the track in use keeps playing).</summary>
     public void Reshuffle() {
-        if (host.All() is null) return;
-        ListInit(false, current);
-        Waiting.Remove(current);
+        lock (startGate) {
+            if (host.All() is null) return;
+            ListInit(false, current);
+            Waiting.Remove(current);
+        }
     }
     private List<string> All => host.All()!;
     private List<string> Waiting => host.Waiting()!;
@@ -168,65 +230,63 @@ public sealed class MusicRuntime {
         return result;
     }
     private void RefreshUi() => host.Ui(() => {
+        if (!shellAudioActive) return;
         try {
             host.RefreshSettings();
         } catch (Exception ex) { Logger.Error(ex, "刷新背景音乐 UI 失败"); }
     });
 
     public void ControlPause() {
-        if (host.Playback() is null) Hint("音乐播放尚未开始！", 2);
-        else {
-            switch (State) {
-                case MusicPlaybackState.Pause: Resume(); break;
-                case MusicPlaybackState.Play: Pause(); break;
-                default: Logger.Warn("音乐目前为停止状态，已强制尝试开始播放"); RefreshPlay(false); break;
-            }
+        switch (State) {
+            case MusicPlaybackState.Pause: Resume(); break;
+            case MusicPlaybackState.Play: Pause(); break;
+            default: Hint("音乐播放尚未开始！", 2); break;
         }
     }
     public void ControlNext() {
-        if (host.All().IsSingle()) {
-            StartPlay(current);
-            Hint("重新播放：" + PathUtils.GetLastPart(current), 1);
-        } else {
-            string? address = Dequeue();
-            if (address is null) Hint("没有可以播放的音乐！", 2);
-            else { StartPlay(address); Hint("正在播放：" + PathUtils.GetLastPart(address), 1); }
+        lock (startGate) {
+            if (host.All().IsSingle()) {
+                StartPlay(current);
+                Hint("重新播放：" + PathUtils.GetLastPart(current), 1);
+            } else {
+                string? address = Dequeue();
+                if (address is null) Hint("没有可以播放的音乐！", 2);
+                else { StartPlay(address); Hint("正在播放：" + PathUtils.GetLastPart(address), 1); }
+            }
         }
         RefreshUi();
     }
 
-    // Keep the null check outside every method whose JIT imports NAudio metadata.
-    // Constructing a runtime or observing its initial stopped state must not load NAudio.dll.
+    // A paused handoff can keep an initialized reader without briefly playing a sample.
     public MusicPlaybackState State {
-        get { return host.Playback() is null ? MusicPlaybackState.Stop : PlaybackStateOf(host.Playback()!); }
+        get { lock (startGate) return playbackRequest is { } request && !request.Released.Task.IsCompleted
+            ? request.State : MusicPlaybackState.Stop; }
     }
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static MusicPlaybackState PlaybackStateOf(object playback) => ((WaveOutEvent)playback).PlaybackState switch {
-        PlaybackState.Stopped => MusicPlaybackState.Stop, PlaybackState.Paused => MusicPlaybackState.Pause, _ => MusicPlaybackState.Play
-    };
 
     public void RefreshPlay(bool showHint, bool isFirstLoad = false) {
-        if (!shellAudioActive) return;
         try {
-            ListInit(true);
-            if (!All.Any()) {
-                if (host.Playback() is null) { if (showHint) Hint("未检测到可用的背景音乐！", 2); }
-                else { host.SetPlayback(null); if (showHint) Hint("背景音乐已清除！", 1); }
-            } else {
-                string? address = Dequeue();
-                if (address is null) { if (showHint) Hint("没有可以播放的音乐！", 2); }
-                else {
-                    try {
+            lock (startGate) {
+                if (!shellAudioActive) return;
+                ListInit(true);
+                if (!All.Any()) {
+                    if (playbackRequest is null) { if (showHint) Hint("未检测到可用的背景音乐！", 2); }
+                    else { RetirePlayback(); if (showHint) Hint("背景音乐已清除！", 1); }
+                } else {
+                    string? address = Dequeue();
+                    if (address is null) { if (showHint) Hint("没有可以播放的音乐！", 2); }
+                    else {
                         StartPlay(address, isFirstLoad);
                         if (showHint) Hint("背景音乐已刷新：" + PathUtils.GetLastPart(address), 1, false);
-                    } catch { }
+                    }
                 }
             }
             RefreshUi();
         } catch (Exception ex) { Logger.Error(ex, "刷新背景音乐播放失败"); }
     }
-    private void StartPlay(string? address, bool isFirstLoad = false, bool remember = true) {
-        if (address is null || !shellAudioActive) return;
+    // Call with startGate held so playback, the queue and switch snapshots are coherent.
+    private void StartPlay(string? address, bool isFirstLoad = false, bool remember = true, ShellMusicSnapshot? restore = null) {
+        if (string.IsNullOrEmpty(address) || !shellAudioActive) return;
+        RetirePlayback();
         Logger.Info($"播放开始：{address}");
         // The track left behind becomes "previous" (a short history, like a player's back button).
         if (remember && !string.IsNullOrEmpty(current) && current != address) {
@@ -234,33 +294,56 @@ public sealed class MusicRuntime {
             if (history.Count > 50) history.RemoveAt(0);
         }
         current = address;
-        Progress = 0;
-        int generation = Volatile.Read(ref shellAudioGeneration);
-        host.StartThread(() => Loop(isFirstLoad, generation), "Music", ThreadPriority.BelowNormal);
+        bool autoStart = !isFirstLoad || host.BooleanSetting("UiMusicAuto");
+        startPending = isFirstLoad && autoStart && startHeld;
+        var state = restore is not null ? (MusicPlaybackState)restore.State :
+            autoStart && !startPending ? MusicPlaybackState.Play : MusicPlaybackState.Pause;
+        var position = restore?.Position ?? TimeSpan.Zero;
+        var duration = restore?.Duration ?? TimeSpan.Zero;
+        Progress = Fraction(position, duration);
+        var predecessor = deviceReleased;
+        var request = new PlaybackRequest(address, position, duration, state, predecessor, restore?.DeviceReleased ?? Task.CompletedTask);
+        playbackRequest = request;
+        deviceReleased = request.Released.Task;
+        try { host.StartThread(() => Loop(request), "Music", ThreadPriority.BelowNormal); }
+        catch {
+            deviceReleased = predecessor;
+            playbackRequest = null;
+            request.Released.TrySetResult(true);
+            throw;
+        }
     }
-    public bool Pause() {
-        if (State != MusicPlaybackState.Play) { Logger.Info($"无需暂停播放，当前状态为 {State}"); return false; }
+    public bool Pause() => SetPaused(true);
+    public bool Resume() => SetPaused(false);
+
+    private bool SetPaused(bool paused) {
+        var state = paused ? MusicPlaybackState.Pause : MusicPlaybackState.Play;
+        PlaybackRequest request;
+        lock (startGate) {
+            if (playbackRequest is not { } currentRequest || currentRequest.Released.Task.IsCompleted ||
+                currentRequest.State == state) return false;
+            request = currentRequest;
+            request.State = state;
+            startPending = false;
+        }
         host.Thread(() => {
-            Logger.Info("已暂停播放");
-            object? playback = host.Playback();
-            if (playback is not null) PausePlayback(playback);
-            RefreshUi();
-        });
-        return true;
-    }
-    public bool Resume() {
-        if (State == MusicPlaybackState.Play || !All.Any()) { Logger.Info($"无需继续播放，当前状态为 {State}"); return false; }
-        host.Thread(() => {
-            Logger.Info("已恢复播放");
-            try { object? playback = host.Playback(); if (playback is not null) PlayPlayback(playback); }
-            catch {
-                object? playback = host.Playback(); if (playback is not null) StopPlayback(playback);
-                playback = host.Playback(); if (playback is not null) PlayPlayback(playback);
+            lock (startGate) {
+                if (!ReferenceEquals(playbackRequest, request) || request.State != state) return;
+                if (host.Playback() is { } playback) {
+                    if (paused) PausePlayback(playback);
+                    else {
+                        try { PlayPlayback(playback); }
+                        catch { StopPlayback(playback); PlayPlayback(playback); }
+                        request.Started = true;
+                    }
+                }
             }
             RefreshUi();
         });
         return true;
     }
+    private static double Fraction(TimeSpan position, TimeSpan duration) =>
+        duration > TimeSpan.Zero ? Math.Clamp(position.TotalMilliseconds / duration.TotalMilliseconds, 0, 1) : 0;
     [MethodImpl(MethodImplOptions.NoInlining)] private static void PausePlayback(object playback) => ((WaveOutEvent)playback).Pause();
     [MethodImpl(MethodImplOptions.NoInlining)] private static void PlayPlayback(object playback) => ((WaveOutEvent)playback).Play();
     [MethodImpl(MethodImplOptions.NoInlining)] private static void StopPlayback(object playback) => ((WaveOutEvent)playback).Stop();
@@ -284,74 +367,117 @@ public sealed class MusicRuntime {
     private static long PlayedFrames(object playback, int blockAlign) => ((WaveOutEvent)playback).GetPosition() / Math.Max(1, blockAlign);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Loop(bool isFirstLoad, int shellGeneration) {
+    private void Loop(PlaybackRequest request) {
         WaveOutEvent? wave = null;
         WaveStream? reader = null;
+        Exception? failure = null;
+        bool ended = false;
         try {
-            lock (startGate) {
-                if (!shellAudioActive || shellAudioGeneration != shellGeneration) return;
-                wave = new WaveOutEvent();
-                host.SetPlayback(wave);
-                wave.DeviceNumber = -1;
-            }
-            try { reader = new AudioFileReader(current); }
+            request.PreviousDevice.GetAwaiter().GetResult();
+            request.SourceDevice.GetAwaiter().GetResult();
+            if (!IsCurrent(request)) return;
+
+            wave = new WaveOutEvent { DeviceNumber = -1 };
+            try { reader = new AudioFileReader(request.Path); }
             catch (Exception ex) {
                 Logger.Warn(ex, "使用 AudioFileReader 加载音频文件失败，换用 MediaFoundationReader 重试");
-                reader = new MediaFoundationReader(current);
+                reader = new MediaFoundationReader(request.Path);
             }
-            activeReader = reader;
-            // Same stream, passed through a tap that keeps the latest samples for the visualiser.
+            reader.CurrentTime = TimeSpan.FromTicks(Math.Clamp(request.Position.Ticks, 0L, reader.TotalTime.Ticks));
             ISampleProvider source = reader.ToSampleProvider();
-            int generation = Samples.Reset(source.WaveFormat.SampleRate);
-            wave.Init(new TapProvider(source, Samples, generation), false);
-            // The visualiser reads the samples at the device's playhead, not a guess of how far it lags behind.
-            WaveOutEvent device = wave;
-            int blockAlign = device.OutputWaveFormat.BlockAlign;
-            Samples.SetClock(generation, () => PlayedFrames(device, blockAlign));
-            lock (startGate) {
-                if (!shellAudioActive || shellAudioGeneration != shellGeneration) return;
-                wave.Play();
-            }
-            if (isFirstLoad && !host.BooleanSetting("UiMusicAuto")) wave.Pause();
-            else if (isFirstLoad) lock (startGate) { if (startHeld) { wave.Pause(); startPending = true; } }
-            RefreshUi();
-            int previousVolume = 0;
-            while (wave.Equals(host.Playback()) && wave.PlaybackState != PlaybackState.Stopped) {
-                if (host.IntegerSetting("UiMusicVolume") != previousVolume) {
-                    previousVolume = host.IntegerSetting("UiMusicVolume");
+            int sampleGeneration = Samples.Reset(source.WaveFormat.SampleRate);
+            wave.Init(new TapProvider(source, Samples, sampleGeneration), false);
+            int blockAlign = wave.OutputWaveFormat.BlockAlign;
+            Samples.SetClock(sampleGeneration, () => PlayedFrames(wave, blockAlign));
+            int previousVolume = Math.Clamp(host.IntegerSetting("UiMusicVolume"), 0, 1000);
 #pragma warning disable CS0612, CS0618
-                    wave.Volume = (float)(previousVolume / 1000.0);
+            wave.Volume = previousVolume / 1000f;
+#pragma warning restore CS0612, CS0618
+            lock (startGate) {
+                if (!ReferenceEquals(playbackRequest, request)) return;
+                activeReader = reader;
+                host.SetPlayback(wave);
+                if (request.State == MusicPlaybackState.Play) {
+                    wave.Play();
+                    request.Started = true;
+                }
+            }
+            RefreshUi();
+            while (true) {
+                lock (startGate) {
+                    if (!ReferenceEquals(playbackRequest, request) || !ReferenceEquals(host.Playback(), wave)) break;
+                    if (request.Started && request.State == MusicPlaybackState.Play && wave.PlaybackState == PlaybackState.Stopped) {
+                        ended = true;
+                        break;
+                    }
+                }
+                int volume = Math.Clamp(host.IntegerSetting("UiMusicVolume"), 0, 1000);
+                if (volume != previousVolume) {
+                    previousVolume = volume;
+#pragma warning disable CS0612, CS0618
+                    wave.Volume = volume / 1000f;
 #pragma warning restore CS0612, CS0618
                 }
-                double percent = reader.CurrentTime.TotalMilliseconds / reader.TotalTime.TotalMilliseconds;
-                double progress = double.IsFinite(percent) ? Math.Clamp(percent, 0, 1) : 0;
-                Progress = progress;
+                double progress;
+                lock (startGate) {
+                    if (!ReferenceEquals(playbackRequest, request)) break;
+                    progress = Fraction(reader.CurrentTime, reader.TotalTime);
+                    Progress = progress;
+                }
                 Thread.Sleep(100);
             }
-            if (shellAudioGeneration == shellGeneration && wave.PlaybackState == PlaybackState.Stopped && All.Any()) StartPlay(Dequeue());
-        } catch (Exception ex) {
-            if (shellAudioGeneration != shellGeneration) return;
-            Logger.Warn(ex, $"播放音乐出现内部错误（{current}）");
-            if (ex is MmException && ex.Message.Contains("AlreadyAllocated")) {
-                Hint("你的音频设备正被其他程序占用。请在关闭占用的程序后重启 PCL，才能恢复音乐播放功能！", 2);
-                Thread.Sleep(1000000000);
+        } catch (Exception ex) { failure = ex; }
+        finally {
+            lock (startGate) {
+                if (ReferenceEquals(host.Playback(), wave)) host.SetPlayback(null);
+                if (ReferenceEquals(activeReader, reader)) activeReader = null;
             }
-            if (ex is MmException && (ex.Message.Contains("NoDriver") || ex.Message.Contains("BadDeviceId"))) {
-                Hint("由于音频设备变更，音乐播放功能在重启 PCL 后才能恢复！", 2);
-                Thread.Sleep(1000000000);
+            try { wave?.Dispose(); }
+            catch (Exception error) { Logger.Warn(error, "释放背景音乐设备失败"); }
+            try { reader?.Dispose(); }
+            catch (Exception error) { Logger.Warn(error, "释放背景音乐文件失败"); }
+            finally { request.Released.TrySetResult(true); }
+        }
+
+        if (!IsCurrent(request)) return;
+        if (failure is not null) HandlePlaybackFailure(request, failure);
+        else {
+            lock (startGate) {
+                if (ended && ReferenceEquals(playbackRequest, request) && Count > 0) StartPlay(Dequeue());
             }
-            if (!new[] { "wav", "mp3", "flac" }.Contains(PathUtils.GetExtension(current)) || ex.Message.Contains("0xC00D36C4"))
-                Hint("播放音乐失败（" + PathUtils.GetLastPart(current) + "）：PCL 可能不支持此音乐格式，请将格式转换为 .wav、.mp3 或 .flac 后再试", 2);
-            else Logger.Error(ex, $"播放音乐失败（{PathUtils.GetLastPart(current)}）", LogBehavior.Toast);
-            All.Remove(current); Waiting.Remove(current); RefreshUi();
-            Thread.Sleep(2000);
-            if (ex is FileNotFoundException) RefreshPlay(true, isFirstLoad);
-            else StartPlay(Dequeue(), isFirstLoad);
-        } finally {
-            if (ReferenceEquals(activeReader, reader)) activeReader = null;
-            if (wave is not null) wave.Dispose();
-            if (reader is not null) reader.Dispose();
             RefreshUi();
+        }
+    }
+
+    private bool IsCurrent(PlaybackRequest request) {
+        lock (startGate) return ReferenceEquals(playbackRequest, request);
+    }
+
+    private void HandlePlaybackFailure(PlaybackRequest request, Exception error) {
+        Logger.Warn(error, $"播放音乐出现内部错误（{request.Path}）");
+        RefreshUi();
+        if (error is MmException && error.Message.Contains("AlreadyAllocated")) {
+            Hint("你的音频设备正被其他程序占用。请在关闭占用的程序后重启 PCL，才能恢复音乐播放功能！", 2);
+            return;
+        }
+        if (error is MmException && (error.Message.Contains("NoDriver") || error.Message.Contains("BadDeviceId"))) {
+            Hint("由于音频设备变更，音乐播放功能在重启 PCL 后才能恢复！", 2);
+            return;
+        }
+        if (!new[] { "wav", "mp3", "flac" }.Contains(PathUtils.GetExtension(request.Path)) || error.Message.Contains("0xC00D36C4"))
+            Hint("播放音乐失败（" + PathUtils.GetLastPart(request.Path) + "）：PCL 可能不支持此音乐格式，请将格式转换为 .wav、.mp3 或 .flac 后再试", 2);
+        else Logger.Error(error, $"播放音乐失败（{PathUtils.GetLastPart(request.Path)}）", LogBehavior.Toast);
+
+        lock (startGate) {
+            if (!ReferenceEquals(playbackRequest, request)) return;
+            All.Remove(request.Path);
+            Waiting.Remove(request.Path);
+        }
+        Thread.Sleep(2000);
+        lock (startGate) {
+            if (!ReferenceEquals(playbackRequest, request)) return;
+            if (error is FileNotFoundException) RefreshPlay(true);
+            else StartPlay(Dequeue());
         }
     }
 }

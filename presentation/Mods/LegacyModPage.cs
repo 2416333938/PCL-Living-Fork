@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -121,7 +123,14 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
         },"Rebuild Mod Dependency Index",ThreadPriority.BelowNormal);
     }
     private static bool AllowModWrite(LegacyModPageHost<TMod,TProject,TVersion,TItem,TInstance,TDownload,TButton,TImpact> host){if(!host.AnyLocked())return true;host.Hint("文件任务进行中，请稍后再修改 Mod。",1,true);return false;}
-    private static string DependencyStamp(string folder){folder=Path.Combine(folder,"mods");if(!Directory.Exists(folder))return "";return string.Join("|",new DirectoryInfo(folder).GetFiles().OrderBy(item=>item.Name,StringComparer.OrdinalIgnoreCase).Select(item=>item.Name+":"+item.Length+":"+item.LastWriteTimeUtc.Ticks));}
+    private static string DependencyStamp(string folder) {
+        string? overrides = FabricDependencyOverrideFile.Read(FabricDependencyOverrideFile.PathIn(folder));
+        string mods = Path.Combine(folder, "mods");
+        var files = Directory.Exists(mods) ? new DirectoryInfo(mods).GetFiles() : Array.Empty<FileInfo>();
+        return (overrides is null ? "-" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(overrides)))) + "|" +
+            string.Join("|", files.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(item => item.Name + ":" + item.Length + ":" + item.LastWriteTimeUtc.Ticks));
+    }
     private void BeginDependencyMutation(IEnumerable<string> paths,string actionName,Action continuation){
         if(!AllowModWrite(host))return;
         TInstance? target=host.Instance();string[] candidates=paths.ToArray();if(target is null||candidates.Length==0){continuation();return;}

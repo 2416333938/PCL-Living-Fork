@@ -65,7 +65,7 @@ public sealed class LegacyMinecraftHost<TInstance, TFolder, TLibrary, TNetFile, 
     public Func<string> PureFolder = null!;
     public Func<string> OsVersion = null!;
     public Func<int> NextUuid = null!;
-    public Func<TInstance, bool, TNetFile?> ClientJar = null!;
+    public Func<TInstance, bool, string, TNetFile?> ClientJar = null!;
     public Func<IEnumerable<string>, string, FileChecker, TNetFile> CreateNetFile = null!;
     public Func<TNetFile, string> DownloadPath = null!;
     public Func<bool> PreferMojang = null!;

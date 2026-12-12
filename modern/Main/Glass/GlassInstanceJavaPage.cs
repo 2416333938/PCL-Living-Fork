@@ -37,6 +37,8 @@ internal sealed class GlassInstanceJavaPage : GlassJavaRuntimePage
     private int _mode;
     private bool _active, _connected, _syncing;
     private bool _rangeDirty;
+    private bool _previewPending;
+    private long _nextPreviewCheck;
 
     internal GlassInstanceJavaPage(Action manage)
     {
@@ -142,6 +144,7 @@ internal sealed class GlassInstanceJavaPage : GlassJavaRuntimePage
     {
         CommitRange();
         _active = false;
+        _previewPending = false;
         _instance = null;
         if (!_connected) return;
         _connected = false;
@@ -160,7 +163,9 @@ internal sealed class GlassInstanceJavaPage : GlassJavaRuntimePage
         if (!_active || _instance is null) return;
         ApplyPalette();
         RefreshJavaList();
-        UpdatePreview();
+        // Worker events publish results immediately. Only poll for external changes
+        // to the managed definition periodically while this page sits idle.
+        if (Environment.TickCount64 >= _nextPreviewCheck) UpdatePreview();
     }
 
     private void ReadSettings()
@@ -269,17 +274,28 @@ internal sealed class GlassInstanceJavaPage : GlassJavaRuntimePage
     private void BeginPreview()
     {
         if (!_active || _instance is not { } instance) return;
-        if (_mode != 3 || instance.UsesMmcBackend) MmcJavaDiscovery.Start(instance, _worker);
+        _previewPending = _mode != 3 || instance.UsesMmcBackend;
+        if (_previewPending && (!_worker.Running || MmcJavaDiscovery.IsCurrentRequest(instance, _worker))) {
+            _previewPending = false;
+            MmcJavaDiscovery.Start(instance, _worker);
+        }
         UpdatePreview();
     }
 
     private void UpdatePreview()
     {
-        if (!_active || _instance is not { } instance || _rangeDirty) return;
-        if (MmcJavaDiscovery.Preview(instance, _worker) is { } managed) _preview.Text = managed.Message;
+        if (!_active || _instance is not { } instance || _rangeDirty || !ReferenceEquals(LauncherInstanceContext.Instance, instance)) return;
+        _nextPreviewCheck = Environment.TickCount64 + 1500;
+        if (_previewPending && !_worker.Running) {
+            _previewPending = false;
+            MmcJavaDiscovery.Start(instance, _worker);
+        }
+        if (_previewPending || _worker.Running && MmcJavaDiscovery.IsCurrentRequest(instance, _worker))
+            _preview.Text = "正在查找 Java……";
+        else if (MmcJavaDiscovery.Preview(instance, _worker) is { } managed) _preview.Text = managed.Message;
         else if (_mode == 3) _preview.Text = _picker.SelectedItem is null ? "请选择要使用的 Java。" : "";
         else if (_worker.Running || !MmcJavaDiscovery.IsCurrentRequest(instance, _worker)) _preview.Text = "正在查找 Java……";
-        else if (_worker.LastResult is { } selected) _preview.Text = $"将会使用：{selected}";
+        else if (_worker.LastSucceeded && _worker.LastResult is { } selected) _preview.Text = $"将会使用：{selected}";
         else _preview.Text = _mode == 2 ? "在实例文件夹中未找到兼容的 Java。" : "未找到兼容的 Java。启动时将尝试获取兼容的运行时。";
         _preview.Visibility = _preview.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _folder.Visibility = _mode == 2 ? Visibility.Visible : Visibility.Collapsed;

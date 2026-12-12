@@ -75,7 +75,7 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
         start.RedirectStandardOutput = true; start.RedirectStandardError = true; start.CreateNoWindow = true; start.Arguments = McLaunchArgument;
         if (host.WorldBackupsBusy() || host.ClonerUiBusy() || host.HistoryUiBusy()) throw new OperationCanceledException("正在备份或修改游戏环境，请稍后再启动。");
         CancellationToken token = loader.CreateCancellationToken();
-        host.RecoverWorlds(McInstanceSelected.PathIndie, token);
+        host.RecoverWorlds(start.WorkingDirectory, token);
         using var localSkin = host.PrepareLocalSkin?.Invoke(McLoginLoader.Output, McLaunchJavaSelected, start, token);
         LegacyJavaLaunchIdentity? sessionIdentity = LegacyJavaLaunchIdentity.Prepare(start);
         if (launchFreeTypeLibraries.Length > 0)

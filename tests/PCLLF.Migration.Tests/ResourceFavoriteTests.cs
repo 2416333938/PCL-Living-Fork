@@ -6,8 +6,10 @@ internal static class ResourceFavoriteTests {
         yield return ("resource favorites retain every supported resource category and offline metadata", Metadata);
         yield return ("resource favorites combine source tag exact cached version and loader filters without guessing Drops", Filters);
         yield return ("resource favorites persist one project across versions and never rewrite legacy settings", Persistence);
+        yield return ("resource favorites preserve the snapshot for unchanged reloads and see updated metadata", ReloadSameSnapshot);
         yield return ("resource favorites reject damaged stores and preserve the last good snapshot", Corruption);
         yield return ("resource favorites publish only after successful atomic persistence", SaveFailure);
+        yield return ("resource favorites remove selections in one save and retain concurrent additions", BatchRemoval);
         yield return ("resource favorites serialize concurrent stores without losing projects", ConcurrentStores);
         yield return ("resource favorites refuse overflow and malformed project identities", Limits);
     }
@@ -57,6 +59,23 @@ internal static class ResourceFavoriteTests {
         Check(File.ReadAllBytes(legacy).SequenceEqual(previous), "Legacy filename favorites/settings were rewritten");
         Check(!Directory.EnumerateFiles(scope.Root, "*.tmp").Any(), "Atomic temporary file leaked");
     }
+
+    private static void ReloadSameSnapshot() {
+        using Scope scope = new();
+        var writer = new ResourceFavoriteStore(scope.File);
+        Check(writer.TryToggle(Project(), out _, out _), "Unable to seed the favorites reader fixture");
+        var reader = new ResourceFavoriteStore(scope.File);
+        Check(!reader.TryGetCachedSnapshot(out var cold, out _) && cold.Count == 0,
+            "Reading the cached view loaded an on-disk snapshot");
+        Check(reader.Reload() && reader.TryGetCachedSnapshot(out _, out _), "Explicit reload did not publish the snapshot");
+        var first = reader.Snapshot;
+        Check(reader.Reload() && ReferenceEquals(first, reader.Snapshot), "Unchanged reload replaced the snapshot");
+        var disk = JObject.Parse(File.ReadAllText(scope.File));
+        disk["Projects"]![0]!["Project"]!["RawName"] = "New metadata";
+        File.WriteAllText(scope.File, disk.ToString());
+        Check(reader.Reload() && !ReferenceEquals(first, reader.Snapshot) && reader.Snapshot.Single().Name == "New metadata",
+            "Reload missed a metadata change without an identity change");
+    }
     private static void Filters() {
         JObject json = Project().ProjectJson;
         json["Drops"] = new JArray(210); json["KnownGameVersions"] = new JArray("1.21.1", "25w10a"); json["ModLoaders"] = (int)(ModLoaders.Fabric | ModLoaders.Forge);
@@ -96,6 +115,40 @@ internal static class ResourceFavoriteTests {
         string directory = Path.Combine(scope.Root, "directory.json"); Directory.CreateDirectory(directory);
         var realFailure = new ResourceFavoriteStore(directory);
         Check(!realFailure.TryToggle(Project(), out _, out _) && realFailure.Snapshot.Count == 0, "Real atomic write failure reported success");
+    }
+    private static void BatchRemoval() {
+        using Scope scope = new();
+        var first = Project("123");
+        var second = Project("123", platform: ResourcePlatforms.CurseForge);
+        var kept = Project("Keep123", ResourceTypes.Shader);
+        var added = Project("New123");
+        var otherStore = new ResourceFavoriteStore(scope.File);
+        foreach (var project in new[] { first, second, kept })
+            Check(otherStore.TryToggle(project, out bool saved, out _) && saved, "Batch removal seed failed");
+
+        int writes = 0, changes = 0;
+        var store = new ResourceFavoriteStore(scope.File, (path, json) => {
+            string staged = Path.Combine(scope.Root, "staged.json");
+            File.WriteAllText(staged, json);
+            File.Move(staged, path, overwrite: true);
+            writes++;
+        });
+        store.Changed += (_, _) => changes++;
+        Check(store.Snapshot.Count == 3, "Expected a snapshot from before the other writer added its favorite");
+        Check(otherStore.TryToggle(added, out bool addedToStore, out _) && addedToStore, "Other store could not add a favorite");
+        ResourceFavoriteIdentity[] selection = [first.Identity, second.Identity, first.Identity];
+        Check(store.TryRemove(selection, out int removed, out var error) && error is null && removed == 2, "Batch removal did not remove both distinct project identities");
+        Check(writes == 1 && changes == 1 && store.Snapshot.Select(entry => entry.Identity).SequenceEqual(new[] { added.Identity, kept.Identity }),
+            "Batch removal published a partial state or lost the unrelated favorite from the other store");
+        byte[] savedFile = File.ReadAllBytes(scope.File);
+        Check(store.TryRemove(selection, out removed, out error) && removed == 0 && error is null && writes == 1 &&
+            File.ReadAllBytes(scope.File).SequenceEqual(savedFile), "Removing an absent selection rewrote the store");
+
+        var failing = new ResourceFavoriteStore(scope.File, (_, _) => throw new IOException("synthetic batch save failure"));
+        var snapshot = failing.Snapshot;
+        Check(!failing.TryRemove([added.Identity, kept.Identity], out removed, out error) && removed == 0 && error is IOException &&
+            ReferenceEquals(snapshot, failing.Snapshot) && File.ReadAllBytes(scope.File).SequenceEqual(savedFile),
+            "Failed batch removal changed the original file or published a partially removed snapshot");
     }
     private static void ConcurrentStores() {
         using Scope scope = new();

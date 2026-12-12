@@ -57,6 +57,18 @@ internal static class ResourceWikiIdentityChecks {
         entries.Add(new(){Id=32,ChineseName="重复乙 (Duplicate Project)",Slugs=new(){{ResourcePlatforms.Modrinth,"duplicate"}}});
         var ambiguous=Create("MR5","duplicate","Duplicate Project",ResourcePlatforms.Modrinth,121);
         Check(ambiguous.WikiId==0&&ambiguous.TranslatedName=="Duplicate Project","Ambiguous wiki rows were arbitrarily bound.");
+        var unnamed = new WikiEntry { Id = 61, Slugs = new() { [ResourcePlatforms.Modrinth] = "same-entry" } };
+        var named = new WikiEntry { Id = 62, ChineseName = "有名 (Named)", Slugs = new() {
+            [ResourcePlatforms.CurseForge] = "same-entry", [ResourcePlatforms.Modrinth] = "same-entry" } };
+        var alias = new WikiEntry { Id = 62, ChineseName = named.ChineseName, Slugs = named.Slugs };
+        entries.AddRange(new[] { unnamed, named, alias });
+        Check(ReferenceEquals(ResourceWikiIdentity.Resolve(entries, ResourcePlatforms.Modrinth, "same-entry", "Named"), named),
+            "An unnamed collision or a second alias of the same ID replaced the first named exact match.");
+        Check(ReferenceEquals(ResourceWikiIdentity.Resolve(entries, ResourcePlatforms.Modrinth, "sameentry", "Named"), named),
+            "A shared provider slug or an alias with the same ID made the folded lookup ambiguous.");
+        Check(ReferenceEquals(ResourceWikiIdentity.Resolve(entries, ResourcePlatforms.Modrinth, "same-entry", "Other"), unnamed) &&
+            ResourceWikiIdentity.Resolve(entries, ResourcePlatforms.Modrinth, "sameentry", "Other") is null,
+            "An unnamed candidate must match only its exact platform slug.");
         var nested=new WikiEntry{Id=41,ChineseName="嵌套 (Nested Project (Extra))",Slugs=new(){{ResourcePlatforms.Modrinth,"nested"}}};entries.Add(nested);
         Check(Create("MR6","nested","Nested Project (Extra)",ResourcePlatforms.Modrinth,121).WikiId==41,"Balanced original-name parentheses were truncated.");
         var acronym=new WikiEntry{Id=51,ChineseName="普通工具 (Generic Utility Toolkit)",Slugs=new(){{ResourcePlatforms.Modrinth,"generic"}}};entries.Add(acronym);

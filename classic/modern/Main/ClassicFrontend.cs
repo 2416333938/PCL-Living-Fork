@@ -69,10 +69,10 @@ public static class ClassicFrontend
 
     public static void CloseForSwitch(Window window) => ((FormMain)window).CloseForShellSwitch();
 
-    /// <summary>Darkens the classic window fully before it is shown by a shell switch.</summary>
+    /// <summary>Prepares the transparent classic frame before showing the replacement window.</summary>
     public static void PrepareSwitchEnter(Window window) => ClassicShellFade.PrepareEnter((FormMain)window);
 
-    /// <summary>The shell-switch motion of the classic window: coming out of the dark, or fading into it.</summary>
+    /// <summary>Plays the classic frame's entrance or exit.</summary>
     public static Task PlaySwitch(Window window, bool entering) => ClassicShellFade.Play((FormMain)window, entering);
 
     /// <summary>Shows the classic window again after a cancelled shell switch.</summary>
@@ -92,6 +92,9 @@ public static class ClassicFrontend
     }
 
     public static void OpenPersonalization(Window window) => ((FormMain)window).OpenShellPersonalization();
+
+    public static ShellMusicSnapshot CaptureShellAudio() => ModMusic.CaptureShellAudio();
+    public static void RestoreShellAudio(ShellMusicSnapshot snapshot) => ModMusic.RestoreShellAudio(snapshot);
 
     public static void SetActive(bool active)
     {

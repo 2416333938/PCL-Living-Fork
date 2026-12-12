@@ -8,11 +8,14 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using MeloongCore;
 using PCLCS;
 using PCLLF.Wpf.Glass;
 using PCLLF.Wpf.Motion;
+using Path = System.Windows.Shapes.Path;
 using DetailCore = PCLCS.ResourceDetailPageController<PCL.ResourceProject, PCL.ResourceVersion, PCL.GlassResourceVersionCard,
     PCL.GlassResourceProjectRow, PCL.ModMinecraft.McInstance, PCL.ModMinecraft.McInstance.McInstanceState,
     PCL.ModMinecraft.McInstanceCardType, PCL.ModLoader.LoaderBase, PCL.ModNet.NetFile, PCL.ModAnimation.AniData>;
@@ -86,6 +89,7 @@ internal sealed class GlassResourceDetailPage : ContentControl, IDisposable
         _noteCard = GlassPageResources.Card(_noteContent, GlassPageLayout.CardRole.Content);
         body.Children.Add(_noteCard);
         RenderNote();
+        ResourceNotes.Observe(this, () => { if (!_disposed && !_editingNote) RenderNote(); });
 
         _alternate = Button("", () => _detail!.AlternativeClick());
         _alternate.Margin = new Thickness(0, 0, 0, 12);
@@ -157,6 +161,7 @@ internal sealed class GlassResourceDetailPage : ContentControl, IDisposable
     {
         _active = true;
         _loadData = loadData;
+        if (_created && !_editingNote) RenderNote();
         if (!_created)
         {
             _created = true;
@@ -411,18 +416,22 @@ internal sealed class GlassResourceVersionCard : ContentControl
 
 internal sealed class GlassResourceVersionRow : Grid
 {
+    private static readonly Geometry SaveIcon = Geometry.Parse(ModBase.Logo.IconButtonSave);
     private readonly GlassPageResources _resources;
-    private readonly Image _logo = new() { Width = 26, Height = 26, Margin = new Thickness(0, 0, 12, 0) };
+    private readonly Image _logo = new() { Width = 32, Height = 32, Margin = new Thickness(0, 0, 12, 0), Stretch = Stretch.Uniform };
     private readonly TextBlock _title, _info;
     private readonly Button _open;
+    private Action<object, EventArgs>? _saveAction;
+    private Button? _saveButton;
     internal string Title => _title.Text;
     internal Action<FrameworkElement, EventArgs>? Handle { get; set; }
 
     internal GlassResourceVersionRow(GlassPageResources resources)
     {
         _resources = resources;
+        Background = Brushes.Transparent;
         ColumnDefinitions.Add(new ColumnDefinition());
-        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
         var body = new DockPanel();
         DockPanel.SetDock(_logo, Dock.Left);
         body.Children.Add(_logo);
@@ -433,7 +442,7 @@ internal sealed class GlassResourceVersionRow : Grid
         _info.TextWrapping = TextWrapping.NoWrap;
         _info.TextTrimming = TextTrimming.CharacterEllipsis;
         body.Children.Add(new StackPanel { Children = { _title, _info }, VerticalAlignment = VerticalAlignment.Center });
-        _open = new Button { Content = body, Style = resources.Style("GlassPresentationBandRow"), Height = 49 };
+        _open = new Button { Content = body, Style = resources.Style("GlassPresentationBandRow"), Height = GlassResourceProjectRow.RowHeight };
         _open.Click += (_, e) => Handle?.Invoke(this, e);
         Children.Add(_open);
     }
@@ -442,7 +451,7 @@ internal sealed class GlassResourceVersionRow : Grid
     {
         Tag = data;
         _title.Text = title;
-        _logo.Source = (ImageSource)new MyBitmap(logo);
+        _logo.Source = GlassInstallRow.Icon(logo);
         AutomationProperties.SetName(_open, title);
     }
 
@@ -454,9 +463,35 @@ internal sealed class GlassResourceVersionRow : Grid
 
     internal void ShowSave(Action<object, EventArgs> save)
     {
-        var button = new Button { Content = "另存为", Style = _resources.Style("GlassPresentationButton"), Margin = new Thickness(6, 0, 0, 0) };
-        SetColumn(button, 1);
-        button.Click += (_, e) => save(button, e);
-        Children.Add(button);
+        _saveAction = save;
+        ColumnDefinitions[1].Width = new GridLength(44);
+        UpdateActions(IsMouseOver);
+    }
+
+    protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); UpdateActions(pointerOver: true); }
+    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); UpdateActions(pointerOver: false); }
+    protected override void OnIsKeyboardFocusWithinChanged(DependencyPropertyChangedEventArgs e) {
+        base.OnIsKeyboardFocusWithinChanged(e);
+        UpdateActions(IsMouseOver);
+    }
+
+    private void UpdateActions(bool pointerOver)
+    {
+        bool active = pointerOver || IsKeyboardFocusWithin;
+        if (active) SetResourceReference(BackgroundProperty, "GlassPresentationHoverBand");
+        else Background = Brushes.Transparent;
+        if (active && _saveAction is not null && _saveButton is null)
+        {
+            var icon = new Path { Data = SaveIcon, Width = 16, Height = 16, Stretch = Stretch.Uniform };
+            icon.SetResourceReference(Shape.FillProperty, "GlassPresentationText");
+            var button = new Button { Content = icon, ToolTip = "另存为", Style = _resources.Style("GlassPresentationIconButton"),
+                Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(button, "另存为");
+            SetColumn(button, 1);
+            button.Click += (_, e) => _saveAction?.Invoke(button, e);
+            _saveButton = button;
+            Children.Add(button);
+        }
+        if (_saveButton is not null) _saveButton.Visibility = active ? Visibility.Visible : Visibility.Hidden;
     }
 }

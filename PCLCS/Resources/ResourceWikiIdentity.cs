@@ -13,22 +13,65 @@ namespace PCLCS;
 
 /// <summary>Database labels are hints; a stale slug cannot replace platform identity.</summary>
 public static class ResourceWikiIdentity {
+    private sealed class CandidateIndex<TKey> where TKey : notnull {
+        private readonly Dictionary<TKey, WikiEntry> first = new();
+        private Dictionary<TKey, List<WikiEntry>>? collisions;
+
+        internal void Add(TKey key, WikiEntry entry) {
+            if (!first.TryGetValue(key, out var existing)) {
+                first.Add(key, entry);
+                return;
+            }
+            // Both providers often list the same entry under the same folded slug.
+            if (ReferenceEquals(existing, entry)) return;
+            collisions ??= new();
+            if (!collisions.TryGetValue(key, out var candidates))
+                collisions.Add(key, candidates = new List<WikiEntry> { existing });
+            candidates.Add(entry);
+        }
+
+        // True also covers ambiguous matches: an ambiguous exact slug must stop the folded lookup.
+        internal bool TryResolve(TKey key, string name, bool requireName, out WikiEntry? match) {
+            match = null;
+            if (!first.TryGetValue(key, out var entry)) return false;
+            if (collisions is null || !collisions.TryGetValue(key, out var candidates)) {
+                if ((requireName && EnglishName(entry).Length == 0) || !NameCompatible(entry, name)) return false;
+                match = entry;
+                return true;
+            }
+            var compatible = candidates.Where(candidate => NameCompatible(candidate, name)).ToArray();
+            var named = compatible.Where(candidate => EnglishName(candidate).Length > 0).ToArray();
+            var preferred = requireName || named.Length > 0 ? named : compatible;
+            if (preferred.Length == 0) return false;
+            match = Unique(preferred);
+            return true;
+        }
+    }
+
     private sealed class Lookup {
         internal readonly int Count;
-        internal readonly Dictionary<(ResourcePlatforms,string),List<WikiEntry>> Exact=new();
-        internal readonly Dictionary<string,List<WikiEntry>> Folded=new(StringComparer.Ordinal);
+        internal readonly CandidateIndex<(ResourcePlatforms, string)> Exact = new();
+        internal readonly CandidateIndex<string> Folded = new();
         internal Lookup(IReadOnlyList<WikiEntry> entries) {
             Count=entries.Count;
             foreach(var entry in entries)foreach(var pair in entry.Slugs) {
                 if(string.IsNullOrWhiteSpace(pair.Value))continue;
-                var key=(pair.Key,pair.Value);
-                if(!Exact.TryGetValue(key,out var exact))Exact[key]=exact=new();exact.Add(entry);
-                string fold=Fold(pair.Value);
-                if(!Folded.TryGetValue(fold,out var folded))Folded[fold]=folded=new();folded.Add(entry);
+                Exact.Add((pair.Key, pair.Value), entry);
+                string fold = Fold(pair.Value);
+                Folded.Add(fold == pair.Value ? pair.Value : fold, entry);
             }
         }
     }
     private static readonly ConditionalWeakTable<IReadOnlyList<WikiEntry>,Lookup> Lookups=new();
+    public static void WarmCache() => _ = GetLookup(WikiEntry.All.Value);
+
+    private static Lookup GetLookup(IReadOnlyList<WikiEntry> entries) {
+        var lookup = Lookups.GetValue(entries, key => new Lookup(key));
+        if (lookup.Count == entries.Count) return lookup;
+        Lookups.Remove(entries);
+        return Lookups.GetValue(entries, key => new Lookup(key));
+    }
+
     public static string EnglishName(WikiEntry entry) {
         string text=entry.ChineseName?.Trim()??"";if(!text.EndsWith(")",StringComparison.Ordinal))return "";
         int depth=0;
@@ -64,18 +107,15 @@ public static class ResourceWikiIdentity {
         var groups=entries.GroupBy(entry=>entry.Id).Take(2).ToArray();return groups.Length==1?groups[0].First():null;
     }
     public static WikiEntry? Resolve(IReadOnlyList<WikiEntry> entries,ResourcePlatforms platform,string? slug,string? rawName) {
-        if(string.IsNullOrWhiteSpace(slug)||Fold(slug).Length==0||string.IsNullOrWhiteSpace(rawName))return null;
-        var lookup=Lookups.GetValue(entries,key=>new Lookup(key));
-        if(lookup.Count!=entries.Count){Lookups.Remove(entries);lookup=Lookups.GetValue(entries,key=>new Lookup(key));}
-        if(lookup.Exact.TryGetValue((platform,slug),out var exact)) {
-            var compatible=exact.Where(entry=>NameCompatible(entry,rawName)).ToArray();
-            var named=compatible.Where(entry=>EnglishName(entry).Length>0).ToArray();
-            if(compatible.Length>0)return Unique(named.Length>0?named:compatible);
-        }
+        if(string.IsNullOrWhiteSpace(slug)||string.IsNullOrWhiteSpace(rawName))return null;
+        string foldedSlug = Fold(slug);
+        if (foldedSlug.Length == 0) return null;
+        var lookup = GetLookup(entries);
+        if (lookup.Exact.TryResolve((platform, slug), rawName, requireName: false, out var match)) return match;
         // Recover separators/platform slug drift only with an independently
         // matching original name. Multiple wiki identities remain ambiguous.
-        return lookup.Folded.TryGetValue(Fold(slug),out var candidates)
-            ?Unique(candidates.Where(entry=>EnglishName(entry).Length>0&&NameCompatible(entry,rawName))):null;
+        lookup.Folded.TryResolve(foldedSlug, rawName, requireName: true, out match);
+        return match;
     }
     public static bool DirectMatch(WikiEntry entry,ResourcePlatforms platform,string? slug,string? rawName)=>
         !string.IsNullOrWhiteSpace(slug)&&entry.Slugs.TryGetValue(platform,out var expected)&&

@@ -135,7 +135,8 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
         }
         string LogicalPath(string path) => plan.Package.Files.Values.FirstOrDefault(file => file.Payload is not null && SameFile(file.Payload, path))?.Relative ??
             files.FirstOrDefault(file => SameFile(file.Path, path))?.Relative ?? path;
-        var authorGraph = PackDependencyGraph.Check(authorPaths, plan.Package.Minecraft, plan.Package.Loaders, token);
+        var authorGraph = PackDependencyGraph.Check(authorPaths, plan.Package.Minecraft, plan.Package.Loaders, token,
+            fabricOverrides: AuthorFabricOverrides(plan, token), protectPackRootIds: true);
         bool AuthorError(PackDependencyProblem problem) => (authorBaselineComplete || problem.Kind != ModDependencyIssueKind.MissingRequired) && authorGraph.Problems.Any(author => author.IsError && (author.Kind == problem.Kind ||
                 problem.Kind == ModDependencyIssueKind.MissingRequired && author.Kind == ModDependencyIssueKind.VersionMismatch) &&
             string.Equals(LogicalPath(author.OwnerPath), LogicalPath(problem.OwnerPath), StringComparison.OrdinalIgnoreCase) && author.RequirementId == problem.RequirementId);

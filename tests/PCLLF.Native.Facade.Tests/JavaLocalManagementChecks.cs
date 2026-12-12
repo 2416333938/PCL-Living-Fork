@@ -95,6 +95,10 @@ internal static class JavaLocalManagementChecks {
 
     private static void OpenJ9LaunchOptions() {
         Type engine = Native.Field(typeof(ModLaunch), "Service").FieldType;
+        int Region(int major, int heap) => (int)Native.Call(engine, "TunedG1RegionMiB", null, major, heap)!;
+        Native.Check(Region(17, 2048) == 8 && Region(21, 2049) == 16 && Region(24, 4096) == 16 &&
+            Region(21, 4097) == 32 && Region(8, 2048) == 32 && Region(26, 2048) == 32,
+            "Tuned G1 selected the wrong region size at a heap or Java version boundary.");
         string[] original = ["-Xmx2048m", "-XX:+UseG1GC", "-XX:G1HeapRegionSize=32M",
             "-XX:+UseCompactObjectHeaders", "-XX:+UnlockExperimentalVMOptions", "-Xgcpolicy:gencon", "-Dtest.keep=1"];
         var managed = original.ToList();

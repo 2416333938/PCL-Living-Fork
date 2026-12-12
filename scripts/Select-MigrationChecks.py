@@ -62,9 +62,22 @@ PUBLIC_SLIM_PATHS = {
     "scripts/Build-ModernRelease.ps1", "scripts/Build-UpdateBridge.ps1", "scripts/Write-BuildCredentials.ps1",
     "scripts/native-upgrade/LegacyBridgeValidation.cs", "scripts/native-upgrade/LegacyBridgeValidation.csproj",
     "tests/fixtures/legacy-upgrade/lf-8ff80de.zip", "modern/Main/Modules/Base/ModBase.cs",
+    "PCLCS/Foundation/LauncherUpdatePaths.cs",
     "modern/Main/My Project/AssemblyInfo.cs", "modern/Main/PCL-Living-Fork.Modern.csproj", "modern/Main/app.manifest",
 }
 PUBLIC_SLIM_PREFIXES = ("scripts/native-update-inspector/", "scripts/update-bridge/")
+# These feature sources are exercised by Release and facade checks. Other paths
+# keep the separate fresh-machine test of the launcher replacement protocol.
+NATIVE_UPGRADE_INDEPENDENT_PREFIXES = (
+    "PCLCS/Minecraft/ModDependency", "PCLCS/Minecraft/PackDependencyGraph",
+    "PCLCS/Minecraft/PackLaunchDependencyProjection", "PCLCS/Minecraft/PackUpdate",
+    "PCLCS/Minecraft/ModpackInstall", "modern/Main/Pages/PageDownload/",
+    "classic/modern/Main/Pages/PageDownload/",
+    "modern/Main/Modules/Minecraft/ModDependencyInspector", "modern/Main/Modules/Minecraft/ModpackUpdate",
+    "classic/modern/Main/Modules/Minecraft/ModpackUpdate",
+    "PCLLF.WPF.Core/ModDependencies/", "classic/PCLLF.WPF.Core/ModDependencies/",
+    "tests/PCLLF.Migration.Tests/ModDependency", "tests/PCLLF.Migration.Tests/PackUpdate",
+)
 # These files belong only to the real C#/.NET10 launcher/tooling. They have
 # no legacy VB build inputs. The native workflow builds, packages and runs its
 # own cold-entry/facade checks; unknown future shared paths retain full fallback.
@@ -618,6 +631,14 @@ def main() -> int:
     plan["public_slim_run"] = plan["native_run"] and (
         args.full or not paths or any(path in PUBLIC_SLIM_PATHS or path.startswith(PUBLIC_SLIM_PREFIXES) for path in paths)
     )
+    # Pushes still prove the exact main-branch package on a clean Windows host.
+    # Only an actual, completely classified PR or merge-queue diff can skip it.
+    plan["native_upgrade_run"] = plan["native_run"] and (
+        plan["public_slim_run"] or bool(args.path) or os.environ.get("GITHUB_EVENT_NAME") not in {"pull_request", "merge_group"}
+        or any(not (is_documentation_path(path) or (
+            path.endswith((".cs", ".xaml")) and path.startswith(NATIVE_UPGRADE_INDEPENDENT_PREFIXES)
+        )) for path in paths)
+    )
     serialized = json.dumps(plan, ensure_ascii=True, indent=2) + "\n"
     if args.report:
         report = Path(args.report)
@@ -625,7 +646,7 @@ def main() -> int:
         report.write_text(serialized, encoding="utf-8")
     if args.github_output:
         with Path(args.github_output).open("a", encoding="utf-8", newline="\n") as output:
-            for name in ("full", "docs_only", "native_run", "public_slim_run", "product_build", "migration_run", "groups", "windows_scripts", "world_checks", "engine_only", "oracle", "inventory"):
+            for name in ("full", "docs_only", "native_run", "native_upgrade_run", "public_slim_run", "product_build", "migration_run", "groups", "windows_scripts", "world_checks", "engine_only", "oracle", "inventory"):
                 output.write(name + "=" + json.dumps(plan[name], separators=(",", ":")) + "\n")
     print(serialized, end="")
     return 0

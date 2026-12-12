@@ -20,40 +20,40 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
     private LegacyMinecraftInstanceHost<TSelf> host => hostProvider();
     private TSelf Self => (TSelf)this;
     public string PathVersion { get; }
-    public string PathIndie {
-        get {
-            MmcInstanceInspection managed = MmcInstanceInspector.Read(PathVersion);
-            if (!managed.IsLegacy || !managed.Management.ObservationComplete) {
-                if (!managed.IsConsistent) throw new IOException(managed.Error ?? "实例管理状态尚未确认，不能推导为公共游戏目录。");
-                return PathUtils.AddSlashSuffix(managed.Paths!.GameRoot);
-            }
-            if (!host.HasSaved("VersionArgumentIndieV2", Self)) {
-                if (!IsLoaded) Load();
-                bool ShouldBeIndie() {
-                    if (host.HasSaved("VersionArgumentIndie", Self) && host.ReadInteger("VersionArgumentIndie", Self) > 0) {
-                        Logger.Info($"版本隔离初始化（{Name}）：从老的版本独立设置中迁移");
-                        return host.ReadInteger("VersionArgumentIndie", Self) == 1;
-                    }
-                    DirectoryInfo modFolder = DirectoryUtils.GetInfo(PathVersion + "mods\\");
-                    DirectoryInfo saveFolder = DirectoryUtils.GetInfo(PathVersion + "saves\\");
-                    if ((modFolder.Exists && modFolder.EnumerateFiles().Any()) || (saveFolder.Exists && saveFolder.EnumerateDirectories().Any())) {
-                        Logger.Info($"版本隔离初始化（{Name}）：版本文件夹下存在 mods 或 saves 文件夹，自动开启");
-                        return true;
-                    }
-                    bool isRelease = StateCode != 3 && StateCode != 5 && StateCode != 2;
-                    Logger.Info($"版本隔离初始化（{Name}）：从全局默认设置中（{host.ReadInteger("LaunchArgumentIndieV2", null)}）判断，State {State}，IsRelease {isRelease}，Modable {Modable}");
-                    return host.ReadInteger("LaunchArgumentIndieV2", null) switch {
-                        0 => false,
-                        1 => Modable,
-                        2 => !isRelease,
-                        3 => !isRelease || Modable,
-                        _ => true
-                    };
-                }
-                host.WriteBoolean("VersionArgumentIndieV2", ShouldBeIndie(), Self);
-            }
-            return host.ReadBoolean("VersionArgumentIndieV2", Self) ? PathVersion : host.SelectedFolder();
+    public string PathIndie => ResolveGameDirectory();
+
+    public string ResolveGameDirectory(string? sharedGameFolder = null) {
+        MmcInstanceInspection managed = MmcInstanceInspector.Read(PathVersion);
+        if (!managed.IsLegacy || !managed.Management.ObservationComplete) {
+            if (!managed.IsConsistent) throw new IOException(managed.Error ?? "实例管理状态尚未确认，不能推导为公共游戏目录。");
+            return PathUtils.AddSlashSuffix(managed.Paths!.GameRoot);
         }
+        if (!host.HasSaved("VersionArgumentIndieV2", Self)) {
+            if (!IsLoaded) Load();
+            bool ShouldBeIndie() {
+                if (host.HasSaved("VersionArgumentIndie", Self) && host.ReadInteger("VersionArgumentIndie", Self) > 0) {
+                    Logger.Info($"版本隔离初始化（{Name}）：从老的版本独立设置中迁移");
+                    return host.ReadInteger("VersionArgumentIndie", Self) == 1;
+                }
+                DirectoryInfo modFolder = DirectoryUtils.GetInfo(PathVersion + "mods\\");
+                DirectoryInfo saveFolder = DirectoryUtils.GetInfo(PathVersion + "saves\\");
+                if ((modFolder.Exists && modFolder.EnumerateFiles().Any()) || (saveFolder.Exists && saveFolder.EnumerateDirectories().Any())) {
+                    Logger.Info($"版本隔离初始化（{Name}）：版本文件夹下存在 mods 或 saves 文件夹，自动开启");
+                    return true;
+                }
+                bool isRelease = StateCode != 3 && StateCode != 5 && StateCode != 2;
+                Logger.Info($"版本隔离初始化（{Name}）：从全局默认设置中（{host.ReadInteger("LaunchArgumentIndieV2", null)}）判断，State {State}，IsRelease {isRelease}，Modable {Modable}");
+                return host.ReadInteger("LaunchArgumentIndieV2", null) switch {
+                    0 => false,
+                    1 => Modable,
+                    2 => !isRelease,
+                    3 => !isRelease || Modable,
+                    _ => true
+                };
+            }
+            host.WriteBoolean("VersionArgumentIndieV2", ShouldBeIndie(), Self);
+        }
+        return host.ReadBoolean("VersionArgumentIndieV2", Self) ? PathVersion : sharedGameFolder ?? host.SelectedFolder();
     }
     public string Name {
         get {

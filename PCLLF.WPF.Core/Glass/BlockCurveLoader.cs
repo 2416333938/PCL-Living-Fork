@@ -69,7 +69,9 @@ public sealed class BlockCurveLoader : FrameworkElement {
         });
     }
 
-    private bool Animating => IsLoaded && IsVisible && IsActive && MotionPreferences.AllowsAnimation;
+    public bool IsStartupLoader { get; set; }
+    private bool Animating => IsLoaded && IsVisible && IsActive &&
+        (IsStartupLoader ? MotionPreferences.AllowsStartupAnimation : MotionPreferences.AllowsAnimation);
 
     private void UpdateSubscription() {
         bool animate = Animating;

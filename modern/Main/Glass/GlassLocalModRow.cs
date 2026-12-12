@@ -251,7 +251,7 @@ public sealed class GlassLocalModRow : Grid
         RefreshFavorite();
         if (!ReferenceEquals(_displayedProject, project) || _art.Source is null) {
             _displayedProject = project;
-            _art.Source = GlassShellRuntime.LoadInstanceIcon(ModBase.PathImage + "Icons/NoIcon.png");
+            _art.Source = GlassResourceProjectRow.PlaceholderIcon;
         }
         if (project is not null && IsLoaded && !ReferenceEquals(_requestedArtwork, project)) {
             _requestedArtwork = project;

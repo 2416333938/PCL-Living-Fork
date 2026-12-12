@@ -16,31 +16,57 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
     public void InstallClick(FrameworkElement sender, EventArgs args) {
         try {
             TVersion file = (TVersion)sender.Tag;
-            string name = Project.Platform + " 整合包下载：" + Project.TranslatedName + " ";
-            string packName = SafeDisplay(Project.TranslatedName!.Replace(".zip", "").Replace(".rar", "").Replace(".mrpack", ""));
-            DownloadNameValidator validator = download.NameValidator(download.MinecraftFolder() + "versions");
+            var project = Project;
+            string name = project.Platform + " 整合包下载：" + project.TranslatedName + " ";
+            string packName = SafeDisplay(project.TranslatedName!.Replace(".zip", "").Replace(".rar", "").Replace(".mrpack", ""));
+            string minecraftFolder = download.MinecraftFolder();
+            string versions = Path.Combine(minecraftFolder, "versions");
+            DownloadNameValidator validator = download.NameValidator(versions);
             if (!Same(validator.Validate(packName), "")) packName = "";
             string? instanceName = validator.Prompt(packName);
             if (string.IsNullOrEmpty(instanceName)) return;
-            string target = download.MinecraftFolder() + "versions\\" + instanceName + "\\原始整合包." + (Project.Platform == ResourcePlatforms.CurseForge ? "zip" : "mrpack");
             string logo = host.HeaderLogo(ResourceItem!);
-            List<TLoader> loaders = new() {
-                download.Loaders.Download("下载整合包文件", new() { download.NetFile(file, target, ResourceDownloadReason.Standalone, file.GameVersions.FirstOrDefault(), file.ModLoaders) }, new MinecraftDownloadLoaderSettings { ProgressWeight = 10, Block = true }),
-                download.Loaders.NewTask<int, int>("准备安装整合包", _ => download.InstallPack(target, instanceName!, FileUtils.Exists(logo) ? logo : null,
-                    new JObject(new JProperty("platform", Project.Platform.ToString()), new JProperty("project", Project.Id), new JProperty("version", file.Id))), new MinecraftDownloadLoaderSettings { ProgressWeight = 0.1 })
+            var source = new JObject {
+                ["platform"] = project.Platform.ToString(), ["project"] = project.Id, ["version"] = file.Id
             };
-            TLoader loader = download.Loaders.Combo<string>(name, loaders, new MinecraftDownloadLoaderSettings());
+            string archiveName = project.Platform == ResourcePlatforms.CurseForge ? "modpack.zip" : "modpack.mrpack";
+            TLoader prepare = download.Loaders.NewTask<int, string>("下载整合包文件", task => {
+                CancellationToken cancellation = task.Cancellation();
+                cancellation.ThrowIfCancellationRequested();
+                string archive = Path.Combine(download.RequestTempFolder(), archiveName);
+                TLoader? installer = null;
+                bool handedOff = false;
+                try {
+                    var fileToDownload = download.NetFile(file, archive, ResourceDownloadReason.Standalone, file.GameVersions.FirstOrDefault(), file.ModLoaders);
+                    download.DownloadPackArchive(fileToDownload, cancellation, task.ProgressProvider(0, .99));
+                    cancellation.ThrowIfCancellationRequested();
+                    download.InstallPack(archive, instanceName, FileUtils.Exists(logo) ? logo : null,
+                        source, minecraftFolder, created => installer = created);
+                    handedOff = true;
+                } finally {
+                    // The callback records the installer before it starts, including a partial handoff.
+                    try {
+                        if (installer is not null && (!handedOff || cancellation.IsCancellationRequested))
+                            download.CancelPackInstall(installer);
+                    } finally {
+                        _ = download.ReleasePackArchive(archive, installer);
+                    }
+                }
+            }, new MinecraftDownloadLoaderSettings());
+            // Keep ownership in this worker until the download has finished draining.
+            download.InterruptOnCancel(prepare, false);
+            TLoader loader = download.Loaders.Combo<string>(name, [prepare], new MinecraftDownloadLoaderSettings());
             download.Loaders.OnStateChanged(loader, current => {
                 int state = download.Loaders.State(current);
                 if (state == download.States.Failed) download.Hint(download.Loaders.Name(current) + "失败：" + download.Loaders.Error(current)!.GetDisplay(false), 1);
                 else if (state == download.States.Canceled) download.Hint(download.Loaders.Name(current) + "已取消！", 0);
-                else if (state == download.States.Loading) return;
-                download.ClearFailedFolder(current);
             });
-            download.Loaders.Start(loader, download.MinecraftFolder() + "versions\\" + instanceName + "\\"); download.Loaders.AddTaskbar<string>(loader);
+            download.Loaders.Start(loader, PathUtils.AddSlashSuffix(Path.Combine(versions, instanceName)));
+            download.Loaders.AddTaskbar<string>(loader);
             download.RefreshDownload(); download.TaskManager();
         } catch (Exception error) { Logger.Error(error, "下载资源整合包失败"); }
     }
+
     private bool InstanceSuitable(TVersion file, TInstance instance, ModLoaders allowedLoaders) {
         if (!instance.IsLoaded) instance.Load();
         if (file.ResourceType == ResourceTypes.Mod || file.ResourceType == ResourceTypes.DataPack) {
@@ -67,14 +93,15 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
                 if (file.ResourceType != ResourceTypes.ModPack) {
                     string? subFolder = file.ResourceType switch { ResourceTypes.Mod => "mods\\", ResourceTypes.ResourcePack => "resourcepacks\\", ResourceTypes.Shader => "shaderpacks\\", ResourceTypes.DataPack => "", ResourceTypes.Map => "saves\\", _ => null };
                     ModLoaders allowed = file.ModLoaders != ModLoaders.None ? file.ModLoaders : Project.ModLoaders != ModLoaders.None ? Project.ModLoaders : ModLoaders.None;
+                    string? lastFolder = file.ResourceType == ResourceTypes.Map ? null : download.CachedFolders.Get(file.ResourceType);
                     Logger.Info(description + "要求的加载器种类：" + allowed);
                     if (file.ResourceType == ResourceTypes.Mod) {
-                        defaultFolder = ChooseModDownloadFolder(DownloadTargetInstance, download.SelectedInstance(), download.CachedFolders.ContainsKey(ResourceTypes.Mod) ? download.CachedFolders[ResourceTypes.Mod] : null, instance => InstanceSuitable(file, instance, allowed));
+                        defaultFolder = ChooseModDownloadFolder(DownloadTargetInstance, download.SelectedInstance(), lastFolder, instance => InstanceSuitable(file, instance, allowed));
                         if (defaultFolder is not null) DirectoryUtils.Create(defaultFolder);
                     }
                     if (defaultFolder is not null) Logger.Info("使用目标版本的 Mod 文件夹：" + defaultFolder);
-                    else if (file.ResourceType != ResourceTypes.Map && download.CachedFolders.ContainsKey(file.ResourceType)) {
-                        defaultFolder = download.CachedFolders[file.ResourceType]; Logger.Info("使用上次下载时的文件夹作为默认下载位置：" + defaultFolder);
+                    else if (lastFolder is not null) {
+                        defaultFolder = lastFolder; Logger.Info("使用上次下载时的文件夹作为默认下载位置：" + defaultFolder);
                     } else if (download.SelectedInstance() is not null && InstanceSuitable(file, download.SelectedInstance()!, allowed)) {
                         defaultFolder = download.SelectedInstance()!.PathIndie + subFolder; DirectoryUtils.Create(defaultFolder); Logger.Info("使用当前版本作为默认下载位置：" + defaultFolder);
                     } else {
@@ -102,13 +129,14 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
                     string extension = file.ResourceType == ResourceTypes.Mod ? PathUtils.GetExtension(file.FileName!) == "litemod" ? "litemod" : "jar" : PathUtils.GetExtension(file.FileName!) == "mrpack" ? "mrpack" : "zip";
                     string? target = download.SaveFile(fileName, defaultFolder, extension, description + "文件");
                     if (target is null) return;
+                    if (!ConfirmResourceCompatibility(file, target, mapSaves)) return;
                     if (file.ResourceType == ResourceTypes.Mod && download.InstallMod is not null) {
-                        download.CachedFolders[ResourceTypes.Mod] = PathUtils.RemoveLastPart(target);
+                        download.CachedFolders.Remember(ResourceTypes.Mod, PathUtils.RemoveLastPart(target));
                         download.InstallMod(Project,file,target,TargetResourceType == ResourceTypes.Any ? ResourceDownloadReason.Dependency : ResourceDownloadReason.Standalone,DownloadTargetInstance);
                         return;
                     }
                     string name = description + "下载：" + PathUtils.GetFileNameWithoutExtension(target) + " ";
-                    if (file.ResourceType != ResourceTypes.Map && !PathUtils.IsSame(PathUtils.RemoveLastPart(target), defaultFolder)) download.CachedFolders[file.ResourceType] = PathUtils.RemoveLastPart(target);
+                    if (file.ResourceType != ResourceTypes.Map && !PathUtils.IsSame(PathUtils.RemoveLastPart(target), defaultFolder)) download.CachedFolders.Remember(file.ResourceType, PathUtils.RemoveLastPart(target));
                     List<TLoader> loaders = new() { download.Loaders.Download("下载文件", new() { download.NetFile(file, target, TargetResourceType == ResourceTypes.Any ? ResourceDownloadReason.Dependency : ResourceDownloadReason.Standalone, null, ModLoaders.None) }, new MinecraftDownloadLoaderSettings { ProgressWeight = 6, Block = true }) };
                     if (file.ResourceType == ResourceTypes.Map) loaders.Add(CreateMapInstallLoader(download, target, mapSaves!));
                     TLoader loader = download.Loaders.Combo<int>(name, loaders, new MinecraftDownloadLoaderSettings());
@@ -118,6 +146,33 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
             } catch (Exception error) { Logger.Error(error, "保存资源文件失败"); }
         }, "Download Resource Detail Save");
     }
+
+    private bool ConfirmResourceCompatibility(TVersion file, string target, string? saves) {
+        if (download.ConfirmCompatibility is not { } confirm ||
+            file.ResourceType is not (ResourceTypes.ResourcePack or ResourceTypes.Shader or ResourceTypes.DataPack or ResourceTypes.Map))
+            return true;
+        var versions = file.ExactGameVersions ?? file.GameVersions;
+        if (versions.Count == 0 || !versions.Any(McVersion.IsStandardFormat)) return true;
+        string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
+        string? worldSaves = null;
+        if (file.ResourceType == ResourceTypes.DataPack &&
+            string.Equals(Path.GetFileName(folder), "datapacks", StringComparison.OrdinalIgnoreCase))
+            worldSaves = Directory.GetParent(folder)?.Parent?.FullName;
+        var owner = new[] { DownloadTargetInstance, download.SelectedInstance() }.OfType<TInstance>()
+            .Concat(download.Instances()).Distinct().FirstOrDefault(instance => file.ResourceType switch {
+                ResourceTypes.ResourcePack => PathUtils.IsSame(folder, Path.Combine(instance.PathIndie, "resourcepacks")),
+                ResourceTypes.Shader => PathUtils.IsSame(folder, Path.Combine(instance.PathIndie, "shaderpacks")),
+                ResourceTypes.DataPack => worldSaves is not null && PathUtils.IsSame(worldSaves, Path.Combine(instance.PathIndie, "saves")),
+                ResourceTypes.Map => saves is not null && PathUtils.IsSame(saves, Path.Combine(instance.PathIndie, "saves")),
+                _ => false
+            });
+        if (owner is null) return true;
+        if (!owner.IsLoaded) owner.Load();
+        string game = owner.Version.VanillaName;
+        return !owner.Version.Reliable || !McVersion.IsStandardFormat(game) || versions.Contains(game, StringComparer.OrdinalIgnoreCase) ||
+            confirm($"下载源未标注此文件支持目标实例的 Minecraft {game}。是否继续下载？");
+    }
+
     public static TLoader CreateMapInstallLoader(ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TInstance> download, string target, string savesFolder) {
         TLoader loader = download.Loaders.NewTask<int, string>("解压安装地图存档", task => {
             try { task.Output = download.InstallMap(target, savesFolder, task.Cancellation()); }

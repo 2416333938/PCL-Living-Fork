@@ -130,36 +130,32 @@ public sealed partial class MmcArtifactMaterializer {
             }, token), token).ConfigureAwait(false);
         }
         var objectPlans = new List<(MmcArtifactReference Artifact, PreparedInput Input, string Relative, string Target)>(objectSpecs.Count);
+        var pathsByKey = new Dictionary<string, string>(objectSpecs.Count, StringComparer.Ordinal);
         for (int i = 0; i < objectSpecs.Count; i++) {
             var spec = objectSpecs[i];
             objectPlans.Add((spec.Artifact, spec.Input, spec.Relative, objectTargets[i]));
+            pathsByKey.Add(spec.Artifact.Key, objectTargets[i]);
         }
-        var entrySpecs = new List<(AssetEntry Entry, PreparedInput Input, string ObjectRelative, string? Relative)>(plan.Entries.Length);
+        // Multiple logical names can refer to the same verified object. Only aliases
+        // introduce another filesystem target, checked separately before staging.
+        var entryPlans = new (AssetEntry Entry, PreparedInput Input, string ObjectPath, string? Relative, string? Target)[plan.Entries.Length];
+        int entryIndex = 0;
         foreach (var entry in plan.Entries) {
+            token.ThrowIfCancellationRequested();
             var input = inputs[entry.Object.Key];
-            string objectRelative = viewKey + "/assets/" + entry.Object.RelativePath;
             string? relative = null;
             if (plan.Virtual || plan.MapToResources) {
                 relative = plan.Virtual ? "PCL/MmcRuntime/" + viewKey + "/assets/virtual/" + plan.IndexId + "/" + entry.Name :
                     paths.GameRootLeaf + "/resources/" + entry.Name;
                 Claim(relative, input.Lock.AdoptedSha256);
             }
-            entrySpecs.Add((entry, input, objectRelative, relative));
+            entryPlans[entryIndex++] = (entry, input, pathsByKey[entry.Object.Key], relative, null);
         }
-        var resolvedEntries = new (string ObjectPath, string? Target)[entrySpecs.Count];
-        if (entrySpecs.Count > 0) {
-            await Task.Run(() => MmcInstancePaths.ForEachBounded(entrySpecs, (index, item, t) => {
+        if (plan.Virtual || plan.MapToResources) {
+            await Task.Run(() => MmcInstancePaths.ForEachBounded(entryPlans, (index, item, t) => {
                 t.ThrowIfCancellationRequested();
-                string objectPath = paths.ResolveRelative(MmcPathRole.Runtime, item.ObjectRelative);
-                string? target = item.Relative is null ? null : paths.ResolveRelative(MmcPathRole.Instance, item.Relative);
-                resolvedEntries[index] = (objectPath, target);
+                entryPlans[index].Target = paths.ResolveRelative(MmcPathRole.Instance, item.Relative!);
             }, token), token).ConfigureAwait(false);
-        }
-        var entryPlans = new List<(AssetEntry Entry, PreparedInput Input, string ObjectPath, string? Relative, string? Target)>(entrySpecs.Count);
-        for (int i = 0; i < entrySpecs.Count; i++) {
-            var spec = entrySpecs[i];
-            var (objectPath, target) = resolvedEntries[i];
-            entryPlans.Add((spec.Entry, spec.Input, objectPath, spec.Relative, target));
         }
         var prechecked = await InspectExistingTargetsAsync(
             objectPlans.Select(x => (x.Relative, x.Target)).Concat(entryPlans.Where(x => x.Relative is not null).Select(x => (x.Relative!, x.Target!))),
@@ -168,7 +164,7 @@ public sealed partial class MmcArtifactMaterializer {
             await StageTargetAsync(item.Input.OriginalInput, item.Relative, item.Target, item.Input.Lock.AdoptedSha256, item.Input.Lock.SizeBytes,
                 item.Artifact.Key, paths, workspace, io, mutations, prechecked, token).ConfigureAwait(false);
         }
-        var result = ImmutableArray.CreateBuilder<MmcAssetFileBinding>(entryPlans.Count);
+        var result = ImmutableArray.CreateBuilder<MmcAssetFileBinding>(entryPlans.Length);
         foreach (var item in entryPlans) {
             string? virtualPath = null, mappedPath = null;
             if (item.Relative is not null) {

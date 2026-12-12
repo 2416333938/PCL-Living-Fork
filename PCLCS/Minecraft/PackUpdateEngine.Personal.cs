@@ -39,7 +39,33 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
         return files;
     }
     private PackDependencyGraphResult PreparedGraph(TPlan plan, CancellationToken token) =>
-        PackDependencyGraph.Check(FinalModFiles(plan, token, false).Select(file => file.Path), plan.Package!.Minecraft, plan.Package.Loaders, token);
+        PackDependencyGraph.Check(FinalModFiles(plan, token, false).Select(file => file.Path), plan.Package!.Minecraft, plan.Package.Loaders, token,
+            fabricOverrides: FinalFabricOverrides(plan, token), protectPackRootIds: true);
+
+    private string? FinalFabricOverrides(TPlan plan, CancellationToken token) {
+        if (!plan.Package!.Loaders.ContainsKey(ModLoaders.Fabric)) return null;
+        const string relative = FabricDependencyOverrideFile.RelativePath;
+        var changes = PlanChanges(plan).Where(change => change.ApplyAuthor).ToArray();
+        var incoming = changes.FirstOrDefault(change => change.Incoming is not null &&
+            string.Equals(change.DestinationRelative, relative, StringComparison.OrdinalIgnoreCase));
+        string installed = Target(plan.Root!, relative);
+        if (incoming?.Incoming is { } source) {
+            if (incoming.ConfigurationMerge is not null) return FabricDependencyOverrideFile.Decode(RenderConfiguration(incoming));
+            string path = source.Payload ?? installed;
+            return Matches(path, source.Hash, token) ? FabricDependencyOverrideFile.Read(path) : "";
+        }
+        if (changes.Any(change => string.Equals(change.LocalRelative, relative, StringComparison.OrdinalIgnoreCase))) return null;
+        return FabricDependencyOverrideFile.Read(installed);
+    }
+
+    private string? AuthorFabricOverrides(TPlan plan, CancellationToken token) {
+        if (!plan.Package!.Loaders.ContainsKey(ModLoaders.Fabric)) return null;
+        var file = plan.Package.Files.Values.FirstOrDefault(item =>
+            string.Equals(item.Relative, FabricDependencyOverrideFile.RelativePath, StringComparison.OrdinalIgnoreCase));
+        if (file is null) return null;
+        string path = file.Payload ?? Target(plan.Root!, file.Relative!);
+        return Matches(path, file.Hash, token) ? FabricDependencyOverrideFile.Read(path) : "";
+    }
     private static bool SameFile(string left, string right) => !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right) &&
         string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     private static bool RuntimeDependency(string id) => new[] { "minecraft", "java", "fabricloader", "quilt_loader", "forge", "neoforge", "liteloader" }.Contains(id, StringComparer.Ordinal);
@@ -169,7 +195,8 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
             FileTaskProgress.Copy(file.Path, destination, token, null); virtualFiles.Add(destination);
             if (file.Personal && missing.Any(path => SameFile(path, file.Path))) personal.Add(destination);
         }
-        var report = PackDependencyGraph.Check(virtualFiles, plan.Package!.Minecraft, plan.Package.Loaders, token).Report!;
+        var report = PackDependencyGraph.Check(virtualFiles, plan.Package!.Minecraft, plan.Package.Loaders, token,
+            fabricOverrides: FinalFabricOverrides(plan, token), protectPackRootIds: true).Report!;
         var protectedProjects = new HashSet<string>(plan.Package.Files.Values.Where(file => file.Identity is not null).Select(file => file.Identity!), StringComparer.Ordinal);
         PackUpdateDependencyPreparation prepared;
         try { prepared = PackUpdateDependencySupplement.Prepare(Path.Combine(virtualRoot, "mods"), report, personal, protectedProjects, host.ParseVersion, host.Request, token); }

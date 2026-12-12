@@ -21,7 +21,7 @@ internal static class PackUpdateThreeWayTests {
         yield return ("pack update explicit author selection upgrades disabled bytes without enabling the mod", UpgradeDisabledSelection);
         yield return ("pack update asks disabled author state independently and protects occupied enable destinations", DisabledEnableChoice);
         yield return ("pack update recognizes tracked local content already equal to the new author bytes", ConvergedAuthorContent);
-        yield return ("pack update personal own-id conflicts block while alias ambiguity needs explicit confirmation without deleting additions", PersonalModAndAliasCollisions);
+        yield return ("pack update personal own-id conflicts are separate from solvable Fabric aliases and preserve additions", PersonalModAndAliasCollisions);
         yield return ("pack update no-project overrides use old and new loader contexts when associating an upgrade", LoaderContextTransition);
         yield return ("pack update multiple old or new files from one platform project are not paired arbitrarily", AmbiguousProjectVersions);
         yield return ("pack update author removals delete unchanged files and retain personal modifications", AuthorRemoval);
@@ -412,9 +412,7 @@ internal static class PackUpdateThreeWayTests {
                 Require(!plan.Changes.Any(c => c.ApplyAuthor && c.LocalRelative == extra.Relative), "An unconfirmed alias provider was automatically disabled.");
                 Require(!change.Conflict && change.ApplyAuthor, "A valid provided alias was flattened into a hard duplicate-own-ID conflict.");
                 var graph = f.Engine.CheckDependencies(plan);
-                Require(!graph.HasErrors && graph.HasUnknown && graph.Warnings.Any(text => text.Contains("shared_id") && text.Contains("提供")), "Alias provider ambiguity was not visible as unverified loader behavior.");
-                Throws<IOException>(() => f.Commit(plan)); f.Has(extra); f.Absent(incoming.Relative);
-                plan.AllowUnverifiedDependencies = true;
+                Require(!graph.HasErrors && !graph.HasUnknown, "A satisfiable Fabric alias choice still required manual confirmation.");
                 f.Commit(plan); f.Has(extra); f.Has(incoming);
             }
             JObject manifest = f.Engine.ReadManifest(f.Game)!;
@@ -681,9 +679,7 @@ internal static class PackUpdateThreeWayTests {
             } else {
                 Require(!a.Conflict && !b.Conflict && a.ApplyAuthor && b.ApplyAuthor, "Provided aliases were treated as duplicate own IDs instead of separately evaluated loader behavior.");
                 var graph = f.Engine.CheckDependencies(plan);
-                Require(!graph.HasErrors && graph.HasUnknown && graph.Warnings.Any(text => text.Contains("shared_id") && text.Contains("提供")), "The incoming alias-provider ambiguity was not visible before preview.");
-                Throws<IOException>(() => f.Commit(plan)); f.Absent(first.Relative); f.Absent(second.Relative);
-                plan.AllowUnverifiedDependencies = true;
+                Require(!graph.HasErrors && !graph.HasUnknown, "Fabric can select a provider for the two new author JARs.");
                 f.Commit(plan); f.Has(first); f.Has(second);
             }
         }

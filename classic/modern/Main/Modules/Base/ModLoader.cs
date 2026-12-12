@@ -421,7 +421,7 @@ namespace PCL
         {
             public override bool? HasActiveWorkload {
                 get {
-                    if (State == PCL.ModBase.LoadState.Loading) return true;
+                    if (State == PCL.ModBase.LoadState.Loading || Native.IsUpdating) return true;
                     bool unknown = false;
                     foreach (LoaderBase child in Loaders) {
                         bool? active = child.HasActiveWorkload;

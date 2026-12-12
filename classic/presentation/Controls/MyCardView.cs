@@ -71,6 +71,7 @@ public class MyCardView : Grid {
             tint.SetResourceReference(Border.BackgroundProperty, "ColorBrushCard");
             mainBorder.ClearValue(Border.BackgroundProperty);
             frost = new ClassicFrost { CornerRadius = mainBorder.CornerRadius };
+            tint.SetBinding(OpacityProperty, new Binding(nameof(ClassicFrost.TintOpacity)) { Source = frost });
             borderSlot = new Border { IsHitTestVisible = false };
             mainBorder.Child = new Grid { IsHitTestVisible = false, Children = { frost, tint, borderSlot } };
         }

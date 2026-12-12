@@ -12,13 +12,15 @@ using Newtonsoft.Json.Linq;
 namespace PCLCS;
 
 public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TProject, TIsolation, TOptiFine> {
-    public TLoader InstallPackCurseForge(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null, string? logo = null, JObject? source = null) {
+    public TLoader InstallPackCurseForge(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null,
+        string? logo = null, JObject? source = null, string? minecraftFolder = null, bool ownsArchive = false, Action<TLoader>? onInstallerCreated = null) {
+        minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? host.MinecraftFolder());
         JObject json;
         try { json = (JObject)archive.GetEntry(archiveBaseFolder + "manifest.json")!.Open().ReadString().DeserializeJson()!; }
         catch (Exception error) { throw new Exception("CurseForge 整合包安装信息存在问题", error); }
         if (json["minecraft"] is null || json["minecraft"]!["version"] is null) throw new Exception("CurseForge 整合包未提供 Minecraft 版本信息");
-        if (instanceName is null) instanceName = SelectName((string?)(json["name"] ?? new JValue("")));
-        string versionFolder = PathUtils.AddSlashSuffix(Path.Combine(host.MinecraftFolder(), "versions", instanceName!) + "\\");
+        if (instanceName is null) instanceName = SelectName((string?)(json["name"] ?? new JValue("")), minecraftFolder);
+        string versionFolder = PathUtils.AddSlashSuffix(Path.Combine(minecraftFolder, "versions", instanceName!));
         McVersion targetVersion = new(json["minecraft"]!["version"]!.ToString());
         foreach (JToken entry in Values(json["minecraft"]!["modLoaders"])) {
             string id = (entry["id"] ?? new JValue("")).ToString().Lower();
@@ -31,6 +33,8 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
                 Logger.Info("整合包 Fabric 版本：" + id); targetVersion.ModLoaderVersions[ModLoaders.Fabric] = id.Replace("fabric-", "");
             } else NotifyIncompatibleLoader(id);
         }
+        var components = new McComponents(targetVersion.VanillaName, targetVersion.ModLoaderVersions);
+        var game = ownsArchive ? host.PlanModrinthGame(instanceName!, versionFolder, components, minecraftFolder) : null;
         string installTemp = host.RequestTempFolder();
         List<TLoader> installLoaders = new();
         string? overrideHome = (string?)(json["overrides"] ?? new JValue(""));
@@ -39,6 +43,12 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             if (!PathUtils.IsParentOf(installTemp, overridesFolder)) throw new Exception("整合包的 overrides 路径超出了解压目录，请向整合包作者反馈此问题！");
             installLoaders.Add(host.TextIntTask("解压整合包文件", task => {
                 ExtractModpackFiles(installTemp, fileAddress, task.Cancellation(), task.ProgressProvider(0.6));
+                if (game is not null) {
+                    task.Cancellation().ThrowIfCancellationRequested();
+                    OrdinaryInstallCleanupProof.AssertOwned(game.PrepareDirectory);
+                    if (MmcInstancePaths.Attributes(Path.Combine(overridesFolder, ".pclignore")) is not null)
+                        throw new InvalidDataException("整合包不能覆盖安装任务的忽略标识。");
+                }
                 CopyOverrideDirectory(overridesFolder, versionFolder, null!);
             }, new MinecraftDownloadLoaderSettings { ProgressWeight = ExtractWeight(fileAddress), Block = false }));
         }
@@ -93,18 +103,28 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             modDownloadLoaders.Add(host.Download("下载 Mod", new List<TNetFile>(), new MinecraftDownloadLoaderSettings { ProgressWeight = modList.Count * 1.5 }));
             installLoaders.Add(host.IntCombo("下载 Mod（主加载器）", modDownloadLoaders, new MinecraftDownloadLoaderSettings { Show = false, ProgressWeight = modDownloadLoaders.Sum(host.Weight) }));
         }
-        List<TLoader> mergeLoaders = host.InstallGame(instanceName!, versionFolder, new McComponents(targetVersion.VanillaName, targetVersion.ModLoaderVersions));
-        List<TLoader> loaders = new() { PackCombo(installLoaders), GameCombo(mergeLoaders) };
+        List<TLoader> mergeLoaders = game?.GameLoaders ?? host.InstallGame(instanceName!, versionFolder, components, minecraftFolder);
+        List<TLoader> loaders = new();
+        if (game is not null) loaders.Add(game.PrepareDirectory);
+        loaders.Add(PackCombo(installLoaders));
+        loaders.Add(GameCombo(mergeLoaders));
         loaders.Add(host.TextTextTask("最终整理文件", task => {
+            if (game is not null) {
+                task.Cancellation().ThrowIfCancellationRequested();
+                OrdinaryInstallCleanupProof.AssertOwned(game.PrepareDirectory);
+            }
             SetLogo(logo, versionFolder);
-            host.RecordInstalled(fileAddress, versionFolder, source);
+            host.RecordInstalled(fileAddress, versionFolder, source, minecraftFolder);
             string saves = versionFolder + "saves\\";
             foreach (string map in DirectoryUtils.EnumerateFiles(saves, searchPattern: "*.zip")) { FileUtils.ExtractToDirectory(map, saves, task.Cancellation()); FileUtils.Delete(map); }
-            DeleteOriginalPacks(fileAddress, versionFolder);
+            DeleteOriginalPacks(fileAddress, versionFolder, ownsArchive);
         }, new MinecraftDownloadLoaderSettings { ProgressWeight = 0.1, Show = false }));
-        return Start("CurseForge 整合包安装：" + instanceName + " ", loaders, versionFolder);
+        if (game is not null) loaders.Add(game.FinishDirectory ?? throw new InvalidOperationException("整合包安装缺少目录发布任务。"));
+        return Start("CurseForge 整合包安装：" + instanceName + " ", loaders, versionFolder, onInstallerCreated: onInstallerCreated);
     }
-    public TLoader InstallPackModrinth(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null, string? logo = null, JObject? source = null) {
+    public TLoader InstallPackModrinth(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null,
+        string? logo = null, JObject? source = null, string? minecraftFolder = null, bool ownsArchive = false, Action<TLoader>? onInstallerCreated = null) {
+        minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? host.MinecraftFolder());
         TIsolation? isolation = host.ReadIsolation(archive, archiveBaseFolder);
         JObject json;
         try { json = (JObject)archive.GetEntry(archiveBaseFolder + "modrinth.index.json")!.Open().ReadString().DeserializeJson()!; }
@@ -120,8 +140,7 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
                 default: NotifyIncompatibleLoader(entry.Name); break;
             }
         }
-        if (instanceName is null) instanceName = SelectName((string?)(json["name"] ?? new JValue("")));
-        string minecraftFolder = host.MinecraftFolder();
+        if (instanceName is null) instanceName = SelectName((string?)(json["name"] ?? new JValue("")), minecraftFolder);
         string versions = Path.Combine(minecraftFolder, "versions");
         string versionRoot = Path.GetFullPath(Path.Combine(versions, instanceName!));
         if (!PathUtils.IsSame(Path.GetDirectoryName(versionRoot), versions))
@@ -178,7 +197,7 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             if (isolated && CanDownloadWhileInstalling(targetPath, versionFolder, overrideFiles, overrideDirectories)) parallelFiles.Add(pending);
             else preparationFiles.Add(pending);
         }
-        var game = host.PlanModrinthGame(instanceName!, versionFolder, new McComponents(targetVersion.VanillaName, targetVersion.ModLoaderVersions));
+        var game = host.PlanModrinthGame(instanceName!, versionFolder, new McComponents(targetVersion.VanillaName, targetVersion.ModLoaderVersions), minecraftFolder);
         var finish = game.FinishDirectory ?? throw new InvalidOperationException("整合包安装缺少目录发布任务。");
 
         // Files that can affect the instance configuration or be replaced by an override belong to the preparation chain.
@@ -216,18 +235,18 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             host.TextTextTask("记录整合包文件", task => {
                 task.Cancellation().ThrowIfCancellationRequested();
                 OrdinaryInstallCleanupProof.AssertOwned(game.PrepareDirectory);
-                host.RecordInstalled(fileAddress, versionFolder, source);
+                host.RecordInstalled(fileAddress, versionFolder, source, minecraftFolder);
             }, new MinecraftDownloadLoaderSettings { Show = false }),
             host.TextTextTask("最终整理文件", task => {
                 task.Cancellation().ThrowIfCancellationRequested();
                 OrdinaryInstallCleanupProof.AssertOwned(game.PrepareDirectory);
                 SetLogo(logo, versionFolder);
                 task.Cancellation().ThrowIfCancellationRequested();
-                DeleteOriginalPacks(fileAddress, versionFolder);
+                DeleteOriginalPacks(fileAddress, versionFolder, ownsArchive);
             }, new MinecraftDownloadLoaderSettings { ProgressWeight = 0.1, Show = false }),
             finish
         ];
-        return Start("Modrinth 整合包安装：" + instanceName + " ", loaders, versionFolder);
+        return Start("Modrinth 整合包安装：" + instanceName + " ", loaders, versionFolder, onInstallerCreated: onInstallerCreated);
     }
 
     private static bool CanDownloadWhileInstalling(string target, string versionFolder, HashSet<string> overrideFiles, HashSet<string> overrideDirectories) {

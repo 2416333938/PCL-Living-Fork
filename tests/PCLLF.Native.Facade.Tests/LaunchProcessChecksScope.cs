@@ -46,6 +46,8 @@ internal sealed partial class LaunchProcessChecksScope : IDisposable
     internal bool LastHealthy;
     internal readonly int InitialLaunchCount;
     internal string OutputMarker { get; }
+    internal MinecraftLaunchLog LiveLog { get; } = new();
+    internal string ExpectedGameDirectory => instance.PathIndie;
     internal string ErrorMarker { get; }
     internal Process Child => owned.Keys.Single();
 
@@ -71,6 +73,7 @@ internal sealed partial class LaunchProcessChecksScope : IDisposable
             ModLaunch.McLaunchProcess = null!; ModLaunch.McLaunchWatcher = null!;
             service = (LaunchCore)Native.Field(typeof(ModLaunch), "Service").GetValue(null)!; launch = (LaunchHost)service.GetType().GetFields(Native.Flags).Single(field => field.FieldType == typeof(LaunchHost)).GetValue(service)!;
             watcher = (WatcherHost)Native.Field(typeof(ModWatcher), "Host").GetValue(null)!;
+            Set(service, "launchLog", LiveLog);
             tasks.SelectMinecraft(game);
             _ = FileTaskShell.Install(); // Genuine Main controller/controls for the original loader completion refresh.
             string folder = Path.Combine(game, "versions", "1.20.1"); Directory.CreateDirectory(folder);
@@ -168,6 +171,36 @@ internal sealed partial class LaunchProcessChecksScope : IDisposable
         var args = invoke.GetParameters().Select(parameter => Expression.Parameter(parameter.ParameterType)).ToArray();
         Action fail = () => Forbidden(name);
         Set(owner, name, Expression.Lambda(field.FieldType, Expression.Block(Expression.Invoke(Expression.Constant(fail)), Expression.Default(invoke.ReturnType)), args).Compile());
+    }
+
+    internal void CheckOrdinaryArguments()
+    {
+        int resolutions = 0;
+        var resolve = launch.Libraries;
+        Set(launch, "Libraries", new Func<ModMinecraft.McInstance, bool, IEnumerable<LegacyMinecraftLibrary>>((owner, includeMain) => {
+            resolutions++;
+            return resolve(owner, includeMain);
+        }));
+        Set(launch, "AvailablePhysicalMemory", new Func<ulong>(() => 8UL << 30));
+        Set(launch, "PureFolder", new Func<string>(() => root + Path.DirectorySeparatorChar));
+        SetCache("LaunchAdvanceDisableJLW", true);
+        SetCache("LaunchAdvanceDisableLUA", false);
+        SetCache("LaunchAdvanceGC", 4);
+        SetCache("LaunchAdvanceJvm", "-Dfixture.classpath=${classpath} -XX:+UseZGC");
+        try {
+            service.McLaunchArgumentMain(new());
+            string line = (string)Native.State(typeof(ModLaunch), "McLaunchArgument").GetValue(null)!;
+            Native.Check(resolutions == 1 && line.Contains("1.20.1.jar") && !line.Contains("${classpath}") &&
+                line.Contains("-Xmx1024m") && line.Contains("-XX:+UseG1GC") && line.Contains("-XX:G1HeapRegionSize=8M") &&
+                !line.Contains("-XX:+UseZGC"), "A normal launch resolved its libraries repeatedly or produced conflicting JVM flags.");
+            SetCache("VersionAdvanceGC", 4, true);
+            var manual = service.McLaunchArgumentsJVM();
+            Native.Check(manual.Contains("-XX:+UseZGC") && !manual.Contains("-XX:+UseG1GC"),
+                "The per-instance manual collector was overwritten by global tuning.");
+        } finally {
+            Native.State(typeof(ModLaunch), "McLaunchArgument").SetValue(null, command);
+            Native.State(typeof(ModLaunch), "McLaunchEncoding").SetValue(null, new UTF8Encoding(false));
+        }
     }
 
     internal void Prepare()

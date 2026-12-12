@@ -27,8 +27,16 @@ internal static class LegacySettingsTests {
         var fixture = new Fixture();
         // Notes use a version dismissal. Project favorites own their global JSON store;
         // the obsolete per-file favorite key is deliberately absent from active settings.
-        // 245 base entries and the workbench's own copies of the personalisation settings.
-        Equal(245 + ShellScopedSettings.Keys.Count, fixture.Entries.Count);
+        // Base entries and the workbench's own copies of the personalisation settings.
+        Equal(250 + ShellScopedSettings.Keys.Count, fixture.Entries.Count);
+        Equal(false, fixture.Entries["UiSkipWindowAnimations"].DefaultValue);
+        Equal(false, ShellScopedSettings.IsScoped("UiSkipWindowAnimations"));
+        Equal(false, fixture.Entries.ContainsKey("UiLauncherLogo"));
+        Equal(false, fixture.Entries.ContainsKey("GlassUiLauncherLogo"));
+        Equal(false, fixture.Entries["UiHiddenFunctionHidden"].DefaultValue);
+        Equal(false, fixture.Entries["LaunchShowLog"].DefaultValue);
+        Equal(false, fixture.Entries["LaunchLogWrap"].DefaultValue);
+        Equal(true, fixture.Entries["LaunchLogAutoScroll"].DefaultValue);
         foreach (string key in ShellScopedSettings.Keys) {
             Equal(fixture.Entries[key].DefaultValue, fixture.Entries[ShellScopedSettings.WorkbenchKey(key)].DefaultValue);
             Equal(fixture.Entries[key].Source, fixture.Entries[ShellScopedSettings.WorkbenchKey(key)].Source);
@@ -72,11 +80,15 @@ internal static class LegacySettingsTests {
             Equal(typeof(int), fixture.Entries[key].Type);
             Equal(LegacySettingSource.Instance, fixture.Entries[key].Source);
         }
-        foreach (string key in new[] { "LaunchWorldBackupAutoEnabled", "ToolDownloadModDependencies" }) {
+        foreach (string key in new[] { "LaunchWorldBackupAutoEnabled", "ToolDownloadModCompatibility", "ToolDownloadModDependencies" }) {
             Equal(true, fixture.Entries[key].DefaultValue);
             Equal(typeof(bool), fixture.Entries[key].Type);
             Equal(LegacySettingSource.Normal, fixture.Entries[key].Source);
         }
+        var skipDependencyConfirmation = fixture.Entries["ToolDownloadModDependenciesSkipConfirmation"];
+        Equal(false, skipDependencyConfirmation.DefaultValue);
+        Equal(typeof(bool), skipDependencyConfirmation.Type);
+        Equal(LegacySettingSource.Normal, skipDependencyConfirmation.Source);
         Equal(false, fixture.Entries["UiLaunchMoreSettings"].DefaultValue);
         Equal(typeof(bool), fixture.Entries["UiLaunchMoreSettings"].Type);
         Equal("[]", fixture.Entries["LaunchPersonalOptionsExcluded"].DefaultValue);

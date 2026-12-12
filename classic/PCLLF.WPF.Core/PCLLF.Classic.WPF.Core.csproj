@@ -106,6 +106,9 @@
     <Compile Include="../../PCLLF.WPF.Core/Glass/GlassWindowBackdrop.cs">
       <Link>Glass/GlassWindowBackdrop.cs</Link>
     </Compile>
+    <Compile Include="../../PCLLF.WPF.Core/Glass/GlassWindowCloakWatch.cs">
+      <Link>Glass/GlassWindowCloakWatch.cs</Link>
+    </Compile>
     <Compile Include="../../PCLLF.WPF.Core/Glass/GlassWindowRegionClip.cs">
       <Link>Glass/GlassWindowRegionClip.cs</Link>
     </Compile>

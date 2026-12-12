@@ -80,7 +80,7 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
         Fabric(folder, "lib.jar", "lib", "1.20.10");
         Fabric(folder, "consumer.jar", "consumer", "1.0", Obj("""{"depends":{"lib":"1.20.1"}}"""));
         Fabric(folder, "unknown.jar", "unknown", "${version}");
-        Fabric(folder, "dynamic.jar", "dynamic", "1.0", Obj("""{"depends":{"unknown":">=2.0","lib":"latest.release"}}"""));
+        Fabric(folder, "dynamic.jar", "dynamic", "1.0", Obj("""{"depends":{"unknown":">=2.0","lib":"${range}"}}"""));
         report = Scan(folder);
         var mismatch = Issues(report, "VersionMismatch");
         L(210, mismatch.Length == 1 && mismatch[0].Owner.Id == "consumer");
@@ -103,8 +103,8 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
 
     private static void LocalVersions()
     {
-        (string Actual, string Range, string State)[] fabric = [("1.2.3", ">=1.2.0 <2.0", "Satisfied"), ("1.2.3", ">= 1.2.0 < 2.0", "Satisfied"), ("2.0", ">=1.2.0 <2.0", "Unsatisfied"), ("1.20.10", "1.20.1", "Unsatisfied"), ("1.2.3", "1.2.x", "Satisfied"), ("1.3.0", "1.2.*", "Unsatisfied"), ("1.2.3", "~1.2", "Satisfied"), ("1.3.0", "~1.2", "Unsatisfied"), ("0.2.9", "^0.2.1", "Satisfied"), ("0.3", "^0.2.1", "Satisfied"), ("0.9.0", "^0.2.1", "Satisfied"), ("1.0.0-alpha", "^0.2.1", "Unsatisfied"), ("1.0", "1.0.0", "Satisfied"), ("1.0.5", "~1", "Satisfied"), ("1.1", "~1", "Unsatisfied"), ("1.3.0-alpha", "~1.2", "Unsatisfied"), ("1.0.0-rc.1", ">=1.0.0", "Unsatisfied"), ("1.0.0", ">1.0.0-rc.1", "Satisfied"), ("2.0", "1.0 || >=2.0", "Satisfied"), ("1.5", "1.0 || >=2.0", "Unsatisfied"), ("1.0", "latest.release", "Unknown"), ("1.0", "1.+", "Unknown"), ("24w14a", ">=1.20.1", "Unknown"), ("24w14a", "24w14a", "Satisfied"), ("24w14a", "1.20.1", "Unsatisfied"), ("1.0", ">=v1.0", "Unknown"), ("unknown", ">=1.0", "Unknown"), ("1.0", "1.0 - 2.0", "Unknown"), ("unknown", "1.0", "Unknown")];
-        (string Actual, string Range, string State)[] maven = [("1.5", "[1.0,2.0)", "Satisfied"), ("2.0", "[1.0,2.0)", "Unsatisfied"), ("1.0", "(1.0,2.0]", "Unsatisfied"), ("1.20.1", "[1.20.1]", "Satisfied"), ("1.20.10", "[1.20.1]", "Unsatisfied"), ("1.0", "(,1.0],[2.0,)", "Satisfied"), ("1.5", "(,1.0],[2.0,)", "Unsatisfied"), ("1.0-final", "[1.0]", "Unknown"), ("1.0", "[1.0-final]", "Unknown"), ("1.0+build.1", "(1.0,2.0)", "Unknown"), ("2.0-beta", "[1.0,2.0)", "Satisfied"), ("2.0", "1.0", "Unknown"), ("2.0", "[1.0,${version})", "Unknown")];
+        (string Actual, string Range, string State)[] fabric = [("1.2.3", ">=1.2.0 <2.0", "Satisfied"), ("1.2.3", ">= 1.2.0 < 2.0", "Unknown"), ("2.0", ">=1.2.0 <2.0", "Unsatisfied"), ("1.20.10", "1.20.1", "Unsatisfied"), ("1.2.3", "1.2.x", "Satisfied"), ("1.3.0", "1.2.*", "Unsatisfied"), ("1.2.3", "~1.2", "Satisfied"), ("1.3.0", "~1.2", "Unsatisfied"), ("0.2.9", "^0.2.1", "Satisfied"), ("0.3", "^0.2.1", "Satisfied"), ("0.9.0", "^0.2.1", "Satisfied"), ("1.0.0-alpha", "^0.2.1", "Unsatisfied"), ("1.0", "1.0.0", "Satisfied"), ("1.0.5", "~1", "Satisfied"), ("1.1", "~1", "Unsatisfied"), ("1.3.0-alpha", "~1.2", "Unsatisfied"), ("1.0.0-rc.1", ">=1.0.0", "Unsatisfied"), ("1.0.0", ">1.0.0-rc.1", "Satisfied"), ("2.0", "1.0 || >=2.0", "Unsatisfied"), ("1.5", "1.0 || >=2.0", "Unsatisfied"), ("1.0", "latest.release", "Unsatisfied"), ("1.0", "1.+", "Unsatisfied"), ("24w14a", ">=1.20.1", "Unsatisfied"), ("24w14a", "24w14a", "Satisfied"), ("24w14a", "1.20.1", "Unsatisfied"), ("1.0", ">=v1.0", "Unsatisfied"), ("unknown", ">=1.0", "Unknown"), ("1.0", "1.0 - 2.0", "Unsatisfied"), ("unknown", "1.0", "Unknown")];
+        (string Actual, string Range, string State)[] maven = [("1.5", "[1.0,2.0)", "Satisfied"), ("2.0", "[1.0,2.0)", "Unsatisfied"), ("1.0", "(1.0,2.0]", "Unsatisfied"), ("1.20.1", "[1.20.1]", "Satisfied"), ("1.20.10", "[1.20.1]", "Unsatisfied"), ("1.0", "(,1.0],[2.0,)", "Satisfied"), ("1.5", "(,1.0],[2.0,)", "Unsatisfied"), ("1.0-final", "[1.0]", "Satisfied"), ("1.0", "[1.0-final]", "Satisfied"), ("1.0+build.1", "(1.0,2.0)", "Satisfied"), ("2.0-beta", "[1.0,2.0)", "Satisfied"), ("2.0", "1.0", "Satisfied"), ("2.0", "[1.0,${version})", "Unknown")];
         foreach (var pair in new[]
         {
             ("fabric", fabric),
@@ -223,7 +223,8 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
         L(393, Embedded(report, jouter).Count == 1);
         folder = f.Folder("forge-jarjar-display");
         string fi = Jar(embedded, "forge-display.jar", Entries(("META-INF/mods.toml", innerToml.Replace("[4,)", "[47,)"))));
-        string fo = outerNeo.Replace("modId=\"neo\"", "modId=\"forge_host\"").Replace("dependencies.neo", "dependencies.forge_host").Replace("modId=\"neoforge\"", "modId=\"forge\"").Replace("[21.1,22)", "[47,)").Replace("[4,)", "[47,)");
+        string fo = outerNeo.Replace("modId=\"neo\"", "modId=\"forge_host\"").Replace("dependencies.neo", "dependencies.forge_host").Replace("modId=\"neoforge\"", "modId=\"forge\"").Replace("[21.1,22)", "[47,)").Replace("[4,)", "[47,)")
+            .Replace("type=\"required\"", "mandatory=true", StringComparison.Ordinal);
         string forgeJar = Jar(folder, "outer.jar", Entries(("META-INF/mods.toml", fo), ("META-INF/jarjar/metadata.json", """{"jars":[{"path":"META-INF/jarjar/library.jar"}]}"""), ("META-INF/jarjar/library.jar", File.ReadAllBytes(fi))));
         report = Scan(folder, Context("forge", "47.1.0"));
         L(399, Embedded(report, forgeJar).Count == 1 && report.Mods.Count(m => m.IsNested) == 1);

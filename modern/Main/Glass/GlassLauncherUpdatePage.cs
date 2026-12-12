@@ -185,7 +185,7 @@ internal sealed class GlassLauncherUpdatePage : ContentControl, IDisposable
             _updateSource.SelectionChanged += (_, _) =>
             {
                 if (_syncingSettings || !_owner.Live(_updateSource) || _updateSource.SelectedIndex < 0) return;
-                Settings.Set("ToolLauncherUpdateSource", _updateSource.SelectedIndex);
+                ModLauncherUpdate.ChangeUpdateSource(_updateSource.SelectedIndex);
                 _catalog.Reset();
                 if (ModLauncherUpdate.AutomaticCheckEnabled) _owner.CheckNow();
             };

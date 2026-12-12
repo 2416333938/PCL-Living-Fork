@@ -152,6 +152,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
         Side = new Grid { Children = { _accountSide, _library.Side } };
         Scene = new Grid { Children = { _accountScene, _library.Scene } };
         _deckMotion = new SpringMotion(_deck, 0, value => { _deckPosition = value; LayoutDeck(); }, new SpringParameters(.42, .82));
+        AccountCardPictures.Changed += OnAccountPictureChanged;
     }
 
     // ---------- Layout ----------
@@ -721,10 +722,12 @@ internal sealed class GlassAccountWorkspace : IDisposable
             if (site is not null && account.Character is { } character)
             {
                 _cards.Add(AccountCard(account.Key, chosen, string.IsNullOrEmpty(site.Name) ? "外置登录角色" : site.Name, isCurrent, avatar, account.Use, () => { }, true,
-                    () => GlassSkinSites.Head(character.Site.Server, character.Profile.Id), deletable: false));
+                    () => GlassSkinSites.Head(character.Site.Server, character.Profile.Id), deletable: false,
+                    pictureKey: AccountCardPictures.KeyFor("site", account.Key), uuid: character.Profile.Id));
             }
             else _cards.Add(AccountCard(account.Key, chosen, microsoft ? "正版账号" : "离线账号", isCurrent, avatar, account.Use, () => Delete(chosen, microsoft), microsoft,
-                microsoft ? null : () => OfflineHead(chosen)));
+                microsoft ? null : () => OfflineHead(chosen), pictureKey: AccountCardPictures.KeyFor(microsoft ? "ms" : "offline", account.Key),
+                uuid: microsoft ? MicrosoftUuid(chosen) : AccountCardPictures.OfflineUuid(chosen)));
         }
         if (site is null) _cards.Add(microsoft ? AddMicrosoftCard() : AddOfflineCard());
         foreach (FrameworkElement card in _cards) _deck.Children.Add(card);
@@ -959,22 +962,89 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     // ---------- Cards ----------
 
-    private FrameworkElement AccountCard(string key, string name, string method, bool current, ImageSource? avatar, Action use, Action delete, bool microsoft, Func<System.Threading.Tasks.Task<System.Windows.Media.Imaging.BitmapSource?>>? head = null, bool deletable = true)
+    private FrameworkElement AccountCard(string key, string name, string method, bool current, ImageSource? avatar, Action use, Action delete, bool microsoft, Func<System.Threading.Tasks.Task<System.Windows.Media.Imaging.BitmapSource?>>? head = null, bool deletable = true, string? pictureKey = null, string? uuid = null)
     {
-        FrameworkElement card = DeckCard(AccountBody(name, method, current, use, delete, microsoft, head, deletable, out var inUseHead), name);
+        // The picture bound to this account (also shown on the rail's account card when it is the account in use).
+        ImageSource? picture = null;
+        bool known = pictureKey is not null && AccountCardPictures.TryGetCached(pictureKey, out picture);
+        LayeredHead? inUseHead;
+        Action? choosePicture = pictureKey is null ? null : () => _ = AccountCardPictures.ChooseAsync(pictureKey, name);
+        Action? clearPicture = pictureKey is null ? null : () => AccountCardPictures.Clear(pictureKey);
+        FrameworkElement card = DeckCard(AccountBody(name, method, current, use, delete, microsoft, head, deletable, picture, choosePicture, clearPicture, uuid, out inUseHead), name);
         inUseHead?.Show(avatar);
+        ImageSource? shownAvatar = avatar;
+        void Rebuild()
+        {
+            FrameworkElement body = AccountBody(name, method, current, use, delete, microsoft, head, deletable, picture, choosePicture, clearPicture, uuid, out inUseHead);
+            var layer = (Grid)card.Tag;
+            layer.Children.Clear(); layer.Children.Add(body);
+            inUseHead?.Show(shownAvatar);
+            LayoutDeck();
+        }
         _inUse[card] = (key, (isCurrent, currentAvatar) =>
         {
-            if (current != isCurrent) {
-                current = isCurrent;
-                FrameworkElement body = AccountBody(name, method, isCurrent, use, delete, microsoft, head, deletable, out inUseHead);
-                var layer = (Grid)card.Tag;
-                layer.Children.Clear(); layer.Children.Add(body);
-                LayoutDeck();
-            }
-            inUseHead?.Show(currentAvatar);
+            shownAvatar = currentAvatar;
+            if (current != isCurrent) { current = isCurrent; Rebuild(); }
+            else inUseHead?.Show(currentAvatar);
         });
+        if (pictureKey is not null)
+        {
+            _pictureCards[card] = (pictureKey, updated => { picture = updated; Rebuild(); });
+            if (!known) _ = LoadPicture();
+            // Right-click works too: pick or clear the picture of that account, not only the one in use.
+            card.MouseRightButtonUp += (_, args) => { args.Handled = true; choosePicture!(); };
+        }
         return card;
+
+        async System.Threading.Tasks.Task LoadPicture()
+        {
+            ImageSource? loaded = await AccountCardPictures.LoadAsync(pictureKey!);
+            if (loaded is null || _disposed || !_cards.Contains(card)) return;
+            picture = loaded;
+            Rebuild();
+        }
+    }
+
+    private readonly Dictionary<FrameworkElement, (string Key, Action<ImageSource?> Apply)> _pictureCards = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The UUID of a saved Microsoft account, known for the one signed in (its cached profile).</summary>
+    private string? MicrosoftUuid(string name)
+    {
+        if (!MicrosoftSignedIn) return null;
+        var profile = Settings.ReadMicrosoftSkinFields();
+        return string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase) ? profile.Uuid : null;
+    }
+
+    private void OnAccountPictureChanged(string key)
+    {
+        if (_disposed) return;
+        // Only the cards of that account change; the deck keeps its place.
+        foreach (FrameworkElement gone in _pictureCards.Keys.Where(card => !_cards.Contains(card)).ToList()) _pictureCards.Remove(gone);
+        AccountCardPictures.TryGetCached(key, out ImageSource? picture);
+        foreach (var (card, entry) in _pictureCards.ToList())
+            if (entry.Key == key) entry.Apply(picture);
+    }
+
+    /// <summary>A picture covering the whole card, shaded towards the words; it extends over the card's padding.</summary>
+    private static FrameworkElement CardPicture(ImageSource picture)
+    {
+        // Centred: a filled picture larger than its slot would otherwise be anchored at the top left and cropped there.
+        var image = new Image { Source = picture, Stretch = Stretch.UniformToFill, Margin = new Thickness(-28),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Effect = new BlurEffect { Radius = 14, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality },
+            CacheMode = new BitmapCache() };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        var shade = new Border { Background = new LinearGradientBrush(new GradientStopCollection {
+            new GradientStop(Color.FromArgb(0x26, 0, 0, 0), 0), new GradientStop(Color.FromArgb(0x4D, 0, 0, 0), .45), new GradientStop(Color.FromArgb(0xBF, 0, 0, 0), 1) },
+            new Point(0, 0), new Point(0, 1)) };
+        // Matches the deck card: its padding (22, 26, 22, 24) and its 18px corners inside a 1px edge.
+        // A faint light veil gives the frosted glass its milkiness over the blurred picture.
+        var veil = new Border { Background = new SolidColorBrush(Color.FromArgb(0x1A, 255, 255, 255)) };
+        var layer = new Grid { Margin = new Thickness(-22, -26, -22, -24), IsHitTestVisible = false, Children = { image, veil, shade } };
+        var clip = new RectangleGeometry { RadiusX = 17, RadiusY = 17 };
+        layer.Clip = clip;
+        layer.SizeChanged += (_, args) => clip.Rect = new Rect(args.NewSize);
+        return layer;
     }
 
     private Task<BitmapSource?> OfflineHead(string player)
@@ -986,7 +1056,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     private readonly Dictionary<FrameworkElement, (string Key, Action<bool, ImageSource?> Update)> _inUse = new(ReferenceEqualityComparer.Instance);
 
-    private FrameworkElement AccountBody(string name, string method, bool current, Action use, Action delete, bool microsoft, Func<System.Threading.Tasks.Task<System.Windows.Media.Imaging.BitmapSource?>>? head, bool deletable, out LayeredHead? inUseHead)
+    private FrameworkElement AccountBody(string name, string method, bool current, Action use, Action delete, bool microsoft, Func<System.Threading.Tasks.Task<System.Windows.Media.Imaging.BitmapSource?>>? head, bool deletable, ImageSource? picture, Action? choosePicture, Action? clearPicture, string? uuid, out LayeredHead? inUseHead)
     {
         var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         inUseHead = null;
@@ -1005,11 +1075,48 @@ internal sealed class GlassAccountWorkspace : IDisposable
         var title = Text(name, 19, FontWeights.SemiBold); title.HorizontalAlignment = HorizontalAlignment.Center; title.Margin = new Thickness(0, 16, 0, 0); title.TextTrimming = TextTrimming.CharacterEllipsis;
         var subtitle = Text(method, 12.5, FontWeights.Normal, secondary: true); subtitle.HorizontalAlignment = HorizontalAlignment.Center; subtitle.Margin = new Thickness(0, 4, 0, 0);
         body.Children.Add(title); body.Children.Add(subtitle);
+        if (picture is not null)
+        {
+            // Over the account's picture the words turn white, with a soft shadow.
+            title.Foreground = Brushes.White;
+            subtitle.Foreground = new SolidColorBrush(Color.FromArgb(0xD9, 255, 255, 255));
+            title.Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 0, Opacity = .55, Color = Colors.Black, RenderingBias = RenderingBias.Performance };
+            subtitle.Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = .5, Color = Colors.Black, RenderingBias = RenderingBias.Performance };
+        }
         var action = Pill(current ? "正在使用" : "使用此账号", current ? PillKind.Selected : PillKind.Primary, () => { if (!current) { use(); Refresh(); } });
         action.HorizontalAlignment = HorizontalAlignment.Center; action.Margin = new Thickness(0, 22, 0, 0); action.IsEnabled = !current;
         body.Children.Add(action);
         var layered = new Grid();
+        if (picture is not null) layered.Children.Add(CardPicture(picture));
         layered.Children.Add(body);
+        if (AccountCardPictures.ShortUuid(uuid) is { } shortUuid)
+        {
+            // The profile UUID, shortened, at the bottom left; hover shows it whole.
+            var uuidText = new TextBlock { Text = "UUID  " + shortUuid, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-4, 0, 0, -12),
+                ToolTip = uuid, Background = Brushes.Transparent };
+            if (picture is not null) uuidText.Foreground = new SolidColorBrush(Color.FromArgb(0xB3, 255, 255, 255));
+            else uuidText.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
+            layered.Children.Add(uuidText);
+        }
+        if (choosePicture is not null)
+        {
+            // Top left, mirroring the delete button at the top right.
+            var pictureButton = IconButton(PictureGlyph, "自定义卡片背景", choosePicture, 32);
+            pictureButton.HorizontalAlignment = HorizontalAlignment.Left;
+            pictureButton.VerticalAlignment = VerticalAlignment.Top;
+            pictureButton.Margin = new Thickness(-8, -10, 0, 0);
+            layered.Children.Add(pictureButton);
+            // With a picture bound, a second button beside it takes the picture away again.
+            if (picture is not null && clearPicture is not null)
+            {
+                var clearButton = IconButton(ClearPictureGlyph, "去掉自定义背景", clearPicture, 32);
+                clearButton.HorizontalAlignment = HorizontalAlignment.Left;
+                clearButton.VerticalAlignment = VerticalAlignment.Top;
+                clearButton.Margin = new Thickness(30, -10, 0, 0);
+                layered.Children.Add(clearButton);
+            }
+        }
         if (deletable && !(current && microsoft)) layered.Children.Add(DeleteButton(delete));
         return layered;
     }
@@ -1028,6 +1135,9 @@ internal sealed class GlassAccountWorkspace : IDisposable
         fade.Retarget(1);
     }
 
+    // The picture frame crossed out.
+    private const string ClearPictureGlyph = "M4,6 H20 V18 H4 Z M4,15 L9,10 L13,14 M3,3 L21,21";
+    private const string PictureGlyph = "M4,6 H20 V18 H4 Z M4,15 L9,10 L13,14 L16,11 L20,15 M15.5,8.2 A1.3,1.3 0 1 1 15.49,8.2";
     private const string TrashGlyph = "M5,7 H19 M10,7 V5 H14 V7 M7,7 L8,20 H16 L17,7 M10.5,11 V16 M13.5,11 V16";
 
     private FrameworkElement DeleteButton(Action delete)
@@ -1137,14 +1247,26 @@ internal sealed class GlassAccountWorkspace : IDisposable
         Refresh();
     }
 
+    internal bool TryOpenDraggedSite(string address)
+    {
+        if (_disposed || _siteBusy) return false;
+        ShowLibrary(false, instant: true);
+        if (_choosing is not null) CloseSideFlow();
+        SkinSite? saved = GlassSkinSites.Load().FirstOrDefault(site => GlassSkinSites.SameServer(site.Server, address));
+        ShowSiteForm(saved, address);
+        return true;
+    }
+
     // Sign-in form: skin site name, Yggdrasil address, account, password and the sign-in button, laid out on the side
     // card where the head was; the fields arrive one after another.
-    private void OpenSiteForm(SkinSite? site)
+    private void OpenSiteForm(SkinSite? site) => ShowSiteForm(site, null);
+
+    private void ShowSiteForm(SkinSite? site, string? draggedAddress)
     {
         var form = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
         form.Children.Add(FlowHeading(site is null ? "添加验证服务器" : "登录 " + site.Name, "Yggdrasil 外置登录", () => OpenServers(forward: false)));
         (Border nameField, TextBox nameBox) = FormField("名称（可选）", site?.Name ?? "");
-        (Border serverField, TextBox serverBox) = FormField("Yggdrasil 地址", site?.Server ?? "");
+        (Border serverField, TextBox serverBox) = FormField("Yggdrasil 地址", site?.Server ?? draggedAddress ?? "");
         (Border userField, TextBox userBox) = FormField("账号 / 邮箱", "");
         (Border passField, PasswordBox passBox) = PasswordField("密码");
         foreach (Border field in new[] { nameField, serverField, userField, passField }) form.Children.Add(field);
@@ -1201,7 +1323,8 @@ internal sealed class GlassAccountWorkspace : IDisposable
             box.KeyDown += (_, args) => { if (args.Key == Key.Enter) Submit(); };
         SetSideMode(SideMode.Form, form, forward: true);
         Stagger(form);
-        (site is null ? serverBox : userBox).Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => (site is null ? (Control)nameBox : userBox).Focus()));
+        userBox.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,
+            new Action(() => (site is null && draggedAddress is null ? nameBox : userBox).Focus()));
     }
 
     private static void ShowError(TextBlock error, string message)
@@ -1603,6 +1726,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        AccountCardPictures.Changed -= OnAccountPictureChanged;
         LauncherAccountSession.CancelExternalCharacterSwitch(this);
         CancelChoosingHeads();
         GlassSkinSites.EndRoleSelection(this);

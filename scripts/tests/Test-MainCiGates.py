@@ -11,6 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = "migration/csharp-modern-dotnet"
+MANUAL_DEBUG_MATRIX = '''${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Debug","Release"]' || '["Release"]') }}'''
 
 
 def main() -> None:
@@ -32,7 +33,7 @@ def main() -> None:
     assert "workflow_call" in reusable["on"] and "workflow_dispatch" in reusable["on"]
     assert "if" not in reusable["jobs"]["select"], "Reusable entry still skips main or manual feature-branch callers"
     assert all("--allow-missing-symlink-privilege" not in step.get("run", "") for step in reusable["jobs"]["select"]["steps"]), "CI must not defer symbolic-link security coverage"
-    assert set(reusable["jobs"]["native"]["strategy"]["matrix"]["configuration"]) == {"Debug", "Release"}
+    assert reusable["jobs"]["native"]["strategy"]["matrix"]["configuration"] == MANUAL_DEBUG_MATRIX
     assert set(reusable["jobs"]["gate"]["needs"]) == set(reusable["jobs"]) - {"gate"}, "Native gate omits an independent validation job"
     facade = next(step for step in reusable["jobs"]["native"]["steps"] if step.get("name", "").startswith("Run actual Main facade feature groups"))
     assert "--list-groups" in facade["run"] and "'registry-data'" in facade["run"] and "$groups = @('map-details'" not in facade["run"], "CI feature coverage must use the real host registry"
@@ -41,7 +42,7 @@ def main() -> None:
     native = reusable["jobs"]["native"]
     assert native["env"]["NATIVE_FULL_VALIDATION"] == "${{ github.event_name == 'workflow_dispatch' }}"
     steps_by_id = {step["id"]: step for step in native["steps"] if "id" in step}
-    assert "if" not in steps_by_id["main"], "Both configurations must compile Main on merge checks."
+    assert "if" not in steps_by_id["main"], "Every selected configuration must compile Main."
     for step in ("facade", "package"):
         condition = steps_by_id[step]["if"]
         assert "matrix.configuration == 'Release' || env.NATIVE_FULL_VALIDATION == 'true'" in condition, step
@@ -59,6 +60,11 @@ def main() -> None:
         "glass-onboarding-tour", "launch-relaunch", "mmc-launch-replay", "mmc-phase2-launch",
     }
     assert "else { $coreGroups }" in facade["run"] and "$groups += $explicitGroups" in facade["run"]
+    assert reusable["jobs"]["select"]["outputs"]["native_upgrade_run"] == "${{ steps.scope.outputs.native_upgrade_run }}"
+    upgrade = reusable["jobs"]["native-upgrade"]
+    assert set(upgrade["needs"]) == {"select", "native"}
+    assert "needs.select.outputs.native_upgrade_run == 'true'" in upgrade["if"]
+    assert "needs.select.outputs.native_upgrade_run == 'true'" in steps_by_id["upgrade_qualification"]["if"]
     assert reusable["jobs"]["select"]["outputs"]["public_slim_run"] == "${{ steps.scope.outputs.public_slim_run }}"
     assert "needs.select.outputs.public_slim_run == 'true'" in steps_by_id["public_slim"]["if"]
     package = steps_by_id["public_slim"]["run"]
@@ -98,6 +104,7 @@ def main() -> None:
     # Required check names still complete for docs-only PRs. Only the real
     # product matrices are skipped; each selection job validates documentation.
     modern = yaml.load((ROOT / ".github/workflows/modern-wpf.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert modern["jobs"]["modern-wpf"]["strategy"]["matrix"]["configuration"] == MANUAL_DEBUG_MATRIX
     assert modern["jobs"]["modern-wpf"]["if"] == "needs.select.outputs.docs_only != 'true'"
     assert "concurrency" not in modern and "concurrency" in modern["jobs"]["modern-wpf"], "Docs-only selection must not cancel real WPF work"
     assert modern["jobs"]["gate"]["steps"][-1]["env"]["VALIDATION_SELECTED"] == "${{ needs.select.outputs.docs_only != 'true' }}"
@@ -133,22 +140,27 @@ def main() -> None:
         assert (result.returncode == 0) is passed, (selection, selected, validation, result.stdout, result.stderr)
         checks += 1
     native_steps = [step for step in reusable["jobs"]["gate"]["steps"] if step.get("run") == "python scripts/Check-CiGate.py"]
-    for build_result, upgrade_result, selected, passed in (
-        ("success", "success", "true", True),
-        ("success", "failure", "true", False),
-        ("success", "cancelled", "true", False),
-        ("success", "skipped", "true", False),
-        ("failure", "success", "true", False),
-        ("skipped", "skipped", "false", True),
+    for build_result, upgrade_result, build_selected, upgrade_selected, passed in (
+        ("success", "success", "true", "true", True),
+        ("success", "failure", "true", "true", False),
+        ("success", "cancelled", "true", "true", False),
+        ("success", "skipped", "true", "true", False),
+        ("failure", "success", "true", "true", False),
+        ("skipped", "skipped", "false", "false", True),
+        ("success", "skipped", "true", "false", True),
+        ("failure", "skipped", "true", "false", False),
+        ("success", "success", "true", "false", False),
+        ("success", "skipped", "true", "", False),
     ):
-        bindings = {"${{ needs.select.result }}": "success", "${{ needs.select.outputs.native_run }}": selected,
+        bindings = {"${{ needs.select.result }}": "success", "${{ needs.select.outputs.native_run }}": build_selected,
+                    "${{ needs.select.outputs.native_upgrade_run }}": upgrade_selected,
                     "${{ needs.native.result }}": build_result, "${{ needs.native-upgrade.result }}": upgrade_result}
         results = []
         for step in native_steps:
             environment = os.environ | {name: bindings[value] for name, value in step["env"].items()}
             result = subprocess.run([sys.executable, str(ROOT / step["run"].split()[1])], env=environment, capture_output=True, text=True, timeout=10)
             results.append(result.returncode == 0)
-        assert all(results) is passed, (build_result, upgrade_result, selected, results)
+        assert all(results) is passed, (build_result, upgrade_result, build_selected, upgrade_selected, results)
         checks += 1
     print(f"PASS {checks} integration CI trigger, matrix and actual fail-closed result checks; no network, publication or product execution.")
 

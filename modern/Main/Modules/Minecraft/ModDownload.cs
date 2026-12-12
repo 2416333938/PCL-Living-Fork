@@ -180,6 +180,11 @@ namespace PCL
         {
             return global::PCL.ModDownload.Client.DlClientAssetIndexGet(Instance);
         }
+        internal static ModNet.NetFile DlClientJarGet(ModMinecraft.McInstance instance, bool check, string minecraftFolder)
+            => Client.DlClientJarGet(instance, check, minecraftFolder);
+
+        internal static ModNet.NetFile DlClientAssetIndexGet(ModMinecraft.McInstance instance, string minecraftFolder)
+            => Client.DlClientAssetIndexGet(instance, minecraftFolder);
         public static global::System.Collections.Generic.List<global::PCL.ModLoader.LoaderBase> DlClientFix(global::PCL.ModMinecraft.McInstance Instance, global::System.Boolean CheckAssetsHash, global::System.Boolean DownloadAssetIndexInBackground)
         {
             return global::PCL.ModDownload.Client.DlClientFix(Instance, CheckAssetsHash, DownloadAssetIndexInBackground);

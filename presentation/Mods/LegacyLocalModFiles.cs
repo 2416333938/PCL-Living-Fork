@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -29,6 +30,7 @@ public sealed class LegacyLocalModFiles<TMod,TProject,TVersion,TDownload>
 
     public LegacyLocalModFiles(IEnumerable<TMod> mods,Func<string> tempPath,Func<TVersion,string,TDownload> toNetFile){
         stage = Path.Combine(tempPath(), "mods", Guid.NewGuid().ToString("N"));
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(TMod entry in mods){
             TVersion version=entry.UpdateFile!;if(!version.DownloadAvailable)continue;
             string current=PathUtils.GetFileNameWithoutExtension(entry.ProjectVersion!.FileName!),newest=PathUtils.GetFileNameWithoutExtension(entry.UpdateFile!.FileName!);
@@ -40,11 +42,13 @@ public sealed class LegacyLocalModFiles<TMod,TProject,TVersion,TDownload>
             string name = entry.File.Name[..^disabledSuffix.Length].Replace(current, newest) + disabledSuffix;
             if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 throw new IOException("新版 Mod 的目标文件名无效。");
-            string staged = Path.Combine(stage, name);
             string original = entry.File.FullName;
             string destination = Path.Combine(PathUtils.RemoveLastPart(original), name);
-            if (!originals.Add(original) || !copies.TryAdd(staged, destination))
-                throw new IOException("本批更新包含重复目标文件：" + name);
+            if (!originals.Add(original) || !destinations.Add(PathUtils.ForCompare(destination)))
+                throw new IOException("本批更新包含重复目标文件：" + destination);
+            // Different mod directories can legitimately receive the same filename.
+            string staged = Path.Combine(stage, Files.Count.ToString(CultureInfo.InvariantCulture), name);
+            copies.Add(staged, destination);
             if (entry.IsEnabled) enabledReplacements.Add(original, staged);
             Files.Add(toNetFile(version, staged));
         }
@@ -159,10 +163,11 @@ public sealed class LegacyLocalModFiles<TMod,TProject,TVersion,TDownload>
 
     public void Clean() {
         lock (fileGate) {
-            try {
-                foreach (string file in copies.Keys) FileUtils.Delete(file);
-                if (Directory.Exists(stage)) Directory.Delete(stage);
-            } catch (Exception error) { Logger.Warn(error, "清理 Mod 更新缓存失败"); }
+            foreach (string file in copies.Keys) {
+                TryCleanup(() => FileUtils.Delete(file));
+                TryCleanup(() => RemoveEmptyDirectory(Path.GetDirectoryName(file)!));
+            }
+            TryCleanup(() => RemoveEmptyDirectory(stage));
         }
     }
 }

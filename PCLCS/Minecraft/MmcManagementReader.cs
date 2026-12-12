@@ -57,6 +57,8 @@ public static class MmcManagementReader {
     public const string ConfigManifestPropertyName = "MinecraftInstallManifest";
     public const int MaximumDocumentBytes = 16 * 1024 * 1024;
 
+    private static volatile MmcManagementResult? lastManaged;
+
     public static MmcManagementResult Evaluate(MmcManagementSnapshot snapshot) {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(snapshot.Definition);
@@ -66,6 +68,10 @@ public static class MmcManagementReader {
         MmcManagementDocument[] documents = [snapshot.Definition, snapshot.ConfigHint, snapshot.VersionHint];
         bool complete = snapshot.ObservationComplete && documents.All(d => d.Error is null);
         string fingerprint = Fingerprint(snapshot);
+        // Includes every document, ownership marker, pending state and evidence origin.
+        // Keep only the small successful envelope, never the JSON or any folder authority.
+        var previous = lastManaged;
+        if (previous?.EvidenceFingerprint == fingerprint) return previous;
         MmcManagementResult Result(MmcManagementState state, MmcManagementEnvelope? envelope = null) =>
             new(state, envelope, complete, fingerprint, Array.AsReadOnly(diagnostics.ToArray()));
         foreach (MmcManagementDocument document in documents.Where(d => d.Error is not null))
@@ -100,7 +106,9 @@ public static class MmcManagementReader {
             diagnostics.Add(new("ManagementProjectionMismatch", "定义与配置/版本 JSON 的身份、schema、profile 或代数提示不一致。"));
             return Result(MmcManagementState.ManagedMmcRepairRequired);
         }
-        return Result(MmcManagementState.ManagedMmc, expected);
+        var result = Result(MmcManagementState.ManagedMmc, expected);
+        lastManaged = result;
+        return result;
     }
 
     private static bool SameIdentity(MmcManagementEnvelope first, MmcManagementEnvelope second) =>
@@ -145,7 +153,7 @@ public static class MmcManagementReader {
         catch { document.Dispose(); throw; }
     }
 
-    private static void RejectDuplicateProperties(JsonElement element) {
+    internal static void RejectDuplicateProperties(JsonElement element) {
         if (element.ValueKind == JsonValueKind.Object) {
             HashSet<string> names = new(StringComparer.Ordinal);
             foreach (JsonProperty property in element.EnumerateObject()) {

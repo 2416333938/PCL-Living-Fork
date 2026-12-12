@@ -113,18 +113,47 @@ public sealed class SkinLibraryApplicationService {
         string kind = LoaderKind(target.Provider);
         string path = LauncherSkinSessions.TextureFile(kind, LauncherSkinSessions.Skins.Input(kind))
             ?? throw new InvalidOperationException("当前角色的原始皮肤还没有加载完成。");
+        SkinModel variant = target.Provider == AccountProvider.Microsoft ? MicrosoftSkinModel(target.ProfileId) ?? SkinModel.Classic : SkinModel.Classic;
+        return Store.ImportTexture(name, ReadSkinFile(path), model: model ?? variant);
+    }
+
+    private static string DefaultPreviewSkin => ModBase.PathImage + "Skins/Steve.png";
+
+    internal string WornSkinSource(SkinLibraryTarget? target) {
+        VerifyAccess();
+        if (target is { Provider: AccountProvider.Offline })
+            return Store.FindOfflineSkinFile(target.Name) ?? LauncherSkinSessions.Skins.OfflineDefaultSkin(target.Name);
+        if (target is not { Provider: AccountProvider.Microsoft or AccountProvider.Auth }) return DefaultPreviewSkin;
+        var request = new LegacySkinRequest(target.Name, target.ProfileId, target.Server, UsesSkinSite: target.Provider == AccountProvider.Auth);
+        return LauncherSkinSessions.TextureFile(LoaderKind(target.Provider), request) ?? DefaultPreviewSkin;
+    }
+
+    internal (uint[] Pixels, SkinModel Model) ReadWornSkin(SkinLibraryTarget? target, string source) {
+        VerifyAccess();
+        if (target is { Provider: AccountProvider.Offline } && Store.GetOfflineAppearance(target.Name).SkinId is { } id &&
+            Store.FindOfflineSkinFile(target.Name) == source) {
+            var skin = Store.ReadTexture(id);
+            return (GlassSkinTexture.Normalise(Decode(skin.Png)), skin.Model);
+        }
+        uint[] pixels = GlassSkinTexture.Normalise(Decode(ReadSkinFile(source)));
+        SkinModel? model = target is { Provider: AccountProvider.Microsoft } && source != DefaultPreviewSkin ? MicrosoftSkinModel(target.ProfileId) : null;
+        return (pixels, model ?? (GlassSkinTexture.LooksSlim(pixels) ? SkinModel.Slim : SkinModel.Classic));
+    }
+
+    private static byte[] ReadSkinFile(string path) {
         using var input = path.StartsWith("pack://", StringComparison.OrdinalIgnoreCase)
             ? System.Windows.Application.GetResourceStream(new Uri(path))?.Stream ?? throw new FileNotFoundException("当前皮肤资源未找到。")
             : File.OpenRead(path);
         if (input.Length > SkinLibraryStore.MaximumTextureBytes) throw new IOException("当前皮肤文件过大。");
         byte[] png = new byte[(int)input.Length];
         input.ReadExactly(png);
-        SkinModel variant = target.Provider == AccountProvider.Microsoft &&
-            ReadCachedProfile(target.ProfileId)?["skins"]?.OfType<JObject>().Any(skin =>
-                (string?)skin["state"] == "ACTIVE" && string.Equals((string?)skin["variant"], "SLIM", StringComparison.OrdinalIgnoreCase)) == true
-            ? SkinModel.Slim : SkinModel.Classic;
-        return Store.ImportTexture(name, png, model: model ?? variant);
+        return png;
     }
+
+    private static SkinModel? MicrosoftSkinModel(string profileId) =>
+        ReadCachedProfile(profileId)?["skins"]?.OfType<JObject>().FirstOrDefault(skin => (string?)skin["state"] == "ACTIVE") is { } active
+            ? string.Equals((string?)active["variant"], "SLIM", StringComparison.OrdinalIgnoreCase) ? SkinModel.Slim : SkinModel.Classic
+            : null;
 
     /// <returns>A wardrobe URL when the chosen skin must be uploaded through a skin site.</returns>
     public async Task<Uri?> ApplySkinAsync(SkinLibraryTarget target, string id, CancellationToken cancellationToken = default) {

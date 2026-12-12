@@ -49,6 +49,9 @@ public sealed class ResourceFavorite {
     public JObject ProjectJson => (JObject)project.DeepClone();
     public const ResourceTypes SupportedTypes = ResourceTypes.Mod | ResourceTypes.ModPack | ResourceTypes.Map | ResourceTypes.DataPack | ResourceTypes.ResourcePack | ResourceTypes.Shader;
 
+    internal bool SameSnapshotEntry(ResourceFavorite other) => Identity == other.Identity && SavedAt == other.SavedAt &&
+        JToken.DeepEquals(project, other.project);
+
     private ResourceFavorite(ResourceFavoriteIdentity identity, ResourceTypes types, JObject metadata, DateTime savedAt) {
         Identity = identity; Types = types; project = (JObject)metadata.DeepClone(); SavedAt = savedAt;
         project["Id"] = identity.ProjectId;
@@ -111,11 +114,15 @@ public sealed class ResourceFavoriteFilter {
 public sealed class ResourceFavoriteStore {
     public const int MaxCount = 2000;
     public const int MaxBytes = 8 * 1024 * 1024;
+    private static readonly Lazy<ResourceFavoriteStore> LauncherStore = new(() =>
+        new ResourceFavoriteStore(Path.Combine(MeloongCore.Paths.Base, "PCL", "ResourceFavorites.json")));
     private static readonly ConcurrentDictionary<string, object> Gates = new(StringComparer.OrdinalIgnoreCase);
     private readonly string path;
     private readonly object gate;
     private readonly object cacheGate = new();
     private readonly Action<string, string> write;
+    private readonly ConcurrentDictionary<ResourceFavoriteIdentity, byte> pendingToggles = new();
+    private int activeToggles;
     private IReadOnlyList<ResourceFavorite> snapshot = Array.Empty<ResourceFavorite>();
     private HashSet<ResourceFavoriteIdentity> identities = new();
     private bool loaded;
@@ -127,19 +134,54 @@ public sealed class ResourceFavoriteStore {
         this.path = Path.GetFullPath(path); gate = Gates.GetOrAdd(this.path, _ => new object());
         write = atomicWrite ?? AtomicWrite;
     }
+    public static ResourceFavoriteStore LauncherWide => LauncherStore.Value;
+    public int PendingToggleCount => Volatile.Read(ref activeToggles);
+    public bool IsTogglePending(ResourceFavoriteIdentity identity) => pendingToggles.ContainsKey(identity);
+
+    public IDisposable? TryBeginToggle(ResourceFavoriteIdentity identity) {
+        if (!pendingToggles.TryAdd(identity, 0)) return null;
+        Interlocked.Increment(ref activeToggles);
+        NotifyChanged();
+        return new ToggleLease(this, identity);
+    }
+
     public IReadOnlyList<ResourceFavorite> Snapshot { get { lock (cacheGate) { EnsureLoaded(); return snapshot; } } }
+    public bool TryGetCachedSnapshot(out IReadOnlyList<ResourceFavorite> entries, out Exception? error) {
+        lock (cacheGate) {
+            entries = snapshot;
+            error = LoadError ?? LastOperationError;
+            return loaded;
+        }
+    }
     public bool Contains(ResourceFavoriteIdentity identity) { lock (cacheGate) { EnsureLoaded(); return identities.Contains(identity); } }
     public bool Reload() {
+        bool success;
         lock (gate) {
             try {
                 var entries = Read();
-                lock (cacheGate) { Publish(entries); loaded = true; LoadError = null; LastOperationError = null; }
-                return true;
+                IReadOnlyList<ResourceFavorite> previous;
+                lock (cacheGate) previous = snapshot;
+                bool unchanged = SameSnapshot(previous, entries);
+                lock (cacheGate) {
+                    if (!unchanged || !ReferenceEquals(snapshot, previous)) Publish(entries);
+                    loaded = true;
+                    LoadError = null;
+                    LastOperationError = null;
+                }
+                success = true;
             } catch (Exception error) {
                 lock (cacheGate) { loaded = true; LoadError = error; }
-                return false;
+                success = false;
             }
         }
+        NotifyChanged();
+        return success;
+    }
+    private static bool SameSnapshot(IReadOnlyList<ResourceFavorite> previous, IReadOnlyList<ResourceFavorite> current) {
+        if (previous.Count != current.Count) return false;
+        for (int index = 0; index < current.Count; index++)
+            if (!previous[index].SameSnapshotEntry(current[index])) return false;
+        return true;
     }
     private void EnsureLoaded() {
         if (loaded) return;
@@ -148,7 +190,6 @@ public sealed class ResourceFavoriteStore {
         loaded = true;
     }
     public bool TryToggle(ResourceFavorite project, out bool favorited, out Exception? error) {
-        bool changed = false;
         lock (gate) {
             lock (cacheGate) { EnsureLoaded(); favorited = identities.Contains(project.Identity); }
             error = null;
@@ -167,18 +208,58 @@ public sealed class ResourceFavoriteStore {
                 if (Encoding.UTF8.GetByteCount(serialized) > MaxBytes) throw new InvalidDataException("收藏数据已达上限。");
                 write(path, serialized);
                 lock (cacheGate) { Publish(current); loaded = true; LoadError = null; LastOperationError = null; }
-                favorited = next; changed = true;
+                favorited = next;
             } catch (Exception failure) {
                 error = failure;
                 lock (cacheGate) { LastOperationError = failure; favorited = identities.Contains(project.Identity); }
                 return false;
             }
         }
+        NotifyChanged();
+        return true;
+    }
+
+    /// <summary>Remove the selected identities in a single save, including concurrent on-disk changes.</summary>
+    public bool TryRemove(IEnumerable<ResourceFavoriteIdentity> selection, out int removed, out Exception? error) {
+        var selected = selection.ToHashSet();
+        removed = 0;
+        error = null;
+        if (selected.Count == 0) return true;
+        lock (gate) {
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using FileStream lease = AcquireFileLock();
+                var current = Read();
+                var remaining = current.Where(entry => !selected.Contains(entry.Identity)).ToArray();
+                int count = current.Count - remaining.Length;
+                if (count > 0) write(path, Serialize(remaining));
+                lock (cacheGate) { Publish(remaining); loaded = true; LoadError = null; LastOperationError = null; }
+                removed = count;
+            } catch (Exception failure) {
+                error = failure;
+                lock (cacheGate) { LastOperationError = failure; }
+            }
+        }
+        NotifyChanged();
+        return error is null;
+    }
+
+    private void NotifyChanged() {
         // A stale/detached view must not turn an already committed save into failure.
-        if (changed && Changed is { } callbacks)
+        if (Changed is { } callbacks)
             foreach (EventHandler<EventArgs> callback in callbacks.GetInvocationList())
                 try { callback(this, EventArgs.Empty); } catch { }
-        return true;
+    }
+
+    private sealed class ToggleLease(ResourceFavoriteStore owner, ResourceFavoriteIdentity identity) : IDisposable {
+        private ResourceFavoriteStore? store = owner;
+        public void Dispose() {
+            var current = Interlocked.Exchange(ref store, null);
+            if (current is null) return;
+            current.pendingToggles.TryRemove(identity, out _);
+            try { current.NotifyChanged(); }
+            finally { Interlocked.Decrement(ref current.activeToggles); }
+        }
     }
     private void Publish(IEnumerable<ResourceFavorite> entries) {
         ResourceFavorite[] items = entries.ToArray();

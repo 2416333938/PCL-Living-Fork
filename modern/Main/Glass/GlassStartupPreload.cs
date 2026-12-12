@@ -25,6 +25,7 @@ internal static class GlassStartupPreload
     private static Task<ModLauncherUpdate.CurrentReleaseNotes?>? _notes;
     private static Task<JObject?>? _release;
     private static ModLauncherUpdate.UpdateSource _releaseSource;
+    private static ModLauncherUpdate.UpdateChannel _releaseChannel;
     private static ReleaseNotesPromptView? _notesView;
     private static ModLauncherUpdate.UpdatePromptView? _updateView;
     private static string? _updateTag;
@@ -50,8 +51,10 @@ internal static class GlassStartupPreload
             if (ModLauncherUpdate.AutomaticCheckEnabled)
             {
                 _releaseSource = ModLauncherUpdate.PreferredUpdateSource();
+                _releaseChannel = ModLauncherUpdate.PreferredUpdateChannel();
                 ModLauncherUpdate.UpdateSource source = _releaseSource;
-                _release = Task.Run<JObject?>(() => ModLauncherUpdate.FindLatestReleaseForSource(ModBase.VersionBaseName, source));
+                ModLauncherUpdate.UpdateChannel channel = _releaseChannel;
+                _release = Task.Run<JObject?>(() => ModLauncherUpdate.FindLatestReleaseForChannel(ModBase.VersionBaseName, source, channel));
             }
         }
         catch (Exception error) { Logger.Warn(error, "启动预加载未能开始"); }
@@ -134,10 +137,10 @@ internal static class GlassStartupPreload
     internal static ReleaseNotesPromptView? TakeNotesView() => Interlocked.Exchange(ref _notesView, null);
 
     /// <summary>The latest release fetched during the splash from <paramref name="source"/>, or null.</summary>
-    internal static JObject? TakeRelease(ModLauncherUpdate.UpdateSource source)
+    internal static JObject? TakeRelease(ModLauncherUpdate.UpdateSource source, ModLauncherUpdate.UpdateChannel channel)
     {
         Task<JObject?>? release = Volatile.Read(ref _release);
-        if (release is null || source != _releaseSource) return null;
+        if (release is null || source != _releaseSource || channel != _releaseChannel) return null;
         try { return release.Wait(TimeSpan.FromSeconds(15)) ? release.Result : null; }
         catch (Exception) { return null; }
         finally { Interlocked.CompareExchange(ref _release, null, release); }

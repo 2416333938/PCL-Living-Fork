@@ -57,6 +57,12 @@ namespace PCL
         }
         internal static UpdateSource PreferredUpdateSource()
             => Settings.Get<int>("ToolLauncherUpdateSource") == (int)UpdateSource.GitHub ? UpdateSource.GitHub : UpdateSource.Cnb;
+        internal static void ChangeUpdateSource(int value)
+        {
+            if (value is not (0 or 1) || value == (int)PreferredUpdateSource()) return;
+            Settings.Set("ToolLauncherUpdateSource", value);
+            ResetDeferredUpdateIndicator();
+        }
         private static string UpdateSourceName(UpdateSource Source) => Source == UpdateSource.GitHub ? "GitHub" : "CNB";
 
         internal sealed class UpdatePromptView : StackPanel, IGlassDialogContent
@@ -259,20 +265,24 @@ namespace PCL
         internal static void RequestSelectedUpdate(JObject release, UpdateSource source)
         {
             if (Interlocked.CompareExchange(ref CheckRunning, 1, 0) != 0) { ModMain.Hint("正在检查或准备更新，请稍候……"); return; }
+            var check = CaptureDeferredUpdateCheck();
+            var channel = (UpdateChannel)check.Policy.Channel;
             JObject selected = (JObject)release.DeepClone();
             System.Threading.Tasks.Task.Run(() =>
             {
                 try
                 {
                     bool cnb = new Uri(ReleaseExecutable(selected)["browser_download_url"]!.ToString()).Host == "cnb.cool";
-                    ValidateReleaseInfo(selected, cnb, PreferredUpdateChannel());
-                    if (!NewerReleaseForChannel(selected["tag_name"]!.ToString(), ModBase.VersionBaseName, PreferredUpdateChannel())) { ModMain.Hint("当前没有更新的版本。"); return; }
+                    if (!IsCurrentDeferredCheck(check)) return;
+                    ValidateReleaseInfo(selected, cnb, channel);
+                    if (!NewerReleaseForChannel(selected["tag_name"]!.ToString(), ModBase.VersionBaseName, channel)) { ModMain.Hint("当前没有更新的版本。"); return; }
                     UpdatePromptView view = null;
                     if (ModMain.MyMsgBoxConfirmContent("请选择本次更新的下载源。", "更新 PCL Living Fork", "下载并更新", () => { view = new UpdatePromptView(selected["tag_name"]!.ToString(), source); return view; }, "取消", IsWarn: false) != 1) return;
                     UpdateSource downloadSource = source;
                     ModBase.RunInUiWait(() => downloadSource = view.SelectedSource);
-                    Settings.Set("ToolLauncherUpdateIgnoredTag", IgnoreTagAfterChoice(Settings.Get<string>("ToolLauncherUpdateIgnoredTag"), selected["tag_name"]!.ToString(), 1));
-                    ClearDeferredUpdate();
+                    if (!IsCurrentDeferredCheck(check)) return;
+                    Settings.Set(IgnoredUpdateTagKey, IgnoreTagAfterChoice(Settings.Get<string>(IgnoredUpdateTagKey), selected["tag_name"]!.ToString(), 1));
+                    ClearDeferredUpdate(check);
                     DownloadAndUpdate(selected, downloadSource);
                 }
                 catch (Exception error) { UpdateFailure(PclLogger.ModernizeRuntimeMessage(error.GetDisplay(false))); }
@@ -406,7 +416,9 @@ namespace PCL
                 if (!Startup) ModMain.Hint("正在检查更新，请稍候……");
                 return;
             }
-            UpdateSource Source = PreferredUpdateSource();
+            var Check = CaptureDeferredUpdateCheck();
+            var Source = (UpdateSource)Check.Policy.PreferredSource;
+            var Channel = (UpdateChannel)Check.Policy.Channel;
             if (!Startup) ModMain.Hint("正在通过 " + UpdateSourceName(Source) + " 检查 PCL Living Fork 更新……");
             ModBase.RunInNewThread(() =>
             {
@@ -414,36 +426,39 @@ namespace PCL
                 {
                     if (Startup && !AutomaticCheckEnabled) return;
                     // The startup check reuses the release the splash already fetched.
-                    JObject Info = (Startup ? GlassStartupPreload.TakeRelease(Source) : null) ?? FindLatestReleaseForSource(ModBase.VersionBaseName, Source);
-                    if (Startup && !AutomaticCheckEnabled) return;
+                    JObject Info = (Startup ? GlassStartupPreload.TakeRelease(Source, Channel) : null) ??
+                        FindLatestReleaseForChannel(ModBase.VersionBaseName, Source, Channel);
+                    if (!IsCurrentDeferredCheck(Check) || (Startup && !AutomaticCheckEnabled)) return;
                     string Tag = Info["tag_name"]?.ToString();
-                    if (!NewerReleaseForChannel(Tag, ModBase.VersionBaseName, PreferredUpdateChannel()))
+                    if (!NewerReleaseForChannel(Tag, ModBase.VersionBaseName, Channel))
                     {
-                        ClearDeferredUpdate();
+                        ClearDeferredUpdate(Check);
                         if (!Startup) ModMain.MyMsgBox($"当前版本：{ModBase.VersionBaseName}{Constants.vbCrLf}当前通道最新版本：{Tag}{Constants.vbCrLf}{Constants.vbCrLf}当前没有更新的版本。", "PCL Living Fork 更新");
                         return;
                     }
-                    string IgnoredTag = Settings.Get<string>("ToolLauncherUpdateIgnoredTag");
-                    if (Startup && !ShouldPromptForUpdate(Tag, ModBase.VersionBaseName, IgnoredTag)) { RememberDeferredUpdate(Info, Source); return; }
-                    ClearDeferredUpdate();
+                    string IgnoredTag = Settings.Get<string>(IgnoredUpdateTagKey);
+                    if (Startup && !ShouldPromptForUpdate(Tag, ModBase.VersionBaseName, IgnoredTag)) { RememberDeferredUpdate(Check, Info, Source); return; }
+                    ClearDeferredUpdate(Check);
                     if (Startup)
                     {
                         if (!GlassStartupPreload.WaitForInterface() || !AutomaticCheckEnabled) return;
                         StartupNoticeClosed?.GetAwaiter().GetResult();
                         if (!AutomaticCheckEnabled) return;
                     }
+                    if (!IsCurrentDeferredCheck(Check)) return;
                     UpdatePromptView View = Startup ? GlassStartupPreload.TakeUpdateView(Tag, Source) : null; UpdateSource DownloadSource = Source;
                     int Choice = ModMain.MyMsgBoxConfirmContent("请选择本次更新的下载源。", "发现 PCL Living Fork 新版本", "下载并更新", () => { View ??= new UpdatePromptView(Tag, Source); return View; }, "暂不更新", IsWarn: false);
+                    if (!IsCurrentDeferredCheck(Check)) return;
                     if (Choice == 1)
                     {
                         ModBase.RunInUiWait(() => DownloadSource = View.SelectedSource);
-                        Settings.Set("ToolLauncherUpdateIgnoredTag", IgnoreTagAfterChoice(IgnoredTag, Tag, Choice));
-                        ClearDeferredUpdate();
+                        Settings.Set(IgnoredUpdateTagKey, IgnoreTagAfterChoice(Settings.Get<string>(IgnoredUpdateTagKey), Tag, Choice));
+                        ClearDeferredUpdate(Check);
                         DownloadAndUpdate(Info, DownloadSource);
                     }
                     else if (Choice == 2) {
-                        Settings.Set("ToolLauncherUpdateIgnoredTag", IgnoreTagAfterChoice(IgnoredTag, Tag, Choice));
-                        RememberDeferredUpdate(Info, Source);
+                        Settings.Set(IgnoredUpdateTagKey, IgnoreTagAfterChoice(Settings.Get<string>(IgnoredUpdateTagKey), Tag, Choice));
+                        RememberDeferredUpdate(Check, Info, Source);
                     }
                 }
                 catch (Exception ex)

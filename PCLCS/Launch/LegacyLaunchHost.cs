@@ -50,6 +50,7 @@ public sealed class LegacyLaunchHost<TInstance, TOptions, TData, TServer, TMicro
     public Action LoginPage = null!, ClearLaunchLog = null!, LaunchingPage = null!, RefreshLaunching = null!, RefreshRecentVisibility = null!;
     public Action RefreshLoginPage = null!, RefreshRecentWorlds = null!, RefreshKeybindings = null!;
     public Action<string> AppendLog = null!;
+    public Func<string, MinecraftLaunchLog?>? OpenLaunchLog;
     public Action<string, LegacyLaunchHint> Hint = null!;
     public Func<LegacyLaunchMessage, int> Message = null!;
     public Action<string> OpenWebsite = null!, OpenExplorer = null!;

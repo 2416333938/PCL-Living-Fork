@@ -68,13 +68,14 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
         return required;
     }
 
-    public List<TLibrary> McLibListGet(TInstance instance, bool includeMainJar, bool x86 = false) {
+    public List<TLibrary> McLibListGet(TInstance instance, bool includeMainJar, bool x86 = false, string? minecraftFolder = null) {
+        minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? McFolderSelected);
         Logger.Info($"获取支持库列表：{instance.Name}");
-        List<TLibrary> result = McLibListGetWithJson(instance.JsonObject, x86: x86);
+        List<TLibrary> result = McLibListGetWithJson(instance.JsonObject, customMcFolder: minecraftFolder, x86: x86);
         if (!instance.UsesMmcBackend && LegacyFreeTypeSecurityPatch.Find(result) is { } freeTypePatch &&
             LegacyFreeTypeSecurityPatch.AppliesToGame(instance.Version.VanillaName) &&
             instance.Config.ContextStamp.Kind == MmcConfigurationContextKind.Unmanaged)
-            freeTypePatch.Apply(result, McFolderSelected, instance.Version.VanillaName, x86);
+            freeTypePatch.Apply(result, minecraftFolder, instance.Version.VanillaName, x86);
         if (includeMainJar) {
             TInstance realInstance;
             string? requiredJar = instance.JsonObject["jar"]?.ToString();
@@ -83,11 +84,11 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
                 if (!((instance.Version.ModLoaders.HasFlagF(ModLoaders.Forge) || instance.Version.ModLoaders.HasFlagF(ModLoaders.NeoForge)) && instance.Version.Vanilla.Major >= 17)) {
                     while (!string.IsNullOrEmpty(original.InheritName)) {
                         if (Operators.CompareString(original.InheritName, original.Name, false) == 0) break;
-                        original = host.Instance.CreateInstance(McFolderSelected + "versions\\" + original.InheritName + "\\");
+                        original = host.Instance.CreateInstance(Path.Combine(minecraftFolder, "versions", original.InheritName));
                     }
                 }
                 realInstance = host.Instance.CreateInstance(original.PathVersion);
-            } else realInstance = host.Instance.CreateInstance(requiredJar);
+            } else realInstance = host.Instance.CreateInstance(Path.Combine(minecraftFolder, "versions", requiredJar));
             if (!FileUtils.Exists(realInstance.PathVersion + realInstance.Name + ".json")) {
                 realInstance = instance;
                 Logger.Warn($"可能缺少前置版本 {realInstance.Name}，找不到对应的 json 文件");
@@ -185,15 +186,16 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
         return (withHead ? customMcFolder + "libraries\\" : "") + $"{parts[0].Replace(".", "\\")}\\{parts[1]}\\{parts[2]}\\{parts.Skip(1).Join("-")}.jar";
     }
 
-    public List<TNetFile> McLibNetFilesFromInstance(TInstance instance) {
+    public List<TNetFile> McLibNetFilesFromInstance(TInstance instance, string? minecraftFolder = null) {
+        minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? McFolderSelected);
         if (!instance.IsLoaded) instance.Load();
         List<TNetFile> result = [];
         try {
-            TNetFile? mainJar = host.ClientJar(instance, true);
+            TNetFile? mainJar = host.ClientJar(instance, true, minecraftFolder);
             if (mainJar != null) result.Add(mainJar);
         } catch (Exception ex) { Logger.Warn(ex, "版本缺失主 jar 文件所必须的信息"); }
-        List<TLibrary> libraries = McLibListGet(instance, false);
-        result.AddRange(McLibNetFilesFromTokens(libraries));
+        List<TLibrary> libraries = McLibListGet(instance, false, minecraftFolder: minecraftFolder);
+        result.AddRange(McLibNetFilesFromTokens(libraries, minecraftFolder));
         if (ReadInteger("LfSkinSiteActive") == 1 && ReadInteger("LoginType") == 3) {
             string targetFile = Path.Combine(host.PureFolder(), LegacyAuthenticationAgentSources.SkinSiteAgentFile);
             try {

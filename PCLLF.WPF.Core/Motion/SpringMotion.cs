@@ -16,7 +16,8 @@ namespace PCLLF.Wpf.Motion;
 public static class MotionPreferences {
     /// <summary>Set by the launcher's performance mode: no motion while true.</summary>
     public static bool Suppressed { get; set; }
-    public static bool AllowsAnimation => !Suppressed && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    public static bool AllowsStartupAnimation => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    public static bool AllowsAnimation => !Suppressed && AllowsStartupAnimation;
 }
 
 /// <summary>
@@ -160,6 +161,7 @@ internal interface IMotionClock {
 /// <summary>No permanent static subscription: an idle or unloaded visual cannot keep the render loop alive.</summary>
 internal sealed class CompositionMotionClock : IMotionClock {
     private Action<double>? _frame;
+    private TimeSpan? _lastRender;
     public double TimestampSeconds => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
     internal bool IsSubscribed => _frame is not null;
 
@@ -167,6 +169,7 @@ internal sealed class CompositionMotionClock : IMotionClock {
         ArgumentNullException.ThrowIfNull(frame);
         if (_frame is not null) throw new InvalidOperationException("A motion clock is already active.");
         _frame = frame;
+        _lastRender = null;
         CompositionTarget.Rendering += OnRendering;
     }
 
@@ -176,5 +179,11 @@ internal sealed class CompositionMotionClock : IMotionClock {
         _frame = null;
     }
 
-    private void OnRendering(object? sender, EventArgs arguments) => _frame?.Invoke(TimestampSeconds);
+    private void OnRendering(object? sender, EventArgs arguments) {
+        if (arguments is RenderingEventArgs render) {
+            if (_lastRender == render.RenderingTime) return;
+            _lastRender = render.RenderingTime;
+        }
+        _frame?.Invoke(TimestampSeconds);
+    }
 }

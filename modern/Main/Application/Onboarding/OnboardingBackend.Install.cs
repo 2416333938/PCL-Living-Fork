@@ -33,7 +33,13 @@ internal sealed partial class OnboardingBackend
 
     public IOnboardingInstall InstallGame(OnboardingGameVersion version) => InstallGame(version, null, null);
 
-    public IOnboardingInstall InstallModpack(OnboardingModpack modpack) => new OnboardingInstall(async (job, token) =>
+    public IOnboardingInstall InstallModpack(OnboardingModpack modpack)
+    {
+        string selectedRoot = ModMinecraft.McFolderSelected;
+        return new OnboardingInstall((job, token) => InstallModpackAsync(modpack, selectedRoot, job, token));
+    }
+
+    private static async Task InstallModpackAsync(OnboardingModpack modpack, string selectedRoot, OnboardingInstall job, CancellationToken token)
     {
         string[] identity = modpack.Id.Split(':', 2);
         if (identity.Length != 2 || !Enum.TryParse(identity[0], out ResourcePlatforms platform) ||
@@ -56,21 +62,30 @@ internal sealed partial class OnboardingBackend
             var download = new InstallLoader($"{platform} 整合包下载：{name} ",
                 [new ModNet.LoaderDownload("下载整合包文件", [netFile])]);
             download.OnStateChanged = ModDownloadLib.LoaderStateChangedHintOnly;
-            token.ThrowIfCancellationRequested();
-            StartOnboardingInstallTask(download, staging);
-            await job.WatchAsync(download, "正在下载整合包文件。", "整合包文件下载失败，请稍后重试。", to: 0.35).ConfigureAwait(false);
+            ModLoader.LoaderBase? installer = null;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                StartOnboardingInstallTask(download, staging);
+                await job.WatchAsync(download, "正在下载整合包文件。", "整合包文件下载失败，请稍后重试。", to: 0.35).ConfigureAwait(false);
 
-            token.ThrowIfCancellationRequested();
-            job.Report(0.35, "正在准备安装整合包。");
-            if (!PathUtils.IsSame(root, ModMinecraft.McFolderSelected))
-                throw new OnboardingInstallFailure("游戏文件夹已切换，请重新开始安装。");
-            ValidateOnboardingInstallTarget(Path.Combine(root, "versions"), name, folder);
-            var source = new JObject { ["platform"] = platform.ToString(), ["project"] = project.Id, ["version"] = file.Id };
-            token.ThrowIfCancellationRequested();
-            InstallLoader installer = ModModpack.ModpackInstall(archive, name, Source: source);
-            await job.WatchAsync(installer, "正在安装整合包。", "整合包安装失败，请在任务管理器查看详情。", from: 0.35).ConfigureAwait(false);
-        }).ConfigureAwait(false);
-    });
+                token.ThrowIfCancellationRequested();
+                job.Report(0.35, "正在准备安装整合包。");
+                ValidateOnboardingInstallTarget(Path.Combine(root, "versions"), name, folder);
+                var source = new JObject { ["platform"] = platform.ToString(), ["project"] = project.Id, ["version"] = file.Id };
+                token.ThrowIfCancellationRequested();
+                InstallLoader started = ModModpack.ModpackInstall(archive, name, Source: source, MinecraftFolder: root,
+                    OwnsArchive: true, OnInstallerCreated: loader => installer = loader);
+                await job.WatchAsync(started, "正在安装整合包。", "整合包安装失败，请在任务管理器查看详情。", from: 0.35).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (download.State == LoadState.Loading) download.Cancel();
+                if (installer?.State is LoadState.Waiting or LoadState.Loading) installer.Cancel();
+                await ModDownloadLib.ReleasePackArchiveAsync(archive, download, installer).ConfigureAwait(false);
+            }
+        }, selectedRoot).ConfigureAwait(false);
+    }
 
     private static Task<IReadOnlyList<T>> ReadInstallOptionsAsync<T>(
         Func<CancellationToken, IReadOnlyList<T>> read, string warning, CancellationToken cancellation) =>
@@ -140,10 +155,10 @@ internal sealed partial class OnboardingBackend
     }
 
     private static async Task WithOnboardingInstallTargetAsync(string name, CancellationToken cancellation,
-        Func<string, string, Task> install)
+        Func<string, string, Task> install, string? selectedRoot = null)
     {
         cancellation.ThrowIfCancellationRequested();
-        string root = ModMinecraft.McFolderSelected;
+        string root = selectedRoot ?? ModMinecraft.McFolderSelected;
         if (string.IsNullOrWhiteSpace(root)) throw new OnboardingInstallFailure("请先选择游戏文件夹。");
         root = PathUtils.AddSlashSuffix(Path.GetFullPath(root));
         string versions = Path.Combine(root, "versions");

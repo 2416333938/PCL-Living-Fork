@@ -116,8 +116,9 @@ public static class MmcManagementProbe {
             MmcInstancePaths.EnsureNoLinks(path);
             if ((attributes.Value & FileAttributes.Directory) != 0) throw new IOException("管理文件被目录占用。");
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length > MmcManagementReader.MaximumDocumentBytes) throw new InvalidDataException("管理文件超过读取预算。");
-            using MemoryStream buffer = new();
+            long length = stream.Length;
+            if (length > MmcManagementReader.MaximumDocumentBytes) throw new InvalidDataException("管理文件超过读取预算。");
+            using MemoryStream buffer = new((int)length);
             byte[] chunk = new byte[8192];
             int read;
             while ((read = stream.Read(chunk, 0, chunk.Length)) != 0) {
@@ -140,17 +141,14 @@ public static class MmcManagementProbe {
         try {
             // JsonDocument preserves duplicates during enumeration. Establish positive hint evidence
             // before the strict pass so duplicate ownership keys cannot disguise a managed instance.
-            using (JsonDocument probe = JsonDocument.Parse(file.Json!.AsMemory(), new JsonDocumentOptions { MaxDepth = 64 })) {
-                if (probe.RootElement.ValueKind == JsonValueKind.Object) {
-                    knownHint = config ? probe.RootElement.EnumerateObject().Any(property =>
-                        property.Name == MmcManagementReader.ConfigManifestPropertyName && property.Value.ValueKind == JsonValueKind.Object &&
-                        property.Value.EnumerateObject().Any(item => item.Name == MmcManagementReader.HintPropertyName)) :
-                        probe.RootElement.EnumerateObject().Any(property => property.Name == MmcManagementReader.HintPropertyName);
-                }
-            }
-            using JsonDocument json = MmcManagementReader.ParseJson(file.Json!);
+            using JsonDocument json = JsonDocument.Parse(file.Json!.AsMemory(), new JsonDocumentOptions { MaxDepth = 64 });
             JsonElement owner = json.RootElement;
             if (owner.ValueKind != JsonValueKind.Object) throw new InvalidDataException("配置/版本 JSON 必须是对象。");
+            knownHint = config ? owner.EnumerateObject().Any(property =>
+                property.NameEquals(MmcManagementReader.ConfigManifestPropertyName) && property.Value.ValueKind == JsonValueKind.Object &&
+                property.Value.EnumerateObject().Any(item => item.NameEquals(MmcManagementReader.HintPropertyName))) :
+                owner.EnumerateObject().Any(property => property.NameEquals(MmcManagementReader.HintPropertyName));
+            MmcManagementReader.RejectDuplicateProperties(owner);
             if (config) {
                 if (!owner.TryGetProperty(MmcManagementReader.ConfigManifestPropertyName, out owner)) return MmcManagementDocument.Missing;
                 if (owner.ValueKind != JsonValueKind.Object) return MmcManagementDocument.Missing;

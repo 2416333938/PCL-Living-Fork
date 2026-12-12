@@ -263,16 +263,19 @@ public sealed class GlassSelectionDock : Grid, IDisposable
         return Math.Ceiling(Math.Max(0, viewportBottom - dockTop + gap));
     }
 
-    internal void ShowSelection(int count, bool animate)
+    internal void ShowSelection(int count, bool animate) => ShowSelection(count, animate, count > 0);
+
+    // A selection mode can keep the dock up with nothing chosen yet, so its page-wide commands stay reachable.
+    internal void ShowSelection(int count, bool animate, bool visible)
     {
-        if (count > 0)
+        if (visible)
         {
             _compactStatus.Text = count.ToString(CultureInfo.CurrentCulture);
             _statusBadge.ToolTip = KeepSingleRow || Status.Text.Length > 22 ? Status.Text : null;
             Visibility = Visibility.Visible;
         }
-        IsHitTestVisible = count > 0;
-        _motion.Retarget(count > 0 ? 1 : 0, !animate);
+        IsHitTestVisible = visible;
+        _motion.Retarget(visible ? 1 : 0, !animate);
     }
 
     private void Draw(double progress)

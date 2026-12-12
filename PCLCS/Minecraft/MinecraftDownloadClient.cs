@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Newtonsoft.Json.Linq;
 
 namespace PCLCS;
@@ -9,8 +10,8 @@ public sealed class MinecraftDownloadClient<TInstance, TNetFile, TLoader, TCheck
     private readonly MinecraftDownloadSources sources;
     private readonly MinecraftDownloadClientHost<TInstance, TNetFile, TLoader, TChecker> host;
     public MinecraftDownloadClient(MinecraftDownloadSources sources, MinecraftDownloadClientHost<TInstance, TNetFile, TLoader, TChecker> host) { this.sources = sources; this.host = host; }
-    public TNetFile? DlClientJarGet(TInstance instance, bool returnNothingOnFileUseable) {
-        try { while (!string.IsNullOrEmpty(host.InheritName(instance))) instance = host.CreateInstance(host.InheritName(instance)!); }
+    public TNetFile? DlClientJarGet(TInstance instance, bool returnNothingOnFileUseable, string? minecraftFolder = null) {
+        try { ResolveBaseInstance(ref instance, minecraftFolder); }
         catch (Exception error) { host.WarnException(error, "获取底层继承版本失败"); }
         if (host.JsonObject(instance)["downloads"] is null || host.JsonObject(instance)["downloads"]!["client"] is null || host.JsonObject(instance)["downloads"]!["client"]!["url"] is null)
             throw new Exception("底层版本 " + host.Name(instance) + " 中无 jar 文件下载信息");
@@ -20,14 +21,18 @@ public sealed class MinecraftDownloadClient<TInstance, TNetFile, TLoader, TCheck
         string jarUrl = (string)host.JsonObject(instance)["downloads"]!["client"]!["url"]!;
         return host.NetFile(sources.DlSourceLauncherOrMetaGet(jarUrl), host.VersionPath(instance) + host.Name(instance) + ".jar", checker);
     }
-    public TNetFile? DlClientAssetIndexGet(TInstance instance) {
-        while (!string.IsNullOrEmpty(host.InheritName(instance))) instance = host.CreateInstance(host.InheritName(instance)!);
+    public TNetFile? DlClientAssetIndexGet(TInstance instance, string? minecraftFolder = null) {
+        ResolveBaseInstance(ref instance, minecraftFolder);
         JToken index = host.AssetIndex(instance);
-        string address = host.GameFolder() + "assets\\indexes\\" + index["id"]!.ToString() + ".json";
+        string address = Path.Combine(minecraftFolder ?? host.GameFolder(), "assets", "indexes") + "\\" + index["id"]!.ToString() + ".json";
         host.Info("版本 " + host.Name(instance) + " 对应的资源文件索引为 " + index["id"]);
         string? url = (string?)(index["url"] ?? new JValue(""));
         if (string.IsNullOrEmpty(url)) return null;
         return host.NetFile(sources.DlSourceLauncherOrMetaGet(url), address, host.Checker(new MinecraftDownloadCheck { IsJson = true }));
+    }
+    private void ResolveBaseInstance(ref TInstance instance, string? minecraftFolder) {
+        while (host.InheritName(instance) is { Length: > 0 } parent)
+            instance = host.CreateInstance(minecraftFolder is null ? parent : Path.Combine(minecraftFolder, "versions", parent));
     }
     public List<TLoader> DlClientFix(TInstance instance, bool checkAssetsHash, bool downloadAssetIndexInBackground) {
         List<TLoader> loaders = new();

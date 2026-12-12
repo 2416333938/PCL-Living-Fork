@@ -22,7 +22,8 @@ public sealed partial class MinecraftInstallEngine<TLoader, TNetFile, TInstance,
         string name = inherit + "-" + forge.FileVersion + "/forge-" + inherit + "-" + forge.FileVersion + "-" + forge.Category + "." + forge.FileExtension;
         return new() { File(new[] { "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/" + name, "https://files.minecraftforge.net/maven/net/minecraftforge/forge/" + name }, target, new MinecraftDownloadCheck { MinSize = 64 * 1024, Hash = forge.Hash }) };
     }
-    public List<TLoader> McDownloadForgelikeLoader(bool isNeoForge, string loaderVersion, string newInstanceName, string inherit, TForgeLike? info, string mcFolder, TLoader clientDownloadLoader, string clientFolder) {
+    public List<TLoader> McDownloadForgelikeLoader(bool isNeoForge, string loaderVersion, string newInstanceName, string inherit, TForgeLike? info,
+        string mcFolder, TLoader clientDownloadLoader, string clientFolder, string? minecraftFolder = null) {
         if (isNeoForge && info is null) info = host.NeoForge(Same(inherit, "1.20.1") && !loaderVersion.StartsWithF("1.20.1-") ? "1.20.1-" + loaderVersion : loaderVersion);
         if (!isNeoForge && loaderVersion.StartsWithF("1.") && loaderVersion.Contains("-")) { inherit = loaderVersion.BeforeFirst("-"); loaderVersion = loaderVersion.AfterLast("-"); }
         string loaderName = isNeoForge ? "NeoForge" : "Forge", installerAddress = host.RequestTempFolder(true) + "forge_installer.jar", versionFolder = mcFolder + "versions\\" + newInstanceName + "\\";
@@ -34,7 +35,7 @@ public sealed partial class MinecraftInstallEngine<TLoader, TNetFile, TInstance,
         }, 3));
         loaders.Add(Task<string, List<TNetFile>>("准备下载 " + loaderName, task => task.Output = ForgelikeFiles(info!, installerAddress, true), 0.5, false));
         loaders.Add(Download("下载 " + loaderName + " 主文件", new(), 9));
-        string currentMcFolder = host.MinecraftFolder();
+        string currentMcFolder = minecraftFolder ?? host.MinecraftFolder();
         if (isNeoForge || Conversions.ToDouble(loaderVersion.BeforeFirst(".")) >= 20) {
             Logger.Info("检测为" + (isNeoForge ? " Neo" : "新版 ") + "Forge：" + loaderVersion);
             List<TLib>? libraries = null;

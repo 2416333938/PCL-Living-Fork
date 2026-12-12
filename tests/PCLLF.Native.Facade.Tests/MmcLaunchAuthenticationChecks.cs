@@ -20,6 +20,7 @@ internal static partial class MmcLaunchChecks {
         try {
             ModpackUpdateCleanup.VerifyIsolatedChild(); retained = new(environment, false);
             retained.RunAuthentication(); environment.AssertNoForbiddenIo();
+            FileTaskShell.CloseUnshownHosts();
             Native.Check(System.Windows.Application.Current.Windows.Count == 0, "MMC authentication replay opened a window.");
             File.WriteAllText(Path.Combine(environment.Root, Receipt), MainHash());
             Console.WriteLine("PASS mmc-authentication: global skin-site account, owned Authlib agent and JVM premain, client prefetch, token-free source, legacy requirement ignored, changed account refusal and cancellation/download drain.");

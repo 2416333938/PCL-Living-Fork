@@ -14,20 +14,46 @@ public sealed class InstanceSettingsController<TInstance,TState,TCard,TItem,TBut
     private readonly InstanceSettingsView<TItem,TButton> view; private readonly InstanceSettingsHost<TInstance> host; private readonly InstanceRamDisplayController ram;
     private bool isReverting;
     private bool javaBindingsInitialized;
+    private RedoableWorker<Java>? subscribedWorker;
+    private DispatcherTimer? ramTimer;
     private long javaListRevision;
     public InstanceSettingsController(InstanceSettingsView<TItem,TButton> view, InstanceSettingsHost<TInstance> host, InstanceRamDisplayController ram) { this.view=view; this.host=host; this.ram=ram; }
     public void Loaded() {
         host.ApplyVisibility(); view.ScrollHome(); ram.Refresh(false); host.AddAnimation(1); Reload(); host.AddAnimation(-1);
-        if (view.LoadedFirst()) return; view.SetLoadedFirst(true);
+        if (!view.LoadedFirst()) view.SetLoadedFirst(true);
         InitializeJavaBindings();
-        DispatcherTimer timer = new() { Interval = new TimeSpan(0,0,0,1) }; timer.Tick += (_,_) => ram.Refresh(true); timer.Start();
+        if (ramTimer is null) {
+            ramTimer = new DispatcherTimer(DispatcherPriority.Background, view.Isolation.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+            ramTimer.Tick += RefreshRam;
+        }
+        ramTimer.Start();
+    }
+    private void RefreshRam(object? sender, EventArgs args) {
+        if (ramTimer?.IsEnabled == true) ram.Refresh(true);
+    }
+    public void Unloaded() {
+        // The dispatcher outlives a page and even the classic window during a shell switch.
+        ramTimer?.Stop();
     }
     public void InitializeJavaBindings() {
+        if (subscribedWorker is null) {
+            subscribedWorker = host.JavaWorker();
+            subscribedWorker.Started += WorkerChanged;
+            subscribedWorker.Stopped += WorkerChanged;
+        }
         if (javaBindingsInitialized) return;
         javaBindingsInitialized = true;
-        host.JavaWorker().Started += UpdateJavaRelatedUi;
-        host.JavaWorker().Stopped += UpdateJavaRelatedUi;
         view.SetJavaRangeValidator(text => InstanceJavaRangeValidation.Validate(text,host.LeftQuote,host.RightQuote));
+    }
+    private void WorkerChanged() => host.RunInUi(() => {
+        if (subscribedWorker is not null) UpdateJavaUi();
+    });
+    public void ReleaseJavaBindings() {
+        if (subscribedWorker is null) return;
+        subscribedWorker.Started -= WorkerChanged;
+        subscribedWorker.Stopped -= WorkerChanged;
+        subscribedWorker = null;
+        javaListRevision++;
     }
     public void Reload() {
         try {

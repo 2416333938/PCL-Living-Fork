@@ -134,7 +134,8 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                     if (!SameText(TransactionHash(copy), "sha1:" + activation.Sha1)) throw new IOException("待启用的个人前置已变化，未替换作者版本。");
                     finalPaths.Add(copy);
                 }
-                PackDependencyGraphResult graph = PackDependencyGraph.Check(finalPaths, before.Context.MinecraftVersion, loaders, token, before.Context.JavaVersion);
+                PackDependencyGraphResult graph = PackDependencyGraph.Check(finalPaths, before.Context.MinecraftVersion, loaders, token,
+                    before.Context.JavaVersion, before.Context.FabricDependencyOverridesContents);
                 if (graph.HasErrors || graph.HasUnknown) throw new IOException("作者替换方案的完整依赖、冲突或提供别名仍有错误或未知，未自动安装。\r\n" +
                     string.Join("\r\n", graph.Errors.Concat(graph.Warnings).Take(12)));
             }

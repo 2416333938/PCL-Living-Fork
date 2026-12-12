@@ -65,10 +65,24 @@ internal sealed class GlassShellRuntime : IDisposable {
         view.NavigationRequested += OnNavigationRequested;
         view.DependencyCheckChanged += OnDependencyCheckChanged;
         view.AutoFillChanged += OnAutoFillChanged;
+        view.ShowLaunchLogChanged += OnShowLaunchLogChanged;
     }
 
     internal event EventHandler? AccountRequested;
     internal bool UseDarkText { get; set; }
+
+    private static (double? Progress, string Stage) ReadProgress(ApplicationTaskSnapshot task) {
+        var operation = ModLaunch.McLaunchLoaderReal;
+        double actual = operation?.Progress ?? task.Progress;
+        string? stage = operation?.GetLoaderList(false).FirstOrDefault(item => item.State == ModBase.LoadState.Loading)?.Name;
+        return (double.IsFinite(actual) ? Math.Clamp(actual, 0, 1) : null, OneLine(stage ?? task.Name, 160));
+    }
+
+    internal void RefreshLaunchProgress() {
+        if (_disposed || !_view.ShowsLaunchProgress || !LauncherApplicationServices.IsLaunchActive()) return;
+        var (progress, stage) = ReadProgress(LauncherApplicationServices.Launch.ReadSnapshot().Task);
+        _view.UpdateLaunchProgress(progress, stage);
+    }
 
     /// <summary>Reads current application/UI state. Call on the window's Dispatcher, including after page changes.</summary>
     public void Refresh() {
@@ -98,7 +112,7 @@ internal sealed class GlassShellRuntime : IDisposable {
         }
         bool waitingForRole = GlassSkinSites.RoleSelectionPending;
         bool verifyingCharacter = LauncherAccountSession.ExternalCharacterSwitchPending;
-        var (accountName, accountAvatar, accountMethod) = ReadAccountAppearance(waitingForRole);
+        var account = ReadAccountAppearance(waitingForRole);
 
         // Read the real current session every refresh, rather than keeping a second launch state machine.
         LaunchApplicationSnapshot launch = LauncherApplicationServices.Launch.ReadSnapshot();
@@ -117,16 +131,7 @@ internal sealed class GlassShellRuntime : IDisposable {
             !_recentRefreshPending && now >= _nextRecentRefresh && !string.IsNullOrEmpty(_gameFolder))
             BeginRecentRefresh(instance, _gameFolder);
 
-        var operation = ModLaunch.McLaunchLoaderReal;
-        double? progress = null;
-        string launchStatus = string.Empty;
-        if (launching) {
-            double actualProgress = operation?.Progress ?? launch.Task.Progress;
-            if (double.IsFinite(actualProgress)) progress = Math.Clamp(actualProgress, 0, 1);
-            // Task names are UI metadata. Never project Error, raw login inputs or credentials into the view.
-            launchStatus = OneLine(operation?.GetLoaderList(false)
-                .FirstOrDefault(task => task.State == ModBase.LoadState.Loading)?.Name ?? launch.Task.Name, 160);
-        }
+        var (progress, launchStatus) = launching ? ReadProgress(launch.Task) : (null, string.Empty);
         bool recentAvailable = recentEnabled && !_recentWorldSessionActive && _recentWorld is not null && instance is not null &&
             SamePath(_recentWorld.VersionPath, instance.PathVersion) && SamePath(_recentWorld.GameFolder, _gameFolder);
         _view.SetState(new GlassLauncherViewState {
@@ -136,9 +141,11 @@ internal sealed class GlassShellRuntime : IDisposable {
             PageTitle = resourceTitle ?? title,
             IsResourceList = resourceTitle is not null,
             CanGoBack = !string.IsNullOrEmpty(title),
-            AccountName = accountName,
-            AccountAvatar = accountAvatar,
-            AccountMethod = accountMethod,
+            AccountName = account.Name,
+            AccountAvatar = account.Avatar,
+            AccountMethod = account.Method,
+            AccountPictureKey = account.PictureKey,
+            AccountUuid = account.Uuid,
             HasInstance = hasInstance,
             InstanceName = _instanceName,
             InstanceDescription = _instanceDescription,
@@ -150,6 +157,7 @@ internal sealed class GlassShellRuntime : IDisposable {
             LaunchProgress = progress,
             DependencyCheckEnabled = Settings.Get<bool>("LaunchModDependencyCheck"),
             AutoFillEnabled = Settings.Get<bool>("LaunchModDependencyAutoFill"),
+            ShowLaunchLog = Settings.Get<bool>("LaunchShowLog"),
             LaunchOptionsAvailable = !launching && !launch.HasRunningGame,
             RecentWorldAvailable = recentAvailable,
             RecentWorldName = recentAvailable ? _recentName : string.Empty,
@@ -165,6 +173,7 @@ internal sealed class GlassShellRuntime : IDisposable {
         _owner.Dispatcher.VerifyAccess();
         if (_disposed) return;
         _disposed = true;
+        _offlineDisplay = default;
         _recentRevision++;
         _view.StartRequested -= OnStartRequested;
         _view.CancelRequested -= OnCancelRequested;
@@ -176,6 +185,7 @@ internal sealed class GlassShellRuntime : IDisposable {
         _view.NavigationRequested -= OnNavigationRequested;
         _view.DependencyCheckChanged -= OnDependencyCheckChanged;
         _view.AutoFillChanged -= OnAutoFillChanged;
+        _view.ShowLaunchLogChanged -= OnShowLaunchLogChanged;
         AccountRequested = null;
     }
 
@@ -193,32 +203,44 @@ internal sealed class GlassShellRuntime : IDisposable {
         _instanceIcon = LoadInstanceIcon(logo, instance?.PathVersion);
     }
 
-    private static string? _siteSource, _siteName;
-
-    private static (string Name, ImageSource? Avatar, string Method) ReadAccountAppearance(bool waitingForRole) {
-        if (waitingForRole) return ("等待选择角色", null, "外置登录");
-        AccountApplicationSnapshot account = LauncherApplicationServices.Accounts.ReadSnapshot();
-        string kind = account.Provider switch {
-            AccountProvider.Microsoft => "Ms", AccountProvider.Nide => "Nide", AccountProvider.Auth => "Auth", _ => "Legacy"
-        };
-        string method = kind switch { "Ms" => "正版登录", "Nide" => "统一通行证", "Auth" => ExternalServerName(), _ => "离线登录" };
-        if (kind != "Legacy" && !account.Authenticated) return ("未登录", null, method);
-        var request = LauncherSkinSessions.Skins.Input(kind);
-        string name = kind == "Legacy" ? LauncherSkinSessions.Skins.OfflineAccountName() : request.Name;
-        return string.IsNullOrWhiteSpace(name) ? ("未登录", null, method) : (OneLine(name, 100), LauncherSkinSessions.Avatar(kind, request), method);
-    }
-
-    // The external server in use, by its saved name; re-read only when the saved servers or the selection change.
-    private static string ExternalServerName() {
-        string source = Settings.Get<string>("LfSkinSiteSelection") + "\n" + Settings.Get<int>("LfSkinSiteActive") + "\n" + Settings.Get<string>("LfSkinSites").Length;
-        if (source != _siteSource) {
-            _siteSource = source;
-            string? name = null;
-            try { name = GlassSkinSites.CurrentForLaunch()?.Site.Name; }
-            catch (Exception error) { Logger.Warn(error, "读取外置登录服务器名称失败"); }
-            _siteName = string.IsNullOrWhiteSpace(name) ? "外置登录" : OneLine(name!, 60);
+    // Use the same profile for the avatar, UUID and picture. Querying them separately
+    // used to deserialize the skin-site store several times during a single refresh.
+    [ThreadStatic]
+    private static (string Name, int Revision, double Until, PCLLF.Presentation.Launch.LegacySkinRequest Request, string? Uuid) _offlineDisplay;
+    private static (string Name, ImageSource? Avatar, string Method, string? PictureKey, string? Uuid)
+        ReadAccountAppearance(bool waitingForRole) {
+        if (waitingForRole) return ("等待选择角色", null, "外置登录", null, null);
+        var provider = LauncherAccountSession.Current;
+        if (provider != ModLaunch.McLoginType.Legacy) _offlineDisplay = default;
+        if (provider == ModLaunch.McLoginType.Auth) {
+            var character = GlassSkinSites.CurrentForLaunch();
+            if (character is null) return ("未登录", null, "外置登录", null, null);
+            var skin = LauncherSkinSessions.SkinSiteRequest(character);
+            string server = string.IsNullOrWhiteSpace(character.Site.Name) ? "外置登录" : OneLine(character.Site.Name, 60);
+            return (OneLine(skin.Name, 100), LauncherSkinSessions.Avatar("Auth", skin), server,
+                AccountCardPictures.KeyFor("site", character.Key), skin.Id);
         }
-        return _siteName ?? "外置登录";
+        if (provider == ModLaunch.McLoginType.Nide) return ("未登录", null, "统一通行证", null, null);
+        bool microsoft = provider == ModLaunch.McLoginType.Ms;
+        string kind = microsoft ? "Ms" : "Legacy";
+        string method = microsoft ? "正版登录" : "离线登录";
+        if (microsoft && !LauncherAccountSession.MicrosoftSignedIn) return ("未登录", null, method, null, null);
+        if (!microsoft) {
+            // Only the displayed avatar is cached. Launch still reads the authoritative skin assignment.
+            string player = LauncherAccountSession.OfflineName;
+            if (string.IsNullOrWhiteSpace(player)) return ("未登录", null, method, null, null);
+            int revision = LauncherSkinAvatars.OfflineRevision;
+            double now = Timestamp();
+            if (_offlineDisplay.Name != player || _offlineDisplay.Revision != revision || now >= _offlineDisplay.Until)
+                _offlineDisplay = (player, revision, now + 5, LauncherSkinSessions.Skins.Input(kind), AccountCardPictures.OfflineUuid(player));
+            return (OneLine(player, 100), LauncherSkinSessions.Avatar(kind, _offlineDisplay.Request), method,
+                AccountCardPictures.KeyFor("offline", player), _offlineDisplay.Uuid);
+        }
+        var request = LauncherSkinSessions.Skins.Input(kind);
+        string name = request.Name;
+        if (string.IsNullOrWhiteSpace(name)) return ("未登录", null, method, null, null);
+        return (OneLine(name, 100), LauncherSkinSessions.Avatar(kind, request), method,
+            AccountCardPictures.KeyFor("ms", name), request.Id);
     }
 
     internal static DrawingImage ComposeAccountAvatar(ImageSource back, ImageSource? fore) {
@@ -411,11 +433,11 @@ internal sealed class GlassShellRuntime : IDisposable {
         _owner.PageChange((FormMain.PageType)page);
         _requestWorkspaceRefresh();
     }
-    private void OnDependencyCheckChanged(bool value) => SetDependencySetting("LaunchModDependencyCheck", value);
-    private void OnAutoFillChanged(bool value) => SetDependencySetting("LaunchModDependencyAutoFill", value);
-    private void SetDependencySetting(string name, bool value) {
+    private void OnDependencyCheckChanged(bool value) => SetLaunchSetting("LaunchModDependencyCheck", value);
+    private void OnAutoFillChanged(bool value) => SetLaunchSetting("LaunchModDependencyAutoFill", value);
+    private void OnShowLaunchLogChanged(bool value) => SetLaunchSetting("LaunchShowLog", value);
+    private void SetLaunchSetting(string name, bool value) {
         VerifyUsable();
-        // Settings.Set invokes the original LaunchDependencyCheck.SettingsChanged callback exactly once.
         if (Settings.Get<bool>(name) != value) Settings.Set(name, value);
         _requestWorkspaceRefresh();
     }
@@ -435,7 +457,11 @@ internal sealed class GlassShellRuntime : IDisposable {
     }
     private static string RecentDetail(RecentWorld world, string instanceName) {
         DateTime played = world.PlayedUtc.ToLocalTime();
-        return (played.Date == DateTime.Today ? played.ToString("HH:mm") : played.ToString("MM/dd")) + " · " + instanceName;
+        string when = played.Date == DateTime.Today ? "今天 " + played.ToString("HH:mm")
+            : played.Date == DateTime.Today.AddDays(-1) ? "昨天 " + played.ToString("HH:mm")
+            : played.Year == DateTime.Today.Year ? played.ToString("M月d日") : played.ToString("yyyy/M/d");
+        // The home pane already names the instance; the card only says when the world was last played.
+        return when;
     }
     internal static ImageSource? LoadInstanceIcon(string? address, string? versionFolder = null) {
         if (string.IsNullOrWhiteSpace(address)) return null;

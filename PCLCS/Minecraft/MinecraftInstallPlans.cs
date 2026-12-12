@@ -21,6 +21,7 @@ public sealed partial class MinecraftInstallEngine<TLoader, TNetFile, TInstance,
 
     private MinecraftInstallPlan<TLoader> BuildInstallPlan(TRequest request, bool exclusiveDirectory) {
         MmcInstanceCapabilities.RequireLegacy(request.InstanceFolder, "普通组件安装");
+        string minecraftFolder = PathUtils.AddSlashSuffix(request.MinecraftFolder ?? host.MinecraftFolder());
         string temp = host.RequestTempFolder(request.Components.OptiFineEntry is not null || request.Components.ModLoaderVersions.ContainsKey(ModLoaders.Forge) || request.Components.ModLoaderVersions.ContainsKey(ModLoaders.NeoForge));
         TOptiFine? optiFine = request.Components.OptiFineEntry?.ToObject<TOptiFine>();
         string? optiFolder = optiFine is null ? null : temp + "versions\\" + optiFine.InstanceName;
@@ -60,29 +61,28 @@ public sealed partial class MinecraftInstallEngine<TLoader, TNetFile, TInstance,
             TNetFile file = host.ResourceNetFile(request.OptiFabric!, modsTemp, request.Components.MinecraftVersion, ModLoaders.Fabric);
             managedSources.Add("OptiFabric", host.LocalPath(file)); loaders.Add(Download("下载 OptiFabric", new() { file }, 3, true, false));
         }
-        TLoader client = Combo<string>("下载原版 " + request.Components.MinecraftVersion, McDownloadClientLoader(request.Components.MinecraftVersion, request.MinecraftJson, versionFolder), 39, false, !modable && optiFine is null);
+        TLoader client = Combo<string>("下载原版 " + request.Components.MinecraftVersion, McDownloadClientLoader(request.Components.MinecraftVersion, request.MinecraftJson, versionFolder, minecraftFolder), 39, false, !modable && optiFine is null);
         loaders.Add(client);
         if (optiFine is not null) {
             if (optiAsMod) managedSources.Add("OptiFine", optiFolder + optiFine.FileName);
             loaders.Add(Combo<string>("下载 OptiFine " + optiFine.DisplayName, optiAsMod ? McDownloadOptiFineSaveLoader(optiFine, optiFolder + optiFine.FileName) : McDownloadOptiFineLoader(optiFine, temp, client, versionFolder), modable ? 16 : 24, false, !modable));
         }
-        if (forgeVersion is not null) loaders.Add(Combo<string>("下载 Forge " + forgeVersion, McDownloadForgelikeLoader(false, forgeVersion, "forge-" + forgeVersion, request.Components.MinecraftVersion, request.ForgeEntry, temp, client, versionFolder), 25, false, fabricVersion is null && request.LiteLoaderEntry is null && request.NeoForgeEntry is null));
-        if (neoVersion is not null) loaders.Add(Combo<string>("下载 NeoForge " + neoVersion, McDownloadForgelikeLoader(true, neoVersion, "neoforge-" + neoVersion, request.Components.MinecraftVersion, request.NeoForgeEntry, temp, client, versionFolder), 25, false, request.ForgeEntry is null && fabricVersion is null && request.LiteLoaderEntry is null));
+        if (forgeVersion is not null) loaders.Add(Combo<string>("下载 Forge " + forgeVersion, McDownloadForgelikeLoader(false, forgeVersion, "forge-" + forgeVersion, request.Components.MinecraftVersion, request.ForgeEntry, temp, client, versionFolder, minecraftFolder), 25, false, fabricVersion is null && request.LiteLoaderEntry is null && request.NeoForgeEntry is null));
+        if (neoVersion is not null) loaders.Add(Combo<string>("下载 NeoForge " + neoVersion, McDownloadForgelikeLoader(true, neoVersion, "neoforge-" + neoVersion, request.Components.MinecraftVersion, request.NeoForgeEntry, temp, client, versionFolder, minecraftFolder), 25, false, request.ForgeEntry is null && fabricVersion is null && request.LiteLoaderEntry is null));
         if (liteVersion is not null) loaders.Add(Combo<string>("下载 LiteLoader " + request.Components.MinecraftVersion, McDownloadLiteLoaderLoader(request.LiteLoaderEntry!, temp), 1, false, fabricVersion is null));
         if (fabricVersion is not null) loaders.Add(Combo<string>("下载 Fabric " + fabricVersion, McDownloadFabricLoader(fabricVersion, request.Components.MinecraftVersion, temp), 2, false, true));
-        string minecraftFolder = request.MinecraftFolder ?? host.MinecraftFolder();
         string? targetFolder = null;
         loaders.Add(Task<string, string>("安装游戏", task => {
             MergeJson(versionFolder, optiFolder, optiAsMod, forgeFolder, neoFolder, fabricFolder, liteFolder); task.Progress = 0.2;
             DirectoryUtils.Copy(temp + "libraries", minecraftFolder + "libraries"); task.Progress = 0.8;
-            targetFolder = request.IsIntermediateOutput ? versionFolder : host.NewInstance(versionFolder).PathIndie;
+            targetFolder = request.IsIntermediateOutput ? versionFolder : host.NewInstance(versionFolder).ResolveGameDirectory(minecraftFolder);
             string mods = targetFolder + "mods\\";
             if (DirectoryUtils.Exists(modsTemp)) DirectoryUtils.Copy(modsTemp, mods);
             else if (modable) { DirectoryUtils.Create(mods); Logger.Info("自动创建 Mod 文件夹：" + mods); }
             string packs = targetFolder + "resourcepacks\\"; DirectoryUtils.Create(packs); Logger.Info("自动创建资源包文件夹：" + packs);
         }, 2, block: true));
         List<TLoader> libraries = new() {
-            Task<string, List<TNetFile>>("分析游戏支持库文件（副加载器）", task => task.Output = host.LibraryFiles(host.NewInstance(versionFolder)), 1, false),
+            Task<string, List<TNetFile>>("分析游戏支持库文件（副加载器）", task => task.Output = host.LibraryFiles(host.NewInstance(versionFolder), minecraftFolder), 1, false),
             Download("下载游戏支持库文件（副加载器）", new(), 7, false)
         };
         loaders.Add(Combo<string>("下载游戏支持库文件", libraries, 8));

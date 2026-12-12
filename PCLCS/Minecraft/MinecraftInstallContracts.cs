@@ -66,9 +66,9 @@ public sealed class MinecraftInstallHost<TLoader, TNetFile, TInstance, TForge, T
     public Func<string> MinecraftFolder = null!, TempFolder = null!, PureFolder = null!;
     public Func<bool, string> RequestTempFolder = null!;
     public Func<string, TInstance> NewInstance = null!;
-    public Func<TInstance, List<TNetFile>> LibraryFiles = null!;
-    public Func<TInstance, bool, TLoader, List<TNetFile>> AssetFiles = null!;
-    public Func<TInstance, TNetFile?> AssetIndex = null!;
+    public Func<TInstance, string, List<TNetFile>> LibraryFiles = null!;
+    public Func<TInstance, bool, TLoader, string, List<TNetFile>> AssetFiles = null!;
+    public Func<TInstance, string, TNetFile?> AssetIndex = null!;
     public Func<TInstance, bool, TNetFile?> ClientJar = null!;
     public Func<string, string?> ClientJsonUrl = null!;
     public Func<string?, IEnumerable<string>> LauncherUrls = null!;

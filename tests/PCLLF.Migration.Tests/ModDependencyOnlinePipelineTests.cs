@@ -21,9 +21,13 @@ internal static partial class ModDependencyOnlinePipelineTests {
     internal static IEnumerable<(string Name, Action Run)> Cases() {
         yield return ("Quilt bare caret tilde and explicit equality match loader semantics and invalidate old descriptor syntax", QuiltVersionDefaults);
         yield return ("Java feature declarations use the current loader's feature key and selected JVM", JavaFeatureDeclarations);
-        yield return ("known Maven prereleases compare safely against numeric ranges with unsupported qualifiers left unknown", MavenKnownPrereleases);
+        yield return ("Maven predicates follow qualifier ordering and reject malformed unions", MavenVersionPredicates);
+        yield return ("Fabric predicates distinguish literal alternatives, opaque versions and loader-specific wildcards", FabricVersionPredicates);
         yield return ("NeoForge 1.21.8 compatibility matrix includes its official beta alias without broad relaxation", NeoForge1218Matrix);
         yield return ("NeoForge hotfix matrix is scoped to builtin Maven dependencies in a known matching runtime", NeoForgeHotfixCompatibility);
+        yield return ("FML dependency fields and load ordering follow the selected Forge or NeoForge generation", FmlDependencyDialects);
+        yield return ("FML version defaults, main manifest attributes, and runtime substitutions remain valid across cache refreshes", FmlVersionsAndManifest);
+        yield return ("Universal JARs follow the selected loader's actual startup entries and descriptor precedence", FmlUniversalLoaderEntrypoints);
         yield return ("verified replacement aliases satisfy required recommended and suggested platform dependencies", ReplacementPlatformDependencies);
         yield return ("verified platform projects respect satisfied Quilt alternatives without concealing conjunction failures", AlternativePlatformDependencies);
         yield return ("bounded metadata verification prioritizes replacements and still reads later cached identities", BoundedReplacementVerification);
@@ -289,7 +293,9 @@ internal static partial class ModDependencyOnlinePipelineTests {
     }
 
     private static void CooldownsAndLocalErrors() {
-        using Fixture fixture = new(); string folder = fixture.Folder("errors"); fixture.Jar(folder, "unknown.jar"); fixture.Jar(folder, "duplicate-one.jar", "duplicate"); fixture.Jar(folder, "duplicate-two.jar", "duplicate");
+        using Fixture fixture = new(); string folder = fixture.Folder("errors"); fixture.Jar(folder, "unknown.jar");
+        fixture.Jar(folder, "consumer.jar", "consumer", new JObject { ["fixture_library"] = ">=2" });
+        fixture.Jar(folder, "fixture-library.jar", "fixture_library");
         foreach (Exception failure in new Exception[] { new IOException("synthetic offline"), new ModDependencyHttpFailure(429, 120), new ModDependencyHttpFailure(503, 0) }) {
             Network network = new() { Respond = (_, _, _, _) => throw failure }; Online engine = Engine(network); Options options = network.CreateOptions();
             Report local = Scan(folder); var issues = local.Issues.ToArray(); engine.Enrich(local, folder, options: options);
@@ -383,10 +389,12 @@ internal static partial class ModDependencyOnlinePipelineTests {
             Local.Index.ClearMemory();
         }
         internal string Folder(string name) { string path = Path.Combine(root, name); Directory.CreateDirectory(path); return path; }
-        internal string Jar(string folder, string name, string? id = null) {
+        internal string Jar(string folder, string name, string? id = null, JObject? depends = null) {
             string path = Path.Combine(folder, name); using ZipArchive archive = ZipFile.Open(path, ZipArchiveMode.Create);
             using StreamWriter writer = new(archive.CreateEntry(id is null ? "fixture.txt" : "fabric.mod.json").Open(), new UTF8Encoding(false));
-            writer.Write(id is null ? "unrecognized fixture " + name : new JObject { ["schemaVersion"] = 1, ["id"] = id, ["version"] = "1.0" }.ToString(Formatting.None)); return path;
+            var metadata = new JObject { ["schemaVersion"] = 1, ["id"] = id, ["version"] = "1.0" };
+            if (depends is not null) metadata["depends"] = depends;
+            writer.Write(id is null ? "unrecognized fixture " + name : metadata.ToString(Formatting.None)); return path;
         }
         internal string ForgeJar(string folder,string name,string id,string version,string? dependency=null,string range="*") {
             string path=Path.Combine(folder,name);

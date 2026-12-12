@@ -249,7 +249,7 @@ public sealed partial class GlassPresentationSession : IDisposable
             (child is MyComboBox && SettingService.GetKey(child) is "UiShellStyle" or "UiBackgroundMode") ||
             child is MyButton { Name: "BtnBackgroundOpen" } ||
             (child is MySlider && SettingService.GetKey(child) == "UiLauncherTransparent"))) return true;
-        return source is MyCheckBox checkbox && SettingService.GetKey(checkbox) is "UiLauncherLogo" or "UiBackgroundColorful";
+        return source is MyCheckBox checkbox && SettingService.GetKey(checkbox) == "UiBackgroundColorful";
     }
 
     private static bool InPage<TPage>(DependencyObject element) where TPage : class =>

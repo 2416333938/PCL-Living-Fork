@@ -64,15 +64,15 @@ public sealed class ModpackInstallHost<TLoader, TNetFile, TVersion, TProject, TI
     public Func<string, List<TLoader>, MinecraftDownloadLoaderSettings, TLoader> TextCombo = null!, IntCombo = null!;
     public Func<string, List<TNetFile>, MinecraftDownloadLoaderSettings, TLoader> Download = null!;
     public Func<TLoader, double> Weight = null!;
-    public Func<string, string, McComponents, List<TLoader>> InstallGame = null!;
-    public Func<string, string, McComponents, MinecraftInstallPlan<TLoader>> PlanModrinthGame = null!;
+    public Func<string, string, McComponents, string, List<TLoader>> InstallGame = null!;
+    public Func<string, string, McComponents, string, MinecraftInstallPlan<TLoader>> PlanModrinthGame = null!;
     // The sole MMC / MultiMC / Prism installer. Missing services fail explicitly.
     public Func<ModpackMmcInstallRequest, TLoader> InstallManagedMmc = null!;
     public Func<IEnumerable<string>> TaskbarNames = null!;
     public Action<TLoader> AttachInstallState = null!, AddTaskbar = null!;
     public Action<TLoader, string> Start = null!;
     public Action RefreshDownload = null!, RibbleDownload = null!;
-    public Action<string, string, JObject?> RecordInstalled = null!;
+    public Action<string, string, JObject?, string> RecordInstalled = null!;
     public Func<bool> OptiFineFinished = null!;
     public Action WaitOptiFine = null!;
     public Func<IEnumerable<TOptiFine>> OptiFineEntries = null!;

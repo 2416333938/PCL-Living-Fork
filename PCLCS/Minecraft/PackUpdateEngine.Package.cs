@@ -321,12 +321,12 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
         }
         return null;
     }
-    public void RecordInstalled(string archivePath, string versionFolder, JObject? source = null) {
+    public void RecordInstalled(string archivePath, string versionFolder, JObject? source = null, Func<string>? resolveGameRoot = null) {
         MmcInstanceCapabilities.RequireLegacy(versionFolder, "记录旧格式整合包来源");
         string stage = host.TempFolder();
         try {
             TPackage package = ReadPackage(archivePath, stage, CancellationToken.None); package.Source = source;
-            string root = host.InstanceGameRoot(versionFolder);
+            string root = resolveGameRoot?.Invoke() ?? host.InstanceGameRoot(versionFolder);
             JObject manifest = Manifest(package, file => Target(root, file.Relative!));
             foreach (JProperty entry in ((JObject)manifest["files"]!).Properties()) ObserveInstalledFile(root, entry.Name, (JObject)entry.Value);
             host.AtomicWrite(Target(versionFolder, ManifestName), SerializeManifest(manifest));

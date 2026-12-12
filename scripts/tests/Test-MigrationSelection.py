@@ -49,15 +49,16 @@ def main() -> int:
                                 capture_output=True, text=True, check=True, timeout=30)
         return json.loads(result.stdout)
 
-    def expect(plan: dict, scope: str, native: bool, label: str, paths: list[str] | None = None, *, docs_only: bool | None = None, public_slim: bool | None = None) -> None:
+    def expect(plan: dict, scope: str, native: bool, label: str, paths: list[str] | None = None, *, docs_only: bool | None = None, public_slim: bool | None = None, native_upgrade: bool | None = None) -> None:
         nonlocal count
-        require(set(plan) == set(FIELDS) | {"docs_only", "native_run", "public_slim_run", "reasons", "changed_paths"}, label + ": job/report output keys changed")
-        for name in (*BOOLEAN_FIELDS, "native_run", "docs_only", "public_slim_run"):
+        require(set(plan) == set(FIELDS) | {"docs_only", "native_run", "native_upgrade_run", "public_slim_run", "reasons", "changed_paths"}, label + ": job/report output keys changed")
+        for name in (*BOOLEAN_FIELDS, "native_run", "docs_only", "native_upgrade_run", "public_slim_run"):
             require(type(plan[name]) is bool, label + ": non-boolean job flag " + name)
         expected = GOLD["scopes"][scope]
         actual = {name: plan[name] for name in FIELDS}
         require(actual == expected, label + ": changed legacy scope\nexpected=" + json.dumps(expected, ensure_ascii=True, sort_keys=True) + "\nactual=" + json.dumps(actual, ensure_ascii=True, sort_keys=True))
         require(plan["native_run"] is native, label + ": native dependency lost or added to unrelated checks")
+        require(plan["native_upgrade_run"] is (native if native_upgrade is None else native_upgrade), label + ": wrong fresh-host upgrade decision")
         if docs_only is not None:
             require(plan["docs_only"] is docs_only, label + ": wrong documentation-only decision")
         if public_slim is not None:
@@ -215,11 +216,11 @@ def main() -> int:
         git("commit", "--quiet", "-m", "selection fixture native input")
         native_head = git("rev-parse", "HEAD")
 
-        def event(data: dict, event_name: str, *, scope: str, native: bool, label: str, paths: list[str], ref: str | None = None, docs_only: bool | None = None, public_slim: bool | None = None) -> None:
+        def event(data: dict, event_name: str, *, scope: str, native: bool, label: str, paths: list[str], ref: str | None = None, docs_only: bool | None = None, public_slim: bool | None = None, native_upgrade: bool | None = None) -> None:
             event_file.write_text(json.dumps(data), encoding="utf-8")
             environment = ENV | {"GITHUB_EVENT_NAME": event_name, "GITHUB_REF": ref or "refs/heads/" + BRANCH}
             plan = cli(extra=["--event-file", str(event_file)], cwd=fixture, env=environment)
-            expect(plan, scope, native, label, paths, docs_only=docs_only, public_slim=public_slim)
+            expect(plan, scope, native, label, paths, docs_only=docs_only, public_slim=public_slim, native_upgrade=native_upgrade)
 
         event({"before": initial, "after": native_head}, "push", scope="no-checks", native=True,
               label="actual push git diff selects only native input", paths=[native_path])
@@ -288,6 +289,25 @@ def main() -> int:
         package_head = git("commit-tree", git("write-tree"), "-p", native_head, "-m", "public package validator changed")
         event({"pull_request": {"base": {"ref": "main", "sha": native_head}, "head": {"sha": package_head}}},
               "pull_request", scope="complete", native=True, label="main PR verifies changed public package code", paths=[packaging], public_slim=True)
+        git("read-tree", native_head)
+        feature = "PCLCS/Minecraft/ModDependencyInspection.Fabric.cs"
+        (fixture / feature).parent.mkdir(parents=True, exist_ok=True)
+        (fixture / feature).write_text("// Loader fixture.\n", encoding="utf-8")
+        git("add", feature)
+        feature_head = git("commit-tree", git("write-tree"), "-p", native_head, "-m", "dependency metadata only")
+        event({"pull_request": {"base": {"ref": "main", "sha": native_head}, "head": {"sha": feature_head}}},
+              "pull_request", scope="complete", native=True, label="dependency-only PR retains the product build and skips the fresh-host upgrade", paths=[feature], native_upgrade=False)
+        event({"merge_group": {"base_ref": "refs/heads/main", "base_sha": native_head, "head_sha": feature_head}},
+              "merge_group", scope="complete", native=True, label="dependency-only merge group skips the fresh-host upgrade", paths=[feature], native_upgrade=False)
+        event({"before": native_head, "after": feature_head}, "push", scope="complete", native=True,
+              label="a main push still proves the exact package on a fresh host", paths=[feature], ref="refs/heads/main")
+        update_path = "classic/modern/Main/Modules/ModLauncherUpdate.Deferred.cs"
+        (fixture / update_path).parent.mkdir(parents=True)
+        (fixture / update_path).write_text("// Launcher upgrade fixture.\n", encoding="utf-8")
+        git("add", update_path)
+        mixed_head = git("commit-tree", git("write-tree"), "-p", feature_head, "-m", "include the classic updater")
+        event({"pull_request": {"base": {"ref": "main", "sha": native_head}, "head": {"sha": mixed_head}}},
+              "pull_request", scope="complete", native=True, label="mixed dependency and classic updater change requires an upgrade", paths=[feature, update_path])
         event_file.write_text("{not-json", encoding="utf-8")
         expect(cli(extra=["--event-file", str(event_file)], cwd=fixture, env=ENV | {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/" + BRANCH}),
                "complete", True, "malformed event fails closed", [])
@@ -299,7 +319,7 @@ def main() -> int:
         expect(plan, "no-checks", True, "real newline cannot inject a GitHub job output", [untrusted])
         lines = output.read_text(encoding="utf-8").splitlines()
         values = dict(line.split("=", 1) for line in lines)
-        output_fields = set(FIELDS) | {"docs_only", "native_run", "public_slim_run"}
+        output_fields = set(FIELDS) | {"docs_only", "native_run", "native_upgrade_run", "public_slim_run"}
         require(len(lines) == len(output_fields) and set(values) == output_fields, "Untrusted path escaped fixed-name GitHub outputs.")
         require({name: json.loads(value) for name, value in values.items()} == {name: plan[name] for name in output_fields}, "GitHub outputs differ from the actual selected scope.")
         require(json.loads(report.read_text(encoding="utf-8")) == plan, "Saved selection report differs from stdout.")

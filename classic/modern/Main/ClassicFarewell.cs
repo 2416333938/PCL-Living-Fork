@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Path = System.Windows.Shapes.Path;
 
 namespace PCL;
@@ -31,12 +32,12 @@ internal sealed class ClassicFarewell
     private double _time, _lastFrame = double.NaN;
     private bool _finished;
 
-    /// <summary>Plays the closing motion and then calls <paramref name="done"/>; false when it does not play.</summary>
-    internal static bool Play(FormMain window, Action done)
+    /// <summary>Starts the closing motion if the classic window can animate.</summary>
+    internal static ClassicFarewell? TryPlay(FormMain window, Action done)
     {
-        if (!SystemParameters.ClientAreaAnimation || !window.IsLoaded || !window.IsVisible || window.WindowState == WindowState.Minimized) return false;
-        try { _ = new ClassicFarewell(window, done); return true; }
-        catch (Exception error) { Logger.Warn(error, "无法播放经典界面关闭动画"); return false; }
+        if (!SystemParameters.ClientAreaAnimation || !window.IsLoaded || !window.IsVisible || window.WindowState == WindowState.Minimized) return null;
+        try { return new ClassicFarewell(window, done); }
+        catch (Exception error) { Logger.Warn(error, "无法播放经典界面关闭动画"); return null; }
     }
 
     private ClassicFarewell(FormMain window, Action done)
@@ -52,6 +53,7 @@ internal sealed class ClassicFarewell
         Panel.SetZIndex(_foam, int.MaxValue);
         _host.Children.Add(_foam);
         CompositionTarget.Rendering += OnFrame;
+        _window.Closed += OnWindowClosed;
     }
 
     private static double Segment(double value, double start, double end) => Math.Clamp((value - start) / (end - start), 0, 1);
@@ -110,11 +112,19 @@ internal sealed class ClassicFarewell
 
     private void Finish()
     {
-        if (_finished) return;
+        // Hide the same visual tree that the closing mask animated, including its sampled wallpaper.
+        _host.Opacity = 0;
+        Stop();
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, _done);
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs args) => Stop();
+
+    private void Stop()
+    {
         _finished = true;
         CompositionTarget.Rendering -= OnFrame;
+        _window.Closed -= OnWindowClosed;
         _host.Children.Remove(_foam);
-        _window.Opacity = 0; // fully dissolved; nothing may flash back before the process ends
-        _done();
     }
 }
