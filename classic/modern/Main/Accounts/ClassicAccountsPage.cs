@@ -37,6 +37,7 @@ internal sealed class ClassicAccountsPage : MyPageRight
     private readonly DispatcherTimer _poll;
     private Section _section = Section.Microsoft;
     private ISectionView? _view;
+    private string? _pendingExternalServer;
     private bool _disposed, _selecting;
 
     internal interface ISectionView
@@ -77,27 +78,41 @@ internal sealed class ClassicAccountsPage : MyPageRight
     }
 
     /// <summary>Opens the page on <paramref name="section"/>; the page is built once per window.</summary>
-    internal static void Open(FormMain? owner, Section section = Section.Microsoft)
+    internal static void Open(FormMain? owner, Section section = Section.Microsoft, string? externalServer = null)
     {
         if (owner is null) return;
         if (_current is null || _current._disposed || !ReferenceEquals(_current._owner, owner)) _current = new ClassicAccountsPage(owner);
         ClassicAccountsPage page = _current;
-        if (ReferenceEquals(owner.PageRight, page)) { page.Show(section, animate: true); return; }
+        if (externalServer is not null && page._view is ExternalView { IsBusy: true })
+        {
+            ModMain.Hint("请等当前外置登录操作完成后再拖入验证服务器。", ModMain.HintType.Red);
+            return;
+        }
         page._section = section;
+        page._pendingExternalServer = externalServer;
+        if (ReferenceEquals(owner.PageRight, page))
+        {
+            // PageRight is assigned before its enter animation finishes.
+            if (externalServer is null || page._poll.IsEnabled) page.Show(section, animate: true);
+            return;
+        }
         owner.PageChange(new FormMain.PageStackData { Page = FormMain.PageType.HelpDetail, Additional = new object[] { Title, page, page.Navigation } });
+        if (!ReferenceEquals(owner.PageRight, page)) page._pendingExternalServer = null;
     }
 
     private void Show(Section section, bool animate)
     {
         _view?.Leave();
         _section = section;
+        string? externalServer = _pendingExternalServer;
+        _pendingExternalServer = null;
         _selecting = true;
         try { if (!_items[section].Checked) _items[section].Checked = true; }
         finally { _selecting = false; }
         _view = section switch {
             Section.Microsoft => new MicrosoftView(this),
             Section.Offline => new OfflineView(this),
-            Section.External => new ExternalView(this),
+            Section.External => new ExternalView(this, externalServer),
             _ => new ClassicSkinLibraryView(section == Section.Capes, () => _source)
         };
         _content.Children.Clear();
@@ -408,7 +423,7 @@ internal sealed class ClassicAccountsPage : MyPageRight
         private string _sitesSignature = "", _charactersSignature = "";
         private CancellationTokenSource _heads = new();
 
-        internal ExternalView(ClassicAccountsPage page)
+        internal ExternalView(ClassicAccountsPage page, string? externalServer)
         {
             _page = page;
             (_sitesCard, _sites) = Card("验证服务器", list: true);
@@ -430,10 +445,20 @@ internal sealed class ClassicAccountsPage : MyPageRight
             var hint = new MyHint { Theme = MyHint.Themes.Blue, Margin = new Thickness(0, 0, 0, 15),
                 Text = "外置登录使用 Yggdrasil 协议（如 LittleSkin、BlessingSkin 站点）。账号和密码只发送给你填写的验证服务器。" };
             Cards = [_sitesCard, _charactersCard, _formCard, hint];
-            _selected = GlassSkinSites.Current(GlassSkinSites.Load())?.Site;
-            if (_selected is not null) _server.Text = _selected.Server;
+            List<SkinSite> sites = GlassSkinSites.Load();
+            if (externalServer is not null)
+            {
+                _server.Text = externalServer;
+                _siteName.Text = sites.FirstOrDefault(site => GlassSkinSites.SameServer(site.Server, externalServer))?.Name ?? "";
+            }
+            else
+            {
+                _selected = GlassSkinSites.Current(sites)?.Site;
+                if (_selected is not null) _server.Text = _selected.Server;
+            }
         }
 
+        internal bool IsBusy => _busy;
         public IEnumerable<FrameworkElement> Cards { get; }
 
         public void Refresh()

@@ -43,7 +43,7 @@ public sealed class GlassBackdropOptions {
     /// surfaces inside its own mask, so this controller keeps the window background transparent.
     /// </summary>
     public bool ManageWindowRegion { get; init; } = true;
-    /// <summary>Resolves the composition clips from the current native client size in DIPs, before WPF has arranged its content.</summary>
+    /// <summary>Resolves the composition clips from the current native client size in DIPs. An empty result hides the backdrop.</summary>
     public Func<Size, IReadOnlyList<GlassWindowRegion>>? RegionsForClientSize { get; init; }
     public Color LightFallbackColor { get; init; } = Color.FromRgb(242, 245, 248);
     public Color DarkFallbackColor { get; init; } = Color.FromRgb(31, 37, 43);
@@ -53,6 +53,12 @@ public sealed class GlassBackdropOptions {
 public readonly record struct GlassWindowRegion(Rect Bounds, double CornerRadius, double Opacity = 1) {
     public GlassWindowRegion(Rect bounds, double cornerRadius) : this(bounds, cornerRadius, 1) { }
     public void Deconstruct(out Rect bounds, out double cornerRadius) { bounds = Bounds; cornerRadius = CornerRadius; }
+
+    // At fractional DPI the same anchored edge can land just above or below a whole
+    // device pixel as its origin and height change. Remove only floating-point noise.
+    private const double PixelTolerance = 1e-6;
+    internal static double FloorPixel(double value) => Math.Floor(value + PixelTolerance);
+    internal static double CeilingPixel(double value) => Math.Ceiling(value - PixelTolerance);
 }
 
 public enum GlassBackdropBackend { None, HostBackdropComposition, DwmSystemBackdrop, Win10AccentBlur }
@@ -252,7 +258,8 @@ public sealed class GlassWindowBackdrop : IDisposable {
         try {
             if (_compositionHost is null) {
                 CompositionGeneration++;
-                _compositionHost = new GlassCompositionHost(_handle);
+                _compositionHost = new GlassCompositionHost(_handle, QueueRegionRefresh,
+                    () => _recovery.Request(GlassBackdropRefreshReason.VirtualDesktop));
             }
             string effect = _compositionHost.EnsureEffectReady();
             bool ready = _compositionHost.HasBlurredEffectBrush;
@@ -277,7 +284,7 @@ public sealed class GlassWindowBackdrop : IDisposable {
         try {
             if (_accentHost is null) {
                 CompositionGeneration++;
-                _accentHost = new GlassWin10AccentHost(_handle);
+                _accentHost = new GlassWin10AccentHost(_handle, QueueRegionRefresh);
             }
             Backend = GlassBackdropBackend.Win10AccentBlur;
             SetStatus(GlassBackdropStatus.ExperimentalDesktopBlur,
@@ -463,8 +470,7 @@ public sealed class GlassWindowBackdrop : IDisposable {
 
     private IReadOnlyList<GlassWindowRegion> ResolveNativeRegions(Size pixels, Matrix toDevice) {
         Size clientSize = new(pixels.Width / toDevice.M11, pixels.Height / toDevice.M22);
-        IReadOnlyList<GlassWindowRegion>? regions = _options.RegionsForClientSize?.Invoke(clientSize);
-        return regions is { Count: > 0 } ? regions : _regions;
+        return _options.RegionsForClientSize?.Invoke(clientSize) ?? _regions;
     }
 
     private void DisposeBackdropHosts() {
@@ -491,6 +497,7 @@ public sealed class GlassWindowBackdrop : IDisposable {
             if (monitor != 0) _monitor = monitor;
         }
         if (message is 0x031A or 0x001A) reason |= GlassBackdropRefreshReason.SystemPreferences; // Theme, settings.
+        if ((reason & GlassBackdropRefreshReason.RebuildReasons) != 0) _accentHost?.Suspend();
         _recovery.Request(reason);
         if (message is 0x02E0 or 0x0005) { // DPI changed / size.
             _appliedRegions = null;

@@ -11,13 +11,16 @@ using Inspector = PCLCS.ModDependencyInspection<ModDependencyInspectorPipelineTe
 // PCL 5ef81e490ae46b1100d61e33d0183094c7a80ca8 has no corresponding module.
 // CE 1a7653127d578efdb2a9388999a3fdc67d9e49d5 is a same-source reference only:
 // its JAR scan/selection/cache budgets differ; these tests retain LF's 4/256/64 MiB policy.
-internal static class ModDependencyInspectorPipelineTests {
+internal static partial class ModDependencyInspectorPipelineTests {
     private static readonly UTF8Encoding Utf8 = new(false);
     internal static IEnumerable<(string Name, Action Run)> Cases() {
         yield return ("mod inspector pipeline parses real Fabric aliases sides and disabled files into reversible dependency impacts", FabricGraph);
         yield return ("mod inspector pipeline preserves Forge manifest TOML optional checks and Quilt compound declarations", TextDeclarations);
         yield return ("mod inspector reads modern FML library bundles and auxiliary dependency tables without marking known declarations incomplete", FmlLibraries);
         yield return ("mod inspector pipeline tracks real nested providers external alternatives and cyclic removal chains", NestedAndCycles);
+        yield return ("Fabric chooses a compatible provider set across embedded versions and aliases", FabricEmbeddedSelection);
+        yield return ("Fabric preserves unresolved provider alternatives when its selection budget is exceeded", FabricSelectionBudget);
+        yield return ("Fabric keeps nested discovery within the parent environment and applies instance dependency overrides", FabricEnvironmentAndOverrides);
         yield return ("mod inspector pipeline distinguishes unknown predicates from required mismatches and hard or soft conflicts", VersionsAndConflicts);
         yield return ("mod inspector pipeline keeps partial metadata conservative without hiding definite versions or changing files", ReliabilityAndReadOnly);
         yield return ("mod inspector pipeline enforces original archive depth count byte metadata limits and cancellation", ArchiveBudgetsAndCancellation);
@@ -205,12 +208,12 @@ internal static class ModDependencyInspectorPipelineTests {
         Equal(ModDependencyMatchState.Satisfied, ModDependencyVersions.MatchVersion("1.2.3", ">=1.2 <2.0"));
         Equal(ModDependencyMatchState.Unsatisfied, ModDependencyVersions.MatchVersion("2.0", ">=1.2 <2.0"));
         Equal(ModDependencyMatchState.Unknown, ModDependencyVersions.MatchVersion("${version}", ">=2.0"));
-        Equal(ModDependencyMatchState.Unknown, ModDependencyVersions.MatchVersion("1.0-final", "[1.0]", "maven"));
+        Equal(ModDependencyMatchState.Satisfied, ModDependencyVersions.MatchVersion("1.0-final", "[1.0]", "maven"));
         using Fixture fixture = new(); string folder = fixture.Folder("versions");
         fixture.Fabric(folder, "lib.jar", "lib", "1.20.10");
         fixture.Fabric(folder, "consumer.jar", "consumer", extra: new JObject { ["depends"] = new JObject { ["lib"] = "1.20.1" } });
         fixture.Fabric(folder, "unknown.jar", "unknown", "${version}");
-        fixture.Fabric(folder, "dynamic.jar", "dynamic", extra: new JObject { ["depends"] = new JObject { ["unknown"] = ">=2.0", ["lib"] = "latest.release", ["java"] = ">=21" } });
+        fixture.Fabric(folder, "dynamic.jar", "dynamic", extra: new JObject { ["depends"] = new JObject { ["unknown"] = ">=2.0", ["lib"] = "${range}", ["java"] = ">=21" } });
         fixture.Fabric(folder, "hard.jar", "hard", extra: new JObject { ["breaks"] = new JObject { ["lib"] = "*" } });
         fixture.Fabric(folder, "soft.jar", "soft", extra: new JObject { ["conflicts"] = new JObject { ["lib"] = "*" } });
         Context unknownJava = EnvironmentFor(); unknownJava.JavaVersion = null;

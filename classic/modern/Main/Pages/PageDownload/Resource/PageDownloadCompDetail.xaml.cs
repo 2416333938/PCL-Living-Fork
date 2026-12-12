@@ -56,7 +56,7 @@ namespace PCL
             catch(Exception error){if(!cancellation.IsCancellationRequested&&IsLoaded&&ReferenceEquals(project,Service.Project)){Logger.Warn(error,"翻译资源简介失败");ModMain.Hint("简介翻译暂不可用，请稍后重试。",ModMain.HintType.Red);}}
             finally{if(ReferenceEquals(descriptionCancellation,cancellation)){BtnIntroTranslate.IsEnabled=true;descriptionCancellation=null;}cancellation.Dispose();}
         }
-        public static global::System.Collections.Generic.Dictionary<global::PCLCS.ResourceTypes, global::System.String> CachedFolder = new global::System.Collections.Generic.Dictionary<global::PCLCS.ResourceTypes, global::System.String>();
+        public static readonly ResourceDownloadFolderHistory CachedFolder = ResourceDownloadFolderHistory.LauncherWide;
         internal static string ChooseModDownloadFolder(ModMinecraft.McInstance Target, ModMinecraft.McInstance Selected, string Cached, Func<ModMinecraft.McInstance,bool> Suitable) => DetailCore.ChooseModDownloadFolder(Target,Selected,Cached,Suitable);
         private ModMinecraft.McInstance DownloadTargetInstance { get => Service.DownloadTargetInstance; set => Service.DownloadTargetInstance = value; }
         private static readonly global::PCL.PageDownloadResourceDetail.ResourceDetailLoaders NativeLoaders = new global::PCL.PageDownloadResourceDetail.ResourceDetailLoaders();
@@ -160,12 +160,16 @@ namespace PCL
                 NameValidator = global::PCL.PageDownloadResourceDetail.CreateNameValidator,
                 NetFile = new Func<global::PCL.ResourceVersion, global::System.String, global::PCLCS.ResourceDownloadReason, global::System.String, global::PCLCS.ModLoaders, global::PCL.ModNet.NetFile>((Version, Target, Reason, GameVersion, Loaders) => Version.ToNetFile(Target, (global::PCL.ResourceVersion.DownloadReason)(((global::System.Int32)Reason)), GameVersion, Loaders)),
                 InstallMod = ModDownloadInstaller.Start,
-                InstallPack = new Action<global::System.String, global::System.String, global::System.String, global::Newtonsoft.Json.Linq.JObject>((Target, Name, Logo, Source) => global::PCL.ModModpack.ModpackInstall(Target, Name, Logo, Source)),
+                ConfirmCompatibility = text => ModMain.MyMsgBox(text, "资源版本兼容性", "继续下载", "取消", IsWarn: true) == 1,
+                RequestTempFolder = () => ModMain.RequestTaskTempFolder(),
+                DownloadPackArchive = ModDownloadLib.DownloadPackArchive,
+                InstallPack = (target, name, logo, source, folder, created) => ModModpack.ModpackInstall(target, name, logo, source, folder, true, created),
+                CancelPackInstall = loader => loader.Cancel(),
+                ReleasePackArchive = (archive, installer) => ModDownloadLib.ReleasePackArchiveAsync(archive, installer),
                 MapDownloadFolder = global::PCL.MapDownloadInstaller.GetDownloadFolder,
                 InstallMap = global::PCL.MapDownloadInstaller.Install,
                 InterruptOnCancel = new Action<global::PCL.ModLoader.LoaderBase, global::System.Boolean>((Loader, Value) => ((global::PCL.ModLoader.LoaderTask<global::System.Int32, global::System.String>)Loader).InterruptOnCancel = Value),
                 StateHint = global::PCL.ModDownloadLib.LoaderStateChangedHintOnly,
-                ClearFailedFolder = new Action<global::PCL.ModLoader.LoaderBase>(Loader => global::PCL.ModDownloadLib.McInstallFailedClearFolder(Loader)),
                 Hint = global::PCL.PageDownloadResourceDetail.DownloadHint,
                 SaveFile = new Func<global::System.String, global::System.String, global::System.String, global::System.String, global::System.String>((Name, Folder, Extension, Description) => global::MeloongCore.Wpf.Dialogs.SaveFile("选择保存位置", Name, Folder, new[] { (Extension, Description) })),
                 Explorer = new Action<global::System.String>(Target => global::PCL.ModBase.OpenExplorer(Target)),

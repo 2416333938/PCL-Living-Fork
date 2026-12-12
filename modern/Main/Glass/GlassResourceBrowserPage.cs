@@ -27,7 +27,8 @@ namespace PCL;
 
 internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
 {
-    private const int FavoritesPerPage = 40;
+    // Favorites share the downloads page's "items per page" setting and pager.
+    private int _favoritesPerPage = LauncherResourceBrowser.PageSize;
     private const double ExitThreshold = .018;
     private readonly FormMain _window;
     private readonly LauncherResourceBrowser? _search;
@@ -55,6 +56,13 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
     private FrameworkElement? _notesSlot;
     private bool _notesExpanded = true;
     private const double NoteIndent = 52; // the row's padding + icon + gap, so a note lines up with the project name
+    private readonly HashSet<ResourceFavoriteIdentity> _selectedFavorites = new();
+    private Button? _selectFavoritePage, _clearFavoriteSelection, _downloadFavorites, _removeFavorites;
+    private GlassSelectionDock? _favoriteDock;
+    private Border? _favoriteDockTail;
+    private bool _favoriteBatchBusy;
+    // Selection starts from a checkbox and lasts while anything is chosen; until then a row click opens the project.
+    private bool SelectingFavorites => _selectedFavorites.Count > 0;
     private readonly DispatcherTimer _viewportTimer;
     private static readonly Geometry Placeholder = Geometry.Parse(
         "M4,0 H28 Q32,0 32,4 V28 Q32,32 28,32 H4 Q0,32 0,28 V4 Q0,0 4,0 Z M44,7 H162 V16 H44 Z M44,21 H124 V27 H44 Z");
@@ -81,9 +89,11 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
     // Hold the placeholder, the live row and its note in the same animation and layout slot.
     private sealed class ProjectSlot : Grid
     {
+        private CheckBox? _selection;
+        private bool _selecting;
         internal ResourceProject Project { get; }
         internal UIElement Row => Children[0];
-        internal GlassFavoriteNote? Note => Children.Count > 1 ? (GlassFavoriteNote)Children[1] : null;
+        internal GlassFavoriteNote? Note { get; private set; }
 
         internal ProjectSlot(ResourceProject project, UIElement placeholder)
         {
@@ -96,21 +106,67 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         internal void Realize(GlassResourceProjectRow row)
         {
             Children.RemoveAt(0);
+            if (_selection is not null) SetColumn(row, 1);
             Children.Insert(0, row);
-            if (Children.Count > 1) Children[1].Visibility = Visibility.Visible;
+            if (Note is { } note) note.Visibility = Visibility.Visible;
+        }
+
+        internal void ReleaseRow()
+        {
+            if (Row is not GlassResourceProjectRow) return;
+            Children.RemoveAt(0);
+            var placeholder = CreatePlaceholder();
+            if (_selection is not null) SetColumn(placeholder, 1);
+            Children.Insert(0, placeholder);
+            if (Note is { } note) note.Visibility = Visibility.Hidden;
         }
 
         internal void SetNote(string? text, bool expanded)
         {
             GlassFavoriteNote? current = Note;
             if (text == current?.Note) return;
-            if (current is not null) Children.RemoveAt(1);
+            if (current is not null) Children.Remove(current);
+            Note = null;
             if (text is null) return;
             var note = new GlassFavoriteNote(text, current?.IsExpanded ?? expanded) { Margin = new Thickness(NoteIndent, 2, 16, 8) };
             // Preserve the note's space so realizing a nearby row never moves the rest of the list.
             note.Visibility = Row is GlassResourceProjectRow ? Visibility.Visible : Visibility.Hidden;
+            if (_selection is not null) SetColumn(note, 1);
             SetRow(note, 1);
             Children.Add(note);
+            Note = note;
+        }
+
+        // Every favorite reserves the checkbox column so rows without one (non-Mod resources) stay aligned.
+        internal void SetSelection(bool? selected, bool busy, bool selecting, Style style, Action<bool> change)
+        {
+            _selecting = selecting;
+            if (_selection is null)
+            {
+                ColumnDefinitions.Add(new ColumnDefinition());
+                ColumnDefinitions.Add(new ColumnDefinition());
+                SetColumn(Row, 1);
+                if (Note is { } note) SetColumn(note, 1);
+                // The same flat row selector as instance resource management: the thumb sits in a full-height hit band.
+                var check = new CheckBox { Style = style, Width = 28, MinHeight = GlassResourceProjectRow.RowHeight,
+                    Margin = new Thickness(6, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(check, "选择 " + Project.TranslatedName);
+                check.Click += (_, _) => change(check.IsChecked == true);
+                Children.Add(check);
+                _selection = check;
+                // While selecting, the whole row toggles its checkbox instead of opening details or favoriting.
+                PreviewMouseLeftButtonDown += (_, args) =>
+                {
+                    if (!_selecting || _selection is not { IsVisible: true, IsEnabled: true } box || box.IsMouseOver || !Row.IsMouseOver) return;
+                    args.Handled = true;
+                    box.IsChecked = box.IsChecked != true;
+                    change(box.IsChecked == true);
+                };
+            }
+            ColumnDefinitions[0].Width = new GridLength(34);
+            _selection.Visibility = selected.HasValue ? Visibility.Visible : Visibility.Hidden;
+            _selection.IsEnabled = !busy;
+            _selection.IsChecked = selected == true;
         }
     }
 
@@ -165,7 +221,8 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             Grid.SetColumn(notesSlot, 2);
             toolbar.Children.Add(notesSlot);
             _notesSlot = notesSlot;
-            ResourceNotes.Changed += OnNotesChanged;
+            ResourceNotes.Observe(this, () => { if (!_disposed) SyncNotes(); });
+            AddFavoriteActions();
         }
 
         _filterContent = new StackPanel { Margin = new Thickness(14, 12, 14, 12) };
@@ -232,11 +289,12 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         results.Children.Add(_statusHost);
 
         _pager = new GlassPagination(_resources, () => ChangePage(0), () => ChangePage(PageNumber - 1),
-            () => ChangePage(PageNumber + 1), _search is { } search ? size =>
+            () => ChangePage(PageNumber + 1), size =>
             {
                 Settings.Set(LauncherResourceBrowser.PageSizeSetting, size);
-                search.Resize(size);
-            } : null);
+                if (_search is { } search) search.Resize(size);
+                else ResizeFavorites(size);
+            });
         results.Children.Add(_pager);
         Scroll = new ScrollViewer { Name = "ResourceResultsScroll", Content = results, Style = _resources.Style("GlassPresentationScrollViewer"),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, PanningMode = PanningMode.VerticalOnly };
@@ -258,10 +316,28 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         resultsPlate.Children.Add(new ScrollEdgeFade(Scroll) { Margin = new Thickness(6, 4, 2, 4) });
         Grid.SetRow(resultsPlate, 2);
         _layout.Children.Add(resultsPlate);
+        if (_favoriteDock is { } dock)
+        {
+            // Float the batch commands over the list like instance resource management, and pad the list so its tail stays reachable.
+            var tail = new Border { Height = 0 };
+            results.Children.Add(tail);
+            _favoriteDockTail = tail;
+            dock.SizeChanged += (_, _) => RefreshFavoriteDockTail();
+            Scroll.SizeChanged += (_, _) => RefreshFavoriteDockTail();
+            dock.SetBackdropSource(Scroll);
+            resultsPlate.Children.Add(dock);
+        }
 
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || !_filterOpen) return;
+            if (e.Key != Key.Escape) return;
+            if (!_filterOpen)
+            {
+                if (_search is not null || !SelectingFavorites || _favoriteBatchBusy) return;
+                e.Handled = true;
+                ClearFavoriteSelection();
+                return;
+            }
             e.Handled = true;
             ToggleFilters(false);
             _filter.Focus();
@@ -272,7 +348,10 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         _version.DropDownClosed += (_, _) => UpdateLoaderVisibility();
         SizeChanged += (_, _) => { if (_filterOpen) MeasureFilter(); };
         Loaded += (_, _) => { FitPager(); Refresh(); ScheduleViewport(); };
-        Unloaded += (_, _) => _viewportTimer.Stop();
+        Unloaded += (_, _) => {
+            _viewportTimer.Stop();
+            if (!_active) ReleaseRows();
+        };
         InitializeChoices();
     }
 
@@ -308,12 +387,16 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             if (_category != category?.Type)
             {
                 _category = category?.Type;
+                _selectedFavorites.Clear();
                 _favoritePage = 0;
                 _filteredFavorites = null;
                 UpdateFavoriteChoices();
                 _favoriteFilter = ReadFavoriteFilter();
                 Scroll.ScrollToTop();
             }
+            // The size may have been changed on a downloads page since this page was last shown.
+            SelectPageSize();
+            if (_favoritesPerPage != LauncherResourceBrowser.PageSize) ResizeFavorites(LauncherResourceBrowser.PageSize, present: false);
             ReloadFavorites();
         }
         ToggleFilters(_filterOpen, animate: false);
@@ -329,6 +412,13 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         _viewportTimer.Stop();
         _swap?.Abort();
         _swap = null;
+        if (!IsLoaded) ReleaseRows();
+    }
+
+    private void ReleaseRows()
+    {
+        // Keep the laid-out slots and notes so returning from details restores the same viewport.
+        foreach (ProjectSlot slot in _displayedRows) slot.ReleaseRow();
     }
 
     internal void Reload()
@@ -406,6 +496,8 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         Exception? error = store.LoadError ?? store.LastOperationError;
         if (!force && ReferenceEquals(list, _favorites) && ReferenceEquals(error, _favoriteError)) return;
         _favorites = list;
+        if (_selectedFavorites.Count > 0)
+            _selectedFavorites.IntersectWith(list.Where(IsSelectableFavorite).Select(entry => entry.Identity));
         _favoriteError = error;
         _filteredFavorites = null;
         UpdateFavoriteChoices();
@@ -421,12 +513,12 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             _filteredFavorites = entries.Where(entry => _favoriteFilter.Matches(entry)).ToArray();
             _favoriteDisplayPage = -1;
         }
-        int pages = Math.Max(1, (_filteredFavorites.Length + FavoritesPerPage - 1) / FavoritesPerPage);
+        int pages = Math.Max(1, (_filteredFavorites.Length + _favoritesPerPage - 1) / _favoritesPerPage);
         _favoritePage = Math.Clamp(_favoritePage, 0, pages - 1);
         if (_favoriteDisplayPage != _favoritePage)
         {
             _favoriteDisplayPage = _favoritePage;
-            _favoriteProjects = _filteredFavorites.Skip(_favoritePage * FavoritesPerPage).Take(FavoritesPerPage)
+            _favoriteProjects = _filteredFavorites.Skip(_favoritePage * _favoritesPerPage).Take(_favoritesPerPage)
                 .Select(entry => new ResourceProject(entry.ProjectJson)).ToArray();
         }
         SetWarning(_favoriteError is null ? null : "无法读取或保存收藏，原文件已保留。点击搜索可重试。\n" + _favoriteError.Message);
@@ -434,16 +526,131 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             _favoriteError is not null && entries.Count == 0 ? "收藏暂时不可用。修复收藏文件后点击搜索重试。" :
             entries.Count == 0 ? "还没有收藏。点击资源项目旁的收藏按钮即可添加。" : "没有符合当前筛选条件的收藏。",
             "正在读取收藏", null);
-        UpdatePager(_favoritePage, !_readingFavorites && _favoritePage > 0, !_readingFavorites && _favoritePage + 1 < pages, pages > 1);
+        UpdatePager(_favoritePage, !_readingFavorites && _favoritePage > 0, !_readingFavorites && _favoritePage + 1 < pages, _filteredFavorites.Length > 0);
+        UpdateFavoriteActions();
         // A store reload can rebuild the result array without changing the current view's filters or page.
         Present(new(_favoriteFilter, _favoritePage, _favoriteProjects!,
             null, _favoriteFilter.GameVersion is null, _favoriteFilter.Loader == ModLoaders.None));
+    }
+
+    // Keep the first favorite of the current page in view when the page size changes.
+    private void ResizeFavorites(int size, bool present = true)
+    {
+        if (size <= 0 || size == _favoritesPerPage) return;
+        int first = _favoritePage * _favoritesPerPage;
+        _favoritesPerPage = size;
+        _favoritePage = first / size;
+        _favoriteDisplayPage = -1;
+        if (present) PresentFavorites();
     }
 
     private ResourceFavoriteFilter ReadFavoriteFilter() => new() {
         Category = _category, Name = _query.Text, GameVersion = GameVersion, Tag = Value(_tags, ""),
         Source = Value(_source, ResourcePlatforms.Any), Loader = _loaderField.Visibility == Visibility.Visible ? Value(_loader, ModLoaders.None) : ModLoaders.None
     };
+
+    // Each favorites category selects only its own type, so one batch never mixes resource kinds.
+    private bool IsSelectableFavorite(ResourceFavorite entry) => _category is not { } type || (entry.Types & type) != 0;
+
+    private void AddFavoriteActions()
+    {
+        var dock = new GlassSelectionDock { KeepSingleRow = true };
+        Button Command(string caption, RoutedEventHandler click)
+        {
+            var button = new Button { Content = caption };
+            button.Click += click;
+            return button;
+        }
+        _selectFavoritePage = Command("全选本页", (_, _) => {
+            foreach (var entry in SelectableFavoritesOnPage()) _selectedFavorites.Add(entry.Identity);
+            UpdateFavoriteActions();
+        });
+        _downloadFavorites = Command("批量下载", async (_, _) => await RunFavoriteBatchAsync(remove: false));
+        _removeFavorites = Command("移出收藏", async (_, _) => await RunFavoriteBatchAsync(remove: true));
+        // Like "取消选择" in instance resource management: drop the selection and let the dock leave.
+        _clearFavoriteSelection = Command("取消选择", (_, _) => ClearFavoriteSelection());
+        dock.AddCommand(_selectFavoritePage, ModBase.Logo.IconButtonCheck);
+        dock.AddCommand(_downloadFavorites, GlassSidebarIcons.Download);
+        dock.AddCommand(_removeFavorites, GlassSelectionDock.DeleteIcon, danger: true);
+        dock.AddCommand(_clearFavoriteSelection, GlassSelectionDock.CancelIcon, dismiss: true);
+        _favoriteDock = dock;
+    }
+
+    private void RefreshFavoriteDockTail()
+    {
+        if (_favoriteDock is { } dock && _favoriteDockTail is { } tail) tail.Height = dock.ScrollClearance(Scroll);
+    }
+
+    private IEnumerable<ResourceFavorite> SelectableFavoritesOnPage() =>
+        (_filteredFavorites ?? Array.Empty<ResourceFavorite>()).Skip(_favoritePage * _favoritesPerPage).Take(_favoritesPerPage).Where(IsSelectableFavorite);
+
+    private void ClearFavoriteSelection()
+    {
+        if (_favoriteBatchBusy || !SelectingFavorites) return;
+        _selectedFavorites.Clear();
+        UpdateFavoriteActions();
+    }
+
+    private void UpdateFavoriteActions()
+    {
+        if (_favoriteDock is not { } dock) return;
+        bool available = !_readingFavorites && !_favoriteBatchBusy;
+        var page = SelectableFavoritesOnPage();
+        int count = _selectedFavorites.Count;
+        dock.Status.Text = $"已选 {count} 项";
+        _selectFavoritePage!.IsEnabled = available && page.Any(entry => !_selectedFavorites.Contains(entry.Identity));
+        // Modpacks each install as a whole instance, so they can be removed together but not downloaded together.
+        bool downloadable = _category is { } type && FavoriteModBatch.CanBatchDownload(type);
+        _downloadFavorites!.Visibility = VisibilityFor(downloadable);
+        _downloadFavorites.IsEnabled = _removeFavorites!.IsEnabled = available && count > 0;
+        _clearFavoriteSelection!.IsEnabled = !_favoriteBatchBusy && count > 0;
+        // Keep the dock up while a batch runs, even if the store reload trims the selection underneath it.
+        dock.ShowSelection(count, CanAnimate && IsVisible, count > 0 || _favoriteBatchBusy);
+        RefreshFavoriteDockTail();
+        foreach (ProjectSlot slot in _displayedRows) SyncFavoriteSelection(slot);
+    }
+
+    private bool TrySelectIdentity(ResourceProject project, out ResourceFavoriteIdentity identity)
+    {
+        identity = default;
+        return (_category is not { } type || (project.Types & type) != 0) &&
+            ResourceFavoriteIdentity.TryCreate(project.Platform, project.Id, out identity);
+    }
+
+    private void SyncFavoriteSelection(ProjectSlot slot)
+    {
+        bool selectable = TrySelectIdentity(slot.Project, out var identity);
+        slot.SetSelection(selectable ? _selectedFavorites.Contains(identity) : null, _favoriteBatchBusy || _readingFavorites,
+            SelectingFavorites, _resources.Style("GlassPresentationRowSelector"), selected => ChooseFavorite(identity, selected));
+    }
+
+    private void ChooseFavorite(ResourceFavoriteIdentity identity, bool selected)
+    {
+        if (_favoriteBatchBusy || _readingFavorites) return;
+        if (selected) _selectedFavorites.Add(identity);
+        else _selectedFavorites.Remove(identity);
+        UpdateFavoriteActions();
+    }
+
+    private async Task RunFavoriteBatchAsync(bool remove)
+    {
+        if (_favoriteBatchBusy || _readingFavorites || _favorites is null) return;
+        var selected = _favorites.Where(entry => _selectedFavorites.Contains(entry.Identity)).ToArray();
+        if (selected.Length == 0) return;
+        _favoriteBatchBusy = true;
+        UpdateFavoriteActions();
+        try
+        {
+            if (remove) await FavoriteModBatch.RemoveAsync(selected, ResourceFavorites.Store);
+            else if (_category is { } type && FavoriteModBatch.CanBatchDownload(type))
+                await GlassFavoriteBatchView.RunAsync(selected, type, () => _window?.RefreshGlassLocalResources());
+        }
+        finally
+        {
+            _favoriteBatchBusy = false;
+            if (!_disposed) UpdateFavoriteActions();
+        }
+    }
 
     private void Present(Rows next)
     {
@@ -494,15 +701,21 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         }
         for (int index = common; index < next.Projects.Count; index++)
         {
-            var skeleton = new Path { Data = Placeholder, Stretch = Stretch.None, Opacity = .18,
-                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
-            skeleton.SetResourceReference(Shape.FillProperty, "GlassPresentationSecondary");
-            var slot = new ProjectSlot(next.Projects[index], skeleton);
+            var slot = new ProjectSlot(next.Projects[index], CreatePlaceholder());
             _displayedRows.Add(slot);
             _rows.Children.Add(slot);
+            if (_search is null) SyncFavoriteSelection(slot);
         }
         SyncNotes();
         ScheduleViewport();
+    }
+
+    private static Path CreatePlaceholder()
+    {
+        var placeholder = new Path { Data = Placeholder, Stretch = Stretch.None, Opacity = .18,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        placeholder.SetResourceReference(Shape.FillProperty, "GlassPresentationSecondary");
+        return placeholder;
     }
 
     private void ScheduleViewport()
@@ -544,7 +757,11 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
                 if (prepared >= 4 || prepared > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 3) return true;
                 var project = entry.Project;
                 var row = new GlassResourceProjectRow(project, _resources, displayed.ShowVersion, displayed.ShowLoader,
-                    () => OpenDetail(project, displayed.Request));
+                    () => {
+                        if (_search is null && SelectingFavorites && TrySelectIdentity(project, out var identity))
+                            ChooseFavorite(identity, !_selectedFavorites.Contains(identity));
+                        else OpenDetail(project, displayed.Request);
+                    });
                 entry.Realize(row);
                 if (visible) { row.LoadIcon(); entering.Add(entry); }
                 prepared++;
@@ -553,11 +770,6 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         }
         if (!Prepare(top, bottom, true) && !Prepare(top - margin, bottom + margin, false)) _viewportTimer.Stop();
         if (CanAnimate && entering.Count > 0) StaggeredEntrance.Play(entering);
-    }
-
-    private void OnNotesChanged(object? sender, EventArgs args)
-    {
-        if (!_disposed) SyncNotes();
     }
 
     // Update the note without moving its row to a different visual parent during an entrance.
@@ -790,8 +1002,8 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         Leave();
         _disposed = true;
         _search?.Dispose();
-        if (_notesToggle is not null) ResourceNotes.Changed -= OnNotesChanged;
         _rowMotion.Dispose();
         _filterMotion.Dispose();
+        _favoriteDock?.Dispose();
     }
 }

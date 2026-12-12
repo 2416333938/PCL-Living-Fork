@@ -32,6 +32,18 @@ internal static class GlassModalLifecycleChecks {
                 Text = "Rapid Optimization界", Content = "世界", Button1 = "确定", Button2 = "取消"
             }, () => { }, _ => { });
             var card = (GlassSurface)Native.Get(dialog, "_card")!;
+            if (!SystemParameters.HighContrast) {
+                dialog.RefreshPalette();
+                Color Fill(string key) => ((SolidColorBrush)dialog.FindResource(key)).Color;
+                var neutral = Fill("GlassPresentationDialogFill");
+                dialog.Resources["GlassPanelTintBrush"] = new SolidColorBrush(Colors.SeaGreen) { Opacity = .25 };
+                dialog.RefreshPalette();
+                var tinted = Fill("GlassPresentationDialogFill");
+                var field = Fill("GlassPresentationField");
+                Native.Check(tinted != neutral && tinted.A == neutral.A && tinted.G > tinted.R &&
+                    field.A is > 0 and < 255 && field.G > field.R && Fill("GlassPresentationPrimaryFill").A < 255,
+                    "The dialog or its controls did not pick up the panel tint over the shared frost.");
+            }
             Native.Check(card.Effect is null && card.MaterialEffect is DropShadowEffect && card.CacheMode is null && dialog.UseLayoutRounding &&
                 TextOptions.GetTextFormattingMode(dialog) == TextFormattingMode.Display,
                 "The dialog rasterizes its foreground with a card effect or lays out glyphs between device pixels.");
@@ -63,6 +75,11 @@ internal static class GlassModalLifecycleChecks {
             Text = ModMain.MyMsgBoxType.Text, Login = ModMain.MyMsgBoxType.Login
         };
         var messages = new MainMessageRuntime<ModMain.MyMsgBoxConverter, ModMain.MyMsgBoxType, PCL.Validate>(host);
+        int requests = 0;
+        host.RequestTick = () => requests++;
+        messages.Show("Queued notice");
+        Native.Check(requests == 1 && queue.Count == 1, "A non-blocking notice waited for the main timer.");
+        messages.Tick();
         int result = messages.Show("Fixture", button1: "取消", button2: "保存");
         Native.Check(result == 0 && queue.IsEmpty, "A missing presenter reported a selected button.");
         host.PresentDirectMessage = request => {
@@ -129,6 +146,8 @@ internal static class GlassModalLifecycleChecks {
             double companionBlur = double.NaN;
             Native.Property(type, "Companion").SetValue(effects, (Action<double, double>)((_, radius) => companionBlur = radius));
             object message = new(); Native.Call(type, "SetMessage", effects, message);
+            Native.Check(GlassMaterial.GetWallpaperSource(dialog) is null && background.Effect is BlurEffect,
+                "Opening an ordinary modal synchronously rasterized its frost source.");
             Native.Check(scrim.Visibility == Visibility.Visible && scrim.IsHitTestVisible && !background.IsHitTestVisible && !background.IsEnabled && dialog.IsHitTestVisible &&
                 System.Windows.Input.KeyboardNavigation.GetTabNavigation(dialog) == System.Windows.Input.KeyboardNavigationMode.Cycle &&
                 ReferenceEquals(root.InputHitTest(new Point(3, 90)), scrim), "The first modal frame left an outer resize grip clickable.");
@@ -154,17 +173,35 @@ internal static class GlassModalLifecycleChecks {
             var resized = (BitmapSource)GlassMaterial.GetWallpaperSource(dialog)!; DpiScale dpi = VisualTreeHelper.GetDpi(background);
             Native.Check(resized.PixelWidth == (int)Math.Ceiling(background.ActualWidth * dpi.DpiScaleX) && resized.PixelHeight == (int)Math.Ceiling(background.ActualHeight * dpi.DpiScaleY),
                 "Modal resize snapshot retained old bounds or ignored DPI.");
+            // Populate the production cache even when the fixture's transparency preference is off.
+            void CacheSnapshot(ImageSource source) {
+                Native.Call(cacheType, "GetOrCreate", null, background, source, Stretch.Fill, modalCard.BlurRadius);
+                Native.Check(HasCachedSnapshot(source), "The modal snapshot fixture did not populate the wallpaper cache.");
+            }
+            bool HasCachedSnapshot(ImageSource source) =>
+                (bool)Native.Method(cacheType, "TryGet").Invoke(null, [background, source, Stretch.Fill, modalCard.BlurRadius, null])!;
+            CacheSnapshot(resized);
             Native.Call(type, "SetMessage", effects, new object?[] { null });
             Native.Check(background.IsHitTestVisible && background.IsEnabled && !dialog.IsHitTestVisible && !scrim.IsHitTestVisible, "Logical close delayed input ownership.");
             Native.Call(type, "SetMessage", effects, new object());
             Native.Check(!background.IsHitTestVisible && dialog.IsHitTestVisible, "Reopening during close did not reverse input ownership.");
+            Native.Check(!HasCachedSnapshot(resized), "A replacement dialog retained the previous full-size snapshot in its wallpaper cache.");
             VisualAssetChecks.Drain();
+            var reopened = (BitmapSource)GlassMaterial.GetWallpaperSource(dialog)!;
+            CacheSnapshot(reopened);
             long buildsBeforeClose = (long)Native.Property(cacheType, "BuildCount").GetValue(null)!;
             Native.Call(type, "SetMessage", effects, new object?[] { null });
             VisualAssetChecks.Pump(() => background.Effect is null && scrim.Visibility == Visibility.Collapsed, "modal close fade endpoint");
             long buildsAfterClose = (long)Native.Property(cacheType, "BuildCount").GetValue(null)!;
             Native.Check(buildsAfterClose == buildsBeforeClose, $"Modal close spring triggered {buildsAfterClose - buildsBeforeClose} redundant wallpaper blur rebuilds.");
             Native.Check(GlassMaterial.GetWallpaperSource(dialog) is null, "Closed modal retained its focus snapshot.");
+            Native.Check(!HasCachedSnapshot(reopened), "Closing the modal retained its full-size snapshot in the wallpaper cache.");
+
+            Native.Call(type, "SetMessage", effects, new object());
+            var queued = (System.Windows.Threading.DispatcherOperation)Native.Get(effects, "_snapshotRefresh")!;
+            Native.Call(type, "SetMessage", effects, new object?[] { null });
+            Native.Check(queued.Status == System.Windows.Threading.DispatcherOperationStatus.Aborted,
+                "Closing an ordinary modal before its first paint kept the rasterization scheduled.");
 
             using var report = new GlassMessageDialog(new ModMain.MyMsgBoxConverter { Title = "Minecraft 出现错误", Text = "fixture", Button1 = "确定" }, () => { }, _ => { });
             Native.Call(type, "SetMessage", effects, report);

@@ -163,7 +163,7 @@ internal static class MmcGtnhAcceptance {
             var start = host.RunNewThread; host.RunNewThread = (work, title, priority) => { var thread = start(work, title, priority); networkWorkers.Add(thread); return thread; };
             var integer = host.IntegerSetting; host.IntegerSetting = key => key == "ToolDownloadThread" ? 4 : integer(key);
             object packHost = Native.Get(Native.Field(typeof(ModModpack), "Service").GetValue(null)!, "host")!;
-            Native.Set(packHost, "InstallGame", new Func<string, string, McComponents, List<ModLoader.LoaderBase>>((_, _, _) => throw new IOException("GTNH managed import fell back to ordinary install.")));
+            Native.Set(packHost, "InstallGame", new Func<string, string, McComponents, string, List<ModLoader.LoaderBase>>((_, _, _, _) => throw new IOException("GTNH managed import fell back to ordinary install.")));
             Native.Property(typeof(MmcInstances), "ServicesFactory").SetValue(null, new Func<ModpackMmcInstallRequest, MmcImportServices>(_ => new() {
                 Metadata = MmcDownloads.CreateMetadataStore(Path.Combine(cacheRoot, "metadata-cache")),
                 CacheRoots = new(Path.Combine(cacheGame, "libraries"), Path.Combine(cacheGame, "assets"), Path.Combine(cacheRoot, "source-cache"), Path.Combine(cacheGame, "versions")),

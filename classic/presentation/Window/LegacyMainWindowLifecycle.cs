@@ -20,12 +20,12 @@ namespace PCLLF.Presentation.Windowing;
 
 public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnimation>
     where TStack : class, ILegacyMainPageStack, new() where TInstance : class where TAnimation : struct {
-    private const string ForkReleaseHighlights = "- 新旧界面新增设置分类，现代工作台的实例资源列表更紧凑\r\n- 降低下载内存开销，修复部分 MMC 整合包的 Java 启动问题\r\n- 修复新闻主页手动刷新时的跨线程错误\r\n- Windows x64 正式版需 .NET 10 Desktop Runtime";
+    private const string ForkReleaseHighlights = "- 新旧界面新增独立游戏日志窗口，可筛选、复制日志并查看游戏资源占用\r\n- 收藏支持多选和批量下载，安装前检查与现有模组的兼容性\r\n- 改善大型投影预览、实例启动和新旧界面间的数据同步\r\n- Windows x64 正式版需 .NET 10 Desktop Runtime";
     // The updater shares the completion of the session's one automatic release notice.
     private TaskCompletionSource<bool>? automaticUpdateLog;
     private volatile bool isStarting;
     public bool IsStarting => isStarting;
-    public bool ShouldAutoShowUpdateLog() => LegacyUpdateLogPrompt.ShouldShow(host.ReadString, host.UpdateLogIdentity());
+    public bool ShouldAutoShowUpdateLog() => !host.IsUpdateLogSuppressed();
     public Task ShowAutomaticUpdateLog() {
         if (Volatile.Read(ref automaticUpdateLog) is { } pending) return pending.Task;
         if (!ShouldAutoShowUpdateLog()) return Task.CompletedTask;
@@ -78,7 +78,7 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
         host.WriteStartTick(host.Clock()); host.WriteHandle(new WindowInteropHelper(Window).Handle);
         if (host.ReadInteger("UiBackgroundMode") == 1) UpdateBackgroundAndTitleBar();
         host.RefreshHidden(); host.RefreshBackground(false, true);
-        host.RefreshMusic(false, true);
+        if (!switching) host.RefreshMusic(false, true);
         view.ExtraDownload().SetShowCheck(DownloadShowCheck); view.ExtraBack().SetShowCheck(BackShowCheck); view.ExtraApril().SetShowCheck(AprilShowCheck); view.ExtraShutdown().SetShowCheck(ShutdownShowCheck); view.ExtraApril().ShowRefresh();
         WindowResizer resizer = host.CreateResizer(Window);
         resizer.addResizerDown(view.Resizer(0)); resizer.addResizerLeft(view.Resizer(1)); resizer.addResizerLeftDown(view.Resizer(2)); resizer.addResizerLeftUp(view.Resizer(3));
@@ -104,7 +104,6 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
         try { Window.Height = host.ReadInteger("WindowHeight"); Window.Width = host.ReadInteger("WindowWidth"); }
         catch (Exception ex) { Logger.Error(ex, "读取窗口默认大小失败", LogBehavior.Toast); Window.Height = Window.MinHeight + 100; Window.Width = Window.MinWidth + 100; }
         Window.Topmost = false;
-        if (host.HasStartWindow()) host.CloseStartWindow(new TimeSpan(0, 0, 0, 0, Conversions.ToInteger(400 / Animations.Speed())));
         Window.Top = (host.PixelToWpf(host.WorkingAreaHeight()) - Window.Height) / 2; Window.Left = (host.PixelToWpf(host.WorkingAreaWidth()) - Window.Width) / 2;
         host.WriteSizeSaveable(true); ShowWindowToTop();
         HwndSource source = (HwndSource)PresentationSource.FromVisual(Window); source.AddHook(host.WindowHook);

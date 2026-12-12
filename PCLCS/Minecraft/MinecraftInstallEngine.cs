@@ -51,7 +51,8 @@ public sealed partial class MinecraftInstallEngine<TLoader, TNetFile, TInstance,
         host.Loaders.Start(loader, input); host.Loaders.AddTaskbar<TInput>(loader);
         host.RefreshDownload(); host.RibbleDownload();
     }
-    public List<TLoader> McDownloadClientLoader(string id, string? jsonUrl, string versionFolder) {
+    public List<TLoader> McDownloadClientLoader(string id, string? jsonUrl, string versionFolder, string? minecraftFolder = null) {
+        minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? host.MinecraftFolder());
         string instanceName = PathUtils.GetLastPart(versionFolder);
         List<TLoader> loaders = new();
         TInstance? newInstance = null;
@@ -62,19 +63,19 @@ public sealed partial class MinecraftInstallEngine<TLoader, TNetFile, TInstance,
         loaders.Add(Download(McDownloadClientJsonName, new() { File(host.LauncherUrls(jsonUrl ?? ""), versionFolder + instanceName + ".json", new MinecraftDownloadCheck { IsJson = true }) }, 3));
         loaders.Add(Task<string, string>("读取 json 文件", _ => { newInstance = host.NewInstance(versionFolder); newInstance.Load(); }, 0, false));
         List<TLoader> libraries = new() {
-            Task<string, List<TNetFile>>("分析原版支持库文件（副加载器）", task => { Logger.Info("开始分析原版支持库文件：" + versionFolder); task.Output = host.LibraryFiles(newInstance!); }, 1, false),
+            Task<string, List<TNetFile>>("分析原版支持库文件（副加载器）", task => { Logger.Info("开始分析原版支持库文件：" + versionFolder); task.Output = host.LibraryFiles(newInstance!, minecraftFolder); }, 1, false),
             Download("下载原版支持库文件（副加载器）", new(), 13, false)
         };
         loaders.Add(Combo<string>(McDownloadClientLibName, libraries, 14, block: false));
         List<TLoader> assets = new() {
             Task<string, List<TNetFile>>("分析资源文件索引地址（副加载器）", task => {
-                try { TNetFile? index = host.AssetIndex(newInstance!); task.Output = index is null ? new() : new() { index }; }
+                try { TNetFile? index = host.AssetIndex(newInstance!, minecraftFolder); task.Output = index is null ? new() : new() { index }; }
                 catch (Exception error) { throw new Exception("分析资源文件索引地址失败", error); }
                 try { JObject json = (JObject)FileUtils.ReadAsJson(versionFolder + instanceName + ".json")!; json["clientVersion"] = id; FileUtils.Write(versionFolder + instanceName + ".json", json.ToString()); }
                 catch (Exception error) { throw new Exception("添加客户端版本失败", error); }
             }, 1, false),
             Download("下载资源文件索引（副加载器）", new(), 3, false),
-            Task<string, List<TNetFile>>("分析所需资源文件（副加载器）", task => task.Output = host.AssetFiles(newInstance!, true, task.Native), 0.01, false),
+            Task<string, List<TNetFile>>("分析所需资源文件（副加载器）", task => task.Output = host.AssetFiles(newInstance!, true, task.Native, minecraftFolder), 0.01, false),
             Download("下载资源文件（副加载器）", new(), 14, false)
         };
         loaders.Add(Combo<string>("下载原版资源文件", assets, 18, block: false));

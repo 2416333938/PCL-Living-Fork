@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
+using System.Text.Json;
 using MeloongCore;
 using MeloongCore.Extensions;
 using Microsoft.VisualBasic;
@@ -33,46 +35,53 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
         throw new Exception("该版本不存在资源文件索引信息");
     }
 
-    public string McAssetsGetIndexName(TInstance instance) {
+    public string McAssetsGetIndexName(TInstance instance, string? minecraftFolder = null) {
         try {
             while (true) {
                 if (instance.JsonObject["assetIndex"] != null && instance.JsonObject["assetIndex"]!["id"] != null)
                     return instance.JsonObject["assetIndex"]!["id"]!.ToString();
                 if (instance.JsonObject["assets"] != null) return instance.JsonObject["assets"]!.ToString();
                 if (string.IsNullOrEmpty(instance.InheritName)) break;
-                instance = host.Instance.CreateInstance(McFolderSelected + "versions\\" + instance.InheritName);
+                instance = host.Instance.CreateInstance(Path.Combine(minecraftFolder ?? McFolderSelected, "versions", instance.InheritName));
             }
         } catch (Exception ex) { Logger.Warn(ex, "获取资源文件索引名失败"); }
         return "legacy";
     }
 
-    private struct McAssetsToken {
-        public string LocalPath;
-        public string SourcePath;
-        public long Size;
-        public string Hash;
-        public override readonly string ToString() => StringUtils.FormatByteSize(Size) + " | " + LocalPath;
-    }
-    private List<McAssetsToken> McAssetsListGet(TInstance instance) {
-        string indexName = McAssetsGetIndexName(instance);
+    private readonly record struct McAssetsToken(string Hash, long Size, string? MappedPath);
+
+    private static JsonDocument ReadAssetIndex(string path) {
+        string text = FileUtils.ReadAsString(path);
         try {
-            if (!FileUtils.Exists($"{McFolderSelected}assets\\indexes\\{indexName}.json"))
-                throw new FileNotFoundException("未找到 Asset Index", McFolderSelected + "assets\\indexes\\" + indexName + ".json");
-            List<McAssetsToken> result = [];
-            JObject json = (JObject)FileUtils.ReadAsJson($"{McFolderSelected}assets\\indexes\\{indexName}.json")!;
-            foreach (JProperty file in json["objects"]!.Children()) {
-                string localPath;
-                if (json["map_to_resources"] != null && json["map_to_resources"]!.ToObject<bool>()) {
-                    localPath = $"{instance.PathIndie}resources\\{file.Name}";
-                } else if (json["virtual"] != null && json["virtual"]!.ToObject<bool>()) {
-                    localPath = $"{McFolderSelected}assets\\virtual\\legacy\\{file.Name}";
-                } else {
-                    localPath = $"{McFolderSelected}assets\\objects\\{Strings.Left(file.Value["hash"]!.ToString(), 2)}\\{file.Value["hash"]}";
-                }
-                result.Add(new McAssetsToken {
-                    LocalPath = localPath.Replace("/", "\\"), SourcePath = file.Name,
-                    Hash = file.Value["hash"]!.ToString(), Size = Conversions.ToLong(file.Value["size"]!.ToString())
-                });
+            return JsonDocument.Parse(text, new JsonDocumentOptions {
+                AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip
+            });
+        } catch (System.Text.Json.JsonException) {
+            // Preserve older indexes using Newtonsoft's more permissive syntax.
+            return JsonDocument.Parse(text.DeserializeJson<JObject>()!.ToString(Newtonsoft.Json.Formatting.None));
+        }
+    }
+
+    private List<McAssetsToken> McAssetsListGet(TInstance instance, string minecraftFolder) {
+        string indexName = McAssetsGetIndexName(instance, minecraftFolder);
+        try {
+            string indexPath = Path.Combine(minecraftFolder, "assets", "indexes") + "\\" + indexName + ".json";
+            if (!FileUtils.Exists(indexPath)) throw new FileNotFoundException("未找到 Asset Index", indexPath);
+            using var document = ReadAssetIndex(indexPath);
+            JsonElement json = document.RootElement;
+            bool Flag(string key) => json.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null &&
+                Conversions.ToBoolean(value.ToString());
+            string? mappedRoot = Flag("map_to_resources") ? Path.Combine(instance.ResolveGameDirectory(minecraftFolder), "resources")
+                : Flag("virtual") ? Path.Combine(minecraftFolder, "assets", "virtual", "legacy") : null;
+            JsonElement objects = json.GetProperty("objects");
+            var result = new List<McAssetsToken>(objects.GetPropertyCount());
+            foreach (var file in objects.EnumerateObject()) {
+                string hash = file.Value.GetProperty("hash").ToString();
+                var size = file.Value.GetProperty("size");
+                long length = size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out long bytes)
+                    ? bytes : Conversions.ToLong(size.ToString());
+                string? mapped = mappedRoot is null ? null : (mappedRoot + "\\" + file.Name).Replace('/', '\\');
+                result.Add(new(hash, length, mapped));
             }
             return result;
         } catch (Exception ex) {
@@ -81,24 +90,66 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
         }
     }
 
-    public List<TNetFile> McAssetsFixList(TInstance instance, bool checkHash, Action<double>? progressFeed = null) {
-        if (checkHash) return McAssetsListGet(instance).Select(token => host.CreateNetFile(
-            host.AssetSources($"https://resources.download.minecraft.net/{Strings.Left(token.Hash, 2)}/{token.Hash}"), token.LocalPath,
-            new FileChecker { ActualSize = token.Size == 0 ? -1 : token.Size, Hash = token.Hash })).ToList();
+    public List<TNetFile> McAssetsFixList(TInstance instance, bool checkHash, Action<double>? progressFeed = null, string? minecraftFolder = null) {
+        minecraftFolder ??= McFolderSelected;
+        string root = Path.Combine(minecraftFolder, "assets", "objects").Replace('/', '\\');
+        string LocalPath(McAssetsToken asset) => asset.MappedPath ?? root + "\\" + Strings.Left(asset.Hash, 2) + "\\" + asset.Hash;
+        TNetFile Download(McAssetsToken asset, string path) => host.CreateNetFile(
+            host.AssetSources($"https://resources.download.minecraft.net/{Strings.Left(asset.Hash, 2)}/{asset.Hash}"), path,
+            new FileChecker { ActualSize = asset.Size == 0 ? -1 : asset.Size, Hash = asset.Hash });
+        if (checkHash) return McAssetsListGet(instance, minecraftFolder).Select(asset => Download(asset, LocalPath(asset))).ToList();
         List<TNetFile> result = [];
         try {
-            List<McAssetsToken> assetsList = McAssetsListGet(instance);
+            List<McAssetsToken> assetsList = McAssetsListGet(instance, minecraftFolder);
             progressFeed?.Invoke(0.04);
+            var sizes = ReadObjectSizes(root, assetsList);
+            int interval = Math.Max(1, (assetsList.Count + 63) / 64);
             for (int i = 0; i < assetsList.Count; i++) {
                 McAssetsToken token = assetsList[i];
-                progressFeed?.Invoke(0.05 + 0.94 * i / assetsList.Count);
-                FileInfo file = FileUtils.GetInfo(token.LocalPath);
+                if (i % interval == 0) progressFeed?.Invoke(0.05 + 0.94 * i / assetsList.Count);
+                if (sizes is not null && sizes.TryGetValue(token.Hash, out long length) && length >= 0 &&
+                    (token.Size == 0 || token.Size == length)) continue;
+                string path = LocalPath(token);
+                FileInfo file = FileUtils.GetInfo(path);
                 if (file.Exists && (token.Size == 0 || token.Size == file.Length)) continue;
-                result.Add(host.CreateNetFile(host.AssetSources($"https://resources.download.minecraft.net/{Strings.Left(token.Hash, 2)}/{token.Hash}"),
-                    token.LocalPath, new FileChecker { ActualSize = token.Size == 0 ? -1 : token.Size, Hash = token.Hash }));
+                result.Add(Download(token, path));
             }
         } catch (Exception ex) { Logger.Warn(ex, "获取版本缺失的资源文件下载列表失败"); }
         progressFeed?.Invoke(0.99);
         return result;
+    }
+
+    // Directory enumeration already returns file sizes on Windows. Use that information
+    // for this scan only. Uncertain or missing entries still take the exact-path check.
+    private static Dictionary<string, long>? ReadObjectSizes(string root, List<McAssetsToken> assets) {
+        if (!OperatingSystem.IsWindows() || assets.Count < 512 || assets[0].MappedPath is not null) return null;
+        var groups = new Dictionary<string, int>(256, StringComparer.Ordinal);
+        var sizes = new Dictionary<string, long>(assets.Count, StringComparer.Ordinal);
+        foreach (var asset in assets) {
+            if (asset.Hash.Length != 40 || !Uri.IsHexDigit(asset.Hash[0]) || !Uri.IsHexDigit(asset.Hash[1])) continue;
+            if (!sizes.TryAdd(asset.Hash, -1)) continue;
+            string prefix = asset.Hash[..2];
+            groups[prefix] = groups.GetValueOrDefault(prefix) + 1;
+        }
+        var options = new EnumerationOptions {
+            IgnoreInaccessible = false, AttributesToSkip = FileAttributes.Directory | FileAttributes.ReparsePoint
+        };
+        foreach (var (prefix, count) in groups) {
+            if (count < 4) continue;
+            try {
+                string folder = PathUtils.ForApi(Path.Combine(root, prefix));
+                var files = new FileSystemEnumerable<(string Name, long Size)>(folder,
+                    static (ref FileSystemEntry entry) => (entry.FileName.ToString(), entry.Length), options);
+                int inspected = 0;
+                foreach (var file in files) {
+                    if (++inspected > count * 4 + 64) break;
+                    if (file.Name.StartsWith(prefix, StringComparison.Ordinal) && sizes.ContainsKey(file.Name))
+                        sizes[file.Name] = file.Size;
+                }
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                // Fall through to FileInfo for the remainder of this bucket.
+            }
+        }
+        return sizes;
     }
 }

@@ -190,9 +190,14 @@ namespace PCL
         {
             global::PCL.ModpackUpdate.Engine.Recover(VersionFolder, GameRoot);
         }
-        internal static void RecordInstalled(global::System.String ArchivePath, global::System.String VersionFolder, global::Newtonsoft.Json.Linq.JObject Source = null)
+        internal static void RecordInstalled(string archivePath, string versionFolder, JObject source = null)
         {
-            global::PCL.ModpackUpdate.Engine.RecordInstalled(ArchivePath, VersionFolder, Source);
+            Engine.RecordInstalled(archivePath, versionFolder, source);
+        }
+
+        internal static void RecordInstalledAt(string archivePath, string versionFolder, JObject source, string minecraftFolder)
+        {
+            Engine.RecordInstalled(archivePath, versionFolder, source, () => new ModMinecraft.McInstance(versionFolder).ResolveGameDirectory(minecraftFolder));
         }
     }
 }

@@ -22,18 +22,20 @@ namespace PCL;
 /// offset outline echo, popping when the whole percent changes). While loading, translucent water rises from the
 /// bottom-right corner towards the top-left with the progress; its surface is a row of round bubbles, bobbing and
 /// drifting, in two layers. Under the surface the water deepens towards the corner, faint light lines ripple
-/// parallel to the surface, and small bubbles rise from the depths and vanish at the surface.
+/// parallel to the surface, and small firework rockets streak up from the depths towards the top-left, trailing sparks.
 /// It follows the workbench's loading flow: folders 25 %, the instance selection 50 % and the window 25 %; the
 /// release notes and the latest release are fetched meanwhile (<see cref="GlassStartupPreload"/>); the figure rises
 /// at a steady pace but never above the real progress, and the splash stays at least 2.2 s and at most 10 s. Once
-/// loaded, the logo swells into depth while bubbles burst out from the centre one ring after another and open the
-/// poster onto the interface; only then do the release notes and the update prompt open. Message boxes (the user
-/// agreement) stay above it.
+/// loaded, the rockets in flight burst into fireworks with a volley of others over the poster, the logo swells into
+/// depth, and bubbles burst out from the centre one ring after another and open the poster onto the interface; only
+/// then do the release notes and the update prompt open. Message boxes (the user agreement) stay above it.
 /// </summary>
 internal sealed class ClassicStartupSplash
 {
     private const double MinSeconds = 2.2, MaxSeconds = 10, FillSeconds = 1.6, FillDelay = .45, FrameCap = 1 / 40d;
     private const double RevealSpread = .6, RevealGrow = .46;
+    // The fireworks burst first; the poster starts opening this much later.
+    private const double BurstLead = .3;
     private static readonly Typeface PosterTypeface = new(new FontFamily("Segoe UI Variable Display, Bahnschrift, Segoe UI"),
         FontStyles.Normal, FontWeights.Bold, FontStretches.SemiCondensed);
     private static readonly FontFamily TextFont = new("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
@@ -49,15 +51,33 @@ internal sealed class ClassicStartupSplash
     private readonly Surface _back = new(), _front = new();
     private double _level; // the water level drawn, easing after the loading figure
     private readonly Path[] _ripples = { new() { IsHitTestVisible = false }, new() { IsHitTestVisible = false }, new() { IsHitTestVisible = false } };
-    private readonly Path _fizz = new() { IsHitTestVisible = false, StrokeThickness = 1 };
-    private readonly Fizz[] _fizzes = new Fizz[16];
+    private readonly Path _rockets = new() { IsHitTestVisible = false };
+    private readonly Rocket[] _rocketItems = new Rocket[10];
+    // Sparks of the bursts: fresh and fading, each in the poster's ink and in the theme colour.
+    private readonly Path[] _sparkPaths = new Path[4];
+    private readonly List<Spark> _sparks = new();
+    private readonly List<(double At, double X, double Y, double Power)> _pendingBursts = new();
     private readonly LinearGradientBrush _depth = new() { MappingMode = BrushMappingMode.Absolute };
 
-    // A small bubble rising through the water towards the surface.
-    private sealed class Fizz
+    // A small firework rocket streaking through the water towards the top-left.
+    private sealed class Rocket
     {
-        public double X, Y, Radius, Speed, Sway, Phase, Age;
+        public double X, Y, Size, Speed, Sway, Phase, Age;
         public bool Live;
+
+        // Where it is `age` seconds after its start, flying along (dx, dy) and swaying across it (nx, ny).
+        public Point At(double age, double dx, double dy, double nx, double ny)
+        {
+            double sway = Sway * Math.Sin(Phase + age * 3.1);
+            return new Point(X + dx * Speed * age + nx * sway, Y + dy * Speed * age + ny * sway);
+        }
+    }
+
+    // One spark of a burst, slowing in the air and falling.
+    private sealed class Spark
+    {
+        public double X, Y, Vx, Vy, Age, Life;
+        public bool Accent;
     }
     private readonly Path _foam = new() { IsHitTestVisible = false, StrokeThickness = 1.4 };
     private readonly StackPanel _heading = new() { Margin = new Thickness(0, 0, 0, 36), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -149,9 +169,14 @@ internal sealed class ClassicStartupSplash
         _depth.GradientStops.Add(new GradientStop(Color.FromArgb(255, _ink.R, _ink.G, _ink.B), 1));
         _waterFront.Fill = _depth;
         foreach (Path ripple in _ripples) { ripple.Stroke = ink; ripple.StrokeThickness = 1.2; }
-        _fizz.Stroke = ink;
-        _fizz.Opacity = _dark ? .34 : .26;
-        for (int index = 0; index < _fizzes.Length; index++) _fizzes[index] = new Fizz();
+        _rockets.Fill = ink;
+        _rockets.Opacity = _dark ? .62 : .5;
+        for (int index = 0; index < _rocketItems.Length; index++) _rocketItems[index] = new Rocket();
+        // The bursts take the theme colour as well as the ink, sparingly.
+        Brush accent = window.TryFindResource("ColorBrush3") is SolidColorBrush theme ? Frozen(new SolidColorBrush(theme.Color)) : ink;
+        for (int index = 0; index < _sparkPaths.Length; index++)
+            _sparkPaths[index] = new Path { IsHitTestVisible = false, StrokeThickness = 1.9, StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round, Stroke = index % 2 == 0 ? ink : accent, Opacity = index < 2 ? .9 : .42 };
         _waterBack.Opacity = _dark ? .055 : .04;
         _waterFront.Opacity = _dark ? .12 : .085;
         Shape(_back, 18, 1.3, -9, .055, 1.15);
@@ -159,7 +184,8 @@ internal sealed class ClassicStartupSplash
         _root.Children.Add(_waterBack);
         _root.Children.Add(_waterFront);
         foreach (Path ripple in _ripples) _root.Children.Add(ripple);
-        _root.Children.Add(_fizz);
+        _root.Children.Add(_rockets);
+        foreach (Path sparks in _sparkPaths) _root.Children.Add(sparks);
         _root.Children.Add(_foam);
         _root.Children.Add(_heading);
         _root.Children.Add(_figure);
@@ -192,6 +218,7 @@ internal sealed class ClassicStartupSplash
         if (_exitAt < 0) UpdateLoading(now);
         double exit = _exitAt < 0 ? 0 : _time - _exitAt;
         UpdateWater(step, width, height, exit);
+        UpdateFireworks(step, width, height);
         UpdateContent(exit);
         if (_exitAt >= 0 && !UpdateReveal(width, height, exit)) Finish();
     }
@@ -219,6 +246,7 @@ internal sealed class ClassicStartupSplash
     private void BeginExit()
     {
         _exitAt = _time;
+        ScheduleFinale(_root.ActualWidth, _root.ActualHeight);
         SetFigure(1);
         _root.IsHitTestVisible = false;
         Logger.Info($"经典界面启动动画结束（{_time:0.00} s）");
@@ -359,49 +387,136 @@ internal sealed class ClassicStartupSplash
             ripple.Data = geometry;
         }
 
-        // Small bubbles: born somewhere deep in the water, they rise towards the top-left with a sway and vanish
-        // just under the surface; fewer while the water is still a small pool.
+        // Rockets: born somewhere deep in the water, they streak towards the top-left with a slight sway, trailing a
+        // line of shrinking sparks, and go out just under the surface; fewer while the water is still a small pool.
+        // None start once the splash is leaving: those in flight burst then (ScheduleFinale).
         double deep = reach - bubble * 1.4;
-        var fizz = new StreamGeometry();
-        using (StreamGeometryContext context = fizz.Open())
+        var rockets = new StreamGeometry();
+        using (StreamGeometryContext context = rockets.Open())
         {
-            for (int index = 0; index < _fizzes.Length; index++)
+            for (int index = 0; index < _rocketItems.Length; index++)
             {
-                Fizz item = _fizzes[index];
-                if (!item.Live && deep > bubble * 2 && index < 4 + _fizzes.Length * Math.Clamp(reach / diagonal, 0, 1)) Respawn(item, width, height, diagonal, deep);
+                Rocket item = _rocketItems[index];
+                if (!item.Live && _exitAt < 0 && deep > bubble * 2 && index < 3 + _rocketItems.Length * Math.Clamp(reach / diagonal, 0, 1))
+                    Respawn(item, width, height, diagonal, deep);
                 if (!item.Live) continue;
                 item.Age += step;
-                double sway = item.Sway * Math.Sin(item.Phase + item.Age * 2.2);
-                item.X += dx * item.Speed * step;
-                item.Y += dy * item.Speed * step;
-                double x = item.X + nx * sway, y = item.Y + ny * sway;
-                double depthFromCorner = ((width - x) * width + (height - y) * height) / diagonal;
-                if (depthFromCorner > deep || x < -8 || y < -8) { item.Live = false; continue; }
-                double radius = item.Radius * Math.Min(1, item.Age / .35);
-                context.BeginFigure(new Point(x + radius, y), false, true);
-                context.ArcTo(new Point(x - radius, y), new Size(radius, radius), 0, false, SweepDirection.Clockwise, true, false);
-                context.ArcTo(new Point(x + radius, y), new Size(radius, radius), 0, false, SweepDirection.Clockwise, true, false);
+                Point head = item.At(item.Age, dx, dy, nx, ny);
+                double depthFromCorner = ((width - head.X) * width + (height - head.Y) * height) / diagonal;
+                if (depthFromCorner > deep || head.X < -8 || head.Y < -8) { item.Live = false; continue; }
+                double grow = Math.Min(1, item.Age / .25);
+                Dot(context, head, item.Size * grow);
+                for (int spark = 1; spark <= 7; spark++)
+                {
+                    double back = item.Age - spark * .03;
+                    if (back < 0) break;
+                    Dot(context, item.At(back, dx, dy, nx, ny), item.Size * grow * .8 * (1 - spark / 8d));
+                }
             }
         }
-        fizz.Freeze();
-        _fizz.Data = fizz;
+        rockets.Freeze();
+        _rockets.Data = rockets;
     }
 
-    private void Respawn(Fizz item, double width, double height, double diagonal, double deep)
+    private static void Dot(StreamGeometryContext context, Point centre, double radius)
+    {
+        if (radius < .2) return;
+        context.BeginFigure(new Point(centre.X + radius, centre.Y), true, true);
+        context.ArcTo(new Point(centre.X - radius, centre.Y), new Size(radius, radius), 0, false, SweepDirection.Clockwise, false, false);
+        context.ArcTo(new Point(centre.X + radius, centre.Y), new Size(radius, radius), 0, false, SweepDirection.Clockwise, false, false);
+    }
+
+    private void Respawn(Rocket item, double width, double height, double diagonal, double deep)
     {
         for (int attempt = 0; attempt < 8; attempt++)
         {
-            double x = width * (.35 + .65 * _random.NextDouble()), y = height * (.3 + .7 * _random.NextDouble());
+            double x = width * (.4 + .6 * _random.NextDouble()), y = height * (.35 + .65 * _random.NextDouble());
             double depthFromCorner = ((width - x) * width + (height - y) * height) / diagonal;
             if (depthFromCorner > deep * .8) continue; // well under the surface
             item.X = x; item.Y = y;
-            item.Radius = 1.6 + 3.6 * Math.Pow(_random.NextDouble(), 1.5);
-            item.Speed = 28 + 46 * _random.NextDouble();
-            item.Sway = 2 + 5 * _random.NextDouble();
+            item.Size = 1.7 + 1.3 * _random.NextDouble();
+            item.Speed = 95 + 85 * _random.NextDouble();
+            item.Sway = 1.5 + 3 * _random.NextDouble();
             item.Phase = _random.NextDouble() * Math.PI * 2;
             item.Age = 0;
             item.Live = true;
             return;
+        }
+    }
+
+    // ---------- Fireworks ----------
+
+    // Leaving: every rocket in flight bursts where it is, and a volley of others bursts over the poster one after
+    // another, before the poster opens.
+    private void ScheduleFinale(double width, double height)
+    {
+        if (width <= 0 || height <= 0) return;
+        double diagonal = Math.Sqrt(width * width + height * height);
+        double dx = -width / diagonal, dy = -height / diagonal, nx = -dy, ny = dx;
+        foreach (Rocket item in _rocketItems)
+        {
+            if (!item.Live) continue;
+            item.Live = false;
+            Point head = item.At(item.Age, dx, dy, nx, ny);
+            _pendingBursts.Add((_time + .02 * _random.NextDouble(), head.X, head.Y, .75 + .2 * _random.NextDouble()));
+        }
+        for (int index = 0; index < 5; index++)
+            _pendingBursts.Add((_time + .05 + index * .07 + .04 * _random.NextDouble(),
+                width * (.12 + .76 * _random.NextDouble()), height * (.1 + .6 * _random.NextDouble()), 1 + .35 * _random.NextDouble()));
+    }
+
+    // One burst: sparks thrown out evenly all round, a few of them in the theme colour.
+    private void Burst(double x, double y, double power, double scale)
+    {
+        int count = (int)(26 * power) + _random.Next(6);
+        double speed = (175 + 90 * _random.NextDouble()) * scale * power;
+        double turn = _random.NextDouble() * Math.PI * 2;
+        for (int index = 0; index < count; index++)
+        {
+            double angle = turn + Math.PI * 2 * index / count + (_random.NextDouble() - .5) * .18;
+            double velocity = speed * (.55 + .45 * _random.NextDouble());
+            _sparks.Add(new Spark {
+                X = x, Y = y, Vx = Math.Cos(angle) * velocity, Vy = Math.Sin(angle) * velocity - 30 * scale,
+                Life = .7 + .5 * _random.NextDouble(), Accent = _random.NextDouble() < .3 });
+        }
+    }
+
+    // Sparks fly out, slow in the air, fall, and shorten as they fade: fresh ones bright, fading ones dim.
+    private void UpdateFireworks(double step, double width, double height)
+    {
+        if (_pendingBursts.Count == 0 && _sparks.Count == 0) return;
+        double scale = Math.Clamp(Math.Min(width, height) / 720, .7, 1.5);
+        for (int index = _pendingBursts.Count - 1; index >= 0; index--)
+        {
+            if (_pendingBursts[index].At > _time) continue;
+            (_, double x, double y, double power) = _pendingBursts[index];
+            _pendingBursts.RemoveAt(index);
+            Burst(x, y, power, scale);
+        }
+        var geometries = new StreamGeometry[_sparkPaths.Length];
+        var contexts = new StreamGeometryContext[_sparkPaths.Length];
+        for (int index = 0; index < geometries.Length; index++) contexts[index] = (geometries[index] = new StreamGeometry()).Open();
+        double drag = Math.Exp(-2.4 * step);
+        for (int index = _sparks.Count - 1; index >= 0; index--)
+        {
+            Spark spark = _sparks[index];
+            spark.Age += step;
+            if (spark.Age >= spark.Life) { _sparks.RemoveAt(index); continue; }
+            spark.Vx *= drag;
+            spark.Vy = spark.Vy * drag + 210 * scale * step;
+            spark.X += spark.Vx * step;
+            spark.Y += spark.Vy * step;
+            double fade = 1 - spark.Age / spark.Life;
+            double streak = .055 * fade;
+            StreamGeometryContext context = contexts[(fade > .45 ? 0 : 2) + (spark.Accent ? 1 : 0)];
+            context.BeginFigure(new Point(spark.X - spark.Vx * streak, spark.Y - spark.Vy * streak), false, false);
+            context.LineTo(new Point(spark.X, spark.Y), true, false);
+        }
+        for (int index = 0; index < geometries.Length; index++)
+        {
+            contexts[index].Close();
+            geometries[index].Freeze();
+            _sparkPaths[index].Data = geometries[index];
         }
     }
 
@@ -480,7 +595,7 @@ internal sealed class ClassicStartupSplash
             ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, width, height),
             ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, width, height) };
         _foam.Data = foam;
-        _foam.Opacity = .32 * (1 - Segment(exit, RevealSpread, RevealSpread + RevealGrow));
+        _foam.Opacity = .32 * (1 - Segment(exit, BurstLead + RevealSpread, BurstLead + RevealSpread + RevealGrow));
         return true;
     }
 
@@ -497,10 +612,10 @@ internal sealed class ClassicStartupSplash
             double cx = x + (_random.NextDouble() - .5) * spacing * .45;
             double cy = y + (_random.NextDouble() - .5) * spacing * .45;
             double along = Math.Clamp(Math.Sqrt((cx - width / 2) * (cx - width / 2) + (cy - height / 2) * (cy - height / 2)) / reach, 0, 1);
-            cells.Add(new Cell(cx, cy, .1 + RevealSpread * along + .05 * _random.NextDouble(), spacing * (.86 + .3 * _random.NextDouble())));
+            cells.Add(new Cell(cx, cy, BurstLead + .1 + RevealSpread * along + .05 * _random.NextDouble(), spacing * (.86 + .3 * _random.NextDouble())));
         }
         // The first, largest bubble breaks out of the centre, behind the swelling logo.
-        cells.Add(new Cell(width / 2, height / 2, .04, spacing * 1.6));
+        cells.Add(new Cell(width / 2, height / 2, BurstLead + .04, spacing * 1.6));
         return cells;
     }
 

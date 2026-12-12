@@ -82,13 +82,15 @@ pwsh -NoProfile -File scripts/Build-Release.ps1 -Slim -OfficialRelease -Configur
 
 ## 主分支 CI 门禁
 
-`main` 的代码、项目、构建脚本、工作流或未知路径变更执行产品合并检查、迁移及 WPF 验证。产品检查编译 Debug 和 Release 主程序。Release 还验证资源、凭据、更新桥、真实启动与正常关闭后重开，在独立 Windows runner 实测旧版升级，并运行启动、账号、工作台、更新、实例和资源的核心回归。纯文档变更按选择器的明确白名单执行轻量校验，并返回必需检查状态。
+`main` 的代码、项目、构建脚本、工作流或未知路径变更执行产品合并检查、迁移及 WPF 验证。日常产品与 WPF 检查使用 Release，验证资源、凭据、更新桥、真实启动与正常关闭后重开，并运行启动、账号、工作台、更新、实例和资源的核心回归。纯文档变更按选择器的明确白名单执行轻量校验，并返回必需检查状态。
+
+旧版到新版的升级实测使用独立 Windows runner。`main` 的产品构建、手动全量检查，以及涉及更新链路、打包或未识别路径的 PR 与合并队列都会执行。仅修改白名单中的模组依赖、整合包或下载页面源码时，PR 与合并队列仍做 Release、更新桥和启动验证，可跳过这次额外的跨版本实测。
 
 文档与代码混合修改仍走合并检查。`docs/` 下的脚本和 JSON 数据、产品图片、运行时资源及代理指令文件不属于文档白名单。重命名检查同时考虑旧路径和新路径。事件、比较基线或路径无法可靠取得时，选择器启用产品、迁移及 WPF 验证。
 
 `Native product gate`、`Migration validation gate`、`Modern WPF gate` 核对真实选择结果：选中的验证必须成功，失败、取消和意外跳过不能通过。CNB 检查只处理离线合成数据，不触发公开发布。
 
-需要全量 Windows 回归时，在 Actions 手动运行 **Build**。手动构建还检查 Debug 打包和 facade、Release 连续界面操作、历史构建工具、可选 LegacyLink 编译及精简打包。针对单项功能，也可以在 Windows 本地运行对应分组。 [Native facade 命令与环境要求](../tests/PCLLF.Native.Facade.Tests/README.md)
+需要全量 Windows 回归时，在 Actions 手动运行 **Build**。手动构建同时检查 Debug、Release，还验证 Debug 打包和 facade、Release 连续界面操作、历史构建工具、可选 LegacyLink 编译及精简打包。手动运行 **Modern .NET 10 WPF** 也会覆盖两个配置。针对单项功能，可以在 Windows 本地运行对应分组。 [Native facade 命令与环境要求](../tests/PCLLF.Native.Facade.Tests/README.md)
 
 打包脚本、校验器、相关工作流及版本构建配置有变更时，合并检查会验证精简 EXE 和 ZIP。公开预发布附件在 `main` 的发布构建中生成。
 

@@ -6,29 +6,22 @@
 #nullable enable
 using System.Diagnostics;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Shapes;
+using PCLLF.Presentation.Controls;
 
 namespace PCL;
 
 /// <summary>
-/// The classic window's part of a shell switch. Its stack, bottom to top: the window frame (background), the title
-/// bar, the sidebar, the page content and the floating buttons. Leaving, the layers sink into depth from the top
-/// down, each shrinking, while the window fades into darkness; the frame goes last and vanishes. Arriving, the window
-/// appears dark and the layers rise out of depth from the frame up while it lights up. Matches the workbench's motion
-/// so the two windows hand over as one gesture.
+/// Scale the classic layers in stacking order and fade the frame directly over the other window.
 /// </summary>
 internal sealed class ClassicShellFade
 {
     private const double FrameScale = .9, LayerScale = .94, EnterSeconds = .42, ExitSeconds = .3, Stagger = .07;
-    // Of the frame's progress p (0 = deep, 1 = in place): it is fully dark below DarkSpan and visible above FadeSpan.
-    private const double DarkSpan = .35, FadeSpan = .3;
     private readonly FormMain _window;
     private readonly FrameworkElement[][] _layers;
     private readonly double[] _depth;
+    private readonly ScaleTransform[] _scales;
     private readonly Dictionary<FrameworkElement, Transform> _saved = new();
-    private readonly Rectangle _dark = new() { Fill = new SolidColorBrush(Color.FromRgb(8, 8, 10)), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private EventHandler? _frame;
 
     private ClassicShellFade(FormMain window)
@@ -42,11 +35,8 @@ internal sealed class ClassicShellFade
             new FrameworkElement[] { (FrameworkElement)window.BtnExtraBack.Parent }
         };
         _depth = Enumerable.Repeat(1d, _layers.Length).ToArray();
+        _scales = _layers.Select(_ => new ScaleTransform(1, 1)).ToArray();
         foreach (FrameworkElement element in _layers.SelectMany(layer => layer)) _saved[element] = element.RenderTransform;
-        // Inside the frame's rounded clip, above everything it holds.
-        Grid.SetRowSpan(_dark, 2);
-        Panel.SetZIndex(_dark, int.MaxValue);
-        window.PanForm.Children.Add(_dark);
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FormMain, ClassicShellFade> Motions = new();
@@ -122,23 +112,26 @@ internal sealed class ClassicShellFade
 
     private void Apply()
     {
+        bool sampleMoved = false;
         for (int layer = 0; layer < _layers.Length; layer++)
         {
             double p = _depth[layer];
             double least = layer == 0 ? FrameScale : LayerScale;
             double scale = least + (1 - least) * p;
+            var transform = _scales[layer];
+            // Only the sidebar and page move relative to the wallpaper. The frame scales both together.
+            if (layer is 2 or 3 && transform.ScaleX != scale) sampleMoved = true;
+            transform.ScaleX = transform.ScaleY = scale;
             foreach (FrameworkElement element in _layers[layer])
             {
-                element.RenderTransformOrigin = new Point(.5, .5);
-                element.RenderTransform = new ScaleTransform(scale, scale);
-                // The frame fades out at the very end; the layers on it stay opaque and darken with it.
-                element.Opacity = layer == 0 ? Math.Clamp(p / FadeSpan, 0, 1) : 1;
+                if (!ReferenceEquals(element.RenderTransform, transform)) {
+                    element.RenderTransformOrigin = new Point(.5, .5);
+                    element.RenderTransform = transform;
+                }
+                if (layer == 0) element.Opacity = Math.Clamp(p / .85, 0, 1);
             }
         }
-        // The whole window darkens with the average depth of its layers, so it follows the stagger.
-        double dark = Math.Clamp((1 - _depth.Average()) / (1 - DarkSpan), 0, 1);
-        _dark.Opacity = dark;
-        _dark.Visibility = dark > .001 ? Visibility.Visible : Visibility.Collapsed;
+        if (sampleMoved) ClassicFrost.SyncTransforms(_window.ImgBack);
     }
 
     private void Finish(bool entering)
@@ -154,7 +147,6 @@ internal sealed class ClassicShellFade
             element.RenderTransform = transform;
             element.Opacity = 1;
         }
-        _dark.Visibility = Visibility.Collapsed;
         _window.IsHitTestVisible = true;
     }
 

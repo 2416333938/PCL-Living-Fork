@@ -35,6 +35,17 @@
       ]
     },
     {
+      "id": "Apache Maven Artifact",
+      "license": "Apache-2.0",
+      "scope": "adapted ComparableVersion and VersionRange logic in PCLCS/Minecraft/ModDependencyVersions.Maven.cs",
+      "version": "3.8.5",
+      "source": "https://github.com/apache/maven/tree/maven-3.8.5/maven-artifact",
+      "texts": [
+        "licenses/texts/Apache-Maven-3.8.5-LICENSE.txt",
+        "licenses/texts/Apache-Maven-3.8.5-NOTICE.txt"
+      ]
+    },
+    {
       "id": "fNbt",
       "license": "BSD-3-Clause",
       "scope": "runtime NBT reader for schematic previews",

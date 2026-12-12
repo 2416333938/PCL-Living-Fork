@@ -36,8 +36,7 @@ public static class MmcInstanceInspector {
         try {
             paths = MmcInstancePaths.Resolve(logical);
             byte[] primary = ReadBounded(paths.ResolveRelative(MmcPathRole.Instance, "PCL/InstanceDefinition.json"));
-            primaryHash = Convert.ToHexStringLower(SHA256.HashData(primary));
-            var parsed = MmcDefinitionCodec.Read(new UTF8Encoding(false, true).GetString(primary));
+            var parsed = MmcSavedSourceStore.DecodePrimary(primary, out primaryHash);
             if (parsed.Status != MmcDefinitionReadStatus.Valid || parsed.Definition is null)
                 throw new InvalidDataException("MMC 主定义无效或版本不受支持：" + string.Join("; ", parsed.Diagnostics.Select(d => d.Message)));
             definition = parsed.Definition;
@@ -81,13 +80,14 @@ public static class MmcInstanceInspector {
     private static byte[] ReadBounded(string path) {
         MmcInstancePaths.EnsureNoLinks(path);
         using FileStream input = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (input.Length > MmcManagementReader.MaximumDocumentBytes) throw new InvalidDataException("MMC 元数据超过读取上限。");
-        using MemoryStream output = new();
+        long length = input.Length;
+        if (length > MmcManagementReader.MaximumDocumentBytes) throw new InvalidDataException("MMC 元数据超过读取上限。");
+        using MemoryStream output = new((int)length);
         byte[] buffer = new byte[8192]; int count;
         while ((count = input.Read(buffer, 0, buffer.Length)) != 0) {
             if (output.Length + count > MmcManagementReader.MaximumDocumentBytes) throw new InvalidDataException("MMC 元数据读取期间超过上限。");
             output.Write(buffer, 0, count);
         }
-        return output.ToArray();
+        return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
     }
 }

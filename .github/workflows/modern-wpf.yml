@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        configuration: [Debug, Release]
+        configuration: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Debug","Release"]' || '["Release"]') }}
     defaults:
       run:
         shell: pwsh

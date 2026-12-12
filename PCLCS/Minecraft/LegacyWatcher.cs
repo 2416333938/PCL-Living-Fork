@@ -58,6 +58,7 @@ public sealed class LegacyWatcher<TWatcher, TInstance, TLoader, TState>
     private int pid, gameExitVerified, stopCallbackCompleted, logProgress;
     private Action? afterStopped;
     private Func<string, string>? logRedactor;
+    public MinecraftLaunchLog? LiveLog { get; init; }
     private int? windowTypeOverride;
     private Action? monitoringFinished;
     private Action<Action<string?>, Action<string?>>? attachPipeOutput;
@@ -163,16 +164,18 @@ public sealed class LegacyWatcher<TWatcher, TInstance, TLoader, TState>
         if (attachPipeOutput is not null) {
             attachPipeOutput(LogLine, LogLine);
         } else {
-            // LF starts asynchronous reads before subscribing; preserve that timing.
-            if (logRedactor is not null) {
-                owner.CoreGameProcess.OutputDataReceived += LogReceived; owner.CoreGameProcess.ErrorDataReceived += LogReceived;
-                owner.CoreGameProcess.BeginOutputReadLine(); owner.CoreGameProcess.BeginErrorReadLine();
-            } else {
-                owner.CoreGameProcess.BeginOutputReadLine(); owner.CoreGameProcess.BeginErrorReadLine();
-                owner.CoreGameProcess.OutputDataReceived += LogReceived; owner.CoreGameProcess.ErrorDataReceived += LogReceived;
-            }
+            owner.CoreGameProcess.OutputDataReceived += LogReceived; owner.CoreGameProcess.ErrorDataReceived += LogReceived;
+            owner.CoreGameProcess.BeginOutputReadLine(); owner.CoreGameProcess.BeginErrorReadLine();
         }
         journalRunId = GameRunJournal.AttachWatcher(entryProcess);
+        if (LiveLog is { } log) {
+            string? directory = null;
+            try { directory = host.IndiePath(Instance); }
+            catch (Exception error) { Logger.Warn(error, "读取本次游戏日志目录失败"); }
+            log.WatchStarted(directory);
+        }
+        // The log window shows the game's resource use and can end it, exactly like the launcher's own stop.
+        LiveLog?.AttachGame(() => owner.CoreGameProcess, Kill, () => legacyJavaGroup?.JavaProcessIds() ?? []);
         host.RunInNewThread(() => {
             try {
                 // A closing log or kill request is not process completion. Keep
@@ -204,6 +207,7 @@ public sealed class LegacyWatcher<TWatcher, TInstance, TLoader, TState>
                     catch (Exception exitError) { Logger.Warn(exitError, "MMC 日志监控退出仍待进程确认"); }
                 } else State = host.Ended;
             } finally {
+                LiveLog?.WatchFinished();
                 GameRunJournal.DetachWatcher(journalRunId);
                 legacyJavaGroup?.Dispose();
                 monitoringFinished?.Invoke();
@@ -300,6 +304,7 @@ public sealed class LegacyWatcher<TWatcher, TInstance, TLoader, TState>
     private void GameLog(string? Text) {
         if (Text is null) return;
         Text = Text.ReplaceLineEndings("\r\n");
+        LiveLog?.Write(Text);
         owner.CoreLatestLog.Enqueue(Text);
         if (owner.CoreLatestLog.Count >= 501) owner.CoreLatestLog.TryDequeue(out _);
         Logger.Trace(Text);

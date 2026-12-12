@@ -25,25 +25,39 @@ internal sealed class GlassSystemWallpaper
     internal readonly record struct Snapshot(string? Path, Rect MonitorBounds, Rect DesktopBounds,
         WallpaperPosition Position, Color BackgroundColor);
     internal sealed record WallpaperImage(ImageSource Source, Size PixelSize);
+    internal readonly record struct Monitor(string? DeviceName, Rect Bounds);
+
+    // Continue discovering wallpaper slideshows and in-place file changes while the window is idle.
+    internal struct PollSchedule
+    {
+        private Rect? _viewport;
+        private long _nextPoll;
+
+        internal bool TryStart(Rect viewport, long now, bool force = false)
+        {
+            if (!force && _viewport == viewport && now < _nextPoll) return false;
+            _viewport = viewport;
+            _nextPoll = now + 5000;
+            return true;
+        }
+    }
 
     private string? _cachedPath;
     private (DateTime LastWriteTimeUtc, long Length) _cachedFile;
     private WallpaperImage? _cachedImage;
 
-    internal static Snapshot? Read(nint hwnd)
+    internal static Snapshot? Read(Monitor monitor)
     {
-        if (!TryGetMonitorInfo(hwnd, out var monitorInfo)) return null;
-
         IDesktopWallpaper? desktop = null;
         try
         {
             desktop = (IDesktopWallpaper)new DesktopWallpaper();
-            Rect monitorBounds = monitorInfo.Monitor.ToRect();
+            Rect monitorBounds = monitor.Bounds;
             Rect desktopBounds = monitorBounds;
             string? matchingDevice = null, matchingBounds = null;
             if (desktop.GetMonitorDevicePathCount(out uint count) == 0)
             {
-                var devicePaths = GetMonitorDevicePaths(monitorInfo.DeviceName);
+                var devicePaths = GetMonitorDevicePaths(monitor.DeviceName);
                 for (uint index = 0; index < count; index++)
                 {
                     // S_FALSE identifies a remembered monitor that is currently disconnected.
@@ -74,8 +88,8 @@ internal sealed class GlassSystemWallpaper
         }
     }
 
-    internal static bool IsCurrentMonitor(nint hwnd, Snapshot snapshot) =>
-        TryGetMonitorInfo(hwnd, out var info) && info.Monitor.ToRect() == snapshot.MonitorBounds;
+    internal static Monitor? GetMonitor(nint hwnd) =>
+        TryGetMonitorInfo(hwnd, out var info) ? new Monitor(info.DeviceName, info.Monitor.ToRect()) : null;
 
     private static bool TryGetMonitorInfo(nint hwnd, out MonitorInfo info)
     {

@@ -42,7 +42,6 @@ namespace PCL
         public static bool IsAprilGiveup = false;
         // 窗体声明
         public static FormMain FrmMain;
-        public static SplashScreen FrmStart;
 
         // 页面声明（出于单元测试考虑，初始化页面已转入 FormMain 中）
 
@@ -83,6 +82,7 @@ namespace PCL
             DragStop = () => FrmMain?.DragStop(), IsUiThread = () => ModBase.RunInUi(),
             IsDirectMessageActive = () => FrmMain?.GlassMessageActive == true,
             PresentDirectMessage = message => FrmMain?.TryPresentGlassMessage(message) == true,
+            RequestTick = RequestMessageTick,
             Queue = () => WaitingMyMsgBox, Create = () => new MyMsgBoxConverter(),
             Text = MyMsgBoxType.Text, Select = MyMsgBoxType.Select, Input = MyMsgBoxType.Input, Login = MyMsgBoxType.Login
         });
@@ -113,6 +113,7 @@ namespace PCL
         {
             HintTick = HintTick,
             MessageTick = MyMsgBoxTick,
+            HasPendingFeedback = () => !HintWaiting.IsEmpty || !WaitingMyMsgBox.IsEmpty,
             DragTick = () => { },
             TaskbarRefresh = ModLoader.LoaderTaskbarProgressRefresh,
             Ui = new Action<Action>(Work => ModBase.RunInUi(Work)),
@@ -215,6 +216,17 @@ namespace PCL
         }
         internal static int? SelectChoice(IEnumerable<DialogChoice> choices, string title, string confirm = "确定", string cancel = "")
             => NativeMessages.Select(choices.ToArray(), title, confirm, cancel);
+        private static int _messageTickQueued;
+        private static void RequestMessageTick()
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.HasShutdownStarted ||
+                System.Threading.Interlocked.Exchange(ref _messageTickQueued, 1) != 0) return;
+            dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => {
+                System.Threading.Interlocked.Exchange(ref _messageTickQueued, 0);
+                MyMsgBoxTick();
+            }));
+        }
         public static void MyMsgBoxTick()
         {
             ModMain.NativeMessages.Tick();

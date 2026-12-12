@@ -13,6 +13,8 @@ internal static class PackDependencyGraphTests {
         yield return ("pack final graph keeps malformed metadata and unknown required versions unresolved", Unknown);
         yield return ("pack final graph selects multi-loader metadata and separates shared NeoForge dependencies", Loaders);
         yield return ("pack final graph preserves nested candidate semantics without flat duplicate IDs", NestedCandidates);
+        yield return ("FML JarJar selects a common candidate by coordinate and reports disjoint ranges", FmlJarJarSelection);
+        yield return ("FML load ordering reports just the cycle, with file versus mod vertices matching the loader", FmlOrdering);
         yield return ("pack final graph ignores disabled files and preserves cancellation and file bytes", ReadBoundaries);
     }
 
@@ -58,7 +60,10 @@ internal static class PackDependencyGraphTests {
         using Fixture f = new();
         string first = f.Fabric("author.jar", Fabric("author_mod", "1"));
         string copy = f.Fabric("copy.jar", Fabric("author_mod", "1"));
-        Require(Check(first, copy).HasErrors, "Two active top-level own IDs were accepted.");
+        var duplicate = Check(first, copy);
+        Require(!duplicate.HasErrors && duplicate.HasUnknown && duplicate.Problems.Any(problem =>
+            problem.Kind == ModDependencyIssueKind.DuplicateId && !problem.IsError),
+            "Two active Fabric files with a solvable shared ID must be presented as a selection warning.");
         string incompatible = f.Fabric("personal.jar", Fabric("personal", "1", breaks: new JObject { ["author_mod"] = "*" }));
         Require(Check(first, incompatible).HasErrors, "An explicit incompatible declaration was ignored.");
     }
@@ -124,6 +129,65 @@ internal static class PackDependencyGraphTests {
         catch (OperationCanceledException error) { Require(error.CancellationToken == cancel.Token, "Cancellation token changed."); return; }
         throw new Exception("A canceled graph check ran instead of propagating cancellation.");
     }
+    private static void FmlJarJarSelection() {
+        using Fixture f = new();
+        foreach (bool neo in new[] { false, true }) {
+            string minecraft = neo ? "1.21.1" : "1.20.1";
+            var loaders = new Dictionary<ModLoaders, string> { [neo ? ModLoaders.NeoForge : ModLoaders.Forge] = neo ? "21.1.216" : "47.4.0" };
+            string toml = neo ? "META-INF/neoforge.mods.toml" : "META-INF/mods.toml";
+            string Branch() => neo ? "neo" : "forge";
+            string Create(string id, string version, string range, string nestedDependencies = "") {
+                const string nestedPath = "META-INF/jarjar/test-library.jar";
+                var data = new JObject {
+                    ["identifier"] = new JObject { ["group"] = "fixture", ["artifact"] = "library" },
+                    ["version"] = new JObject { ["range"] = range, ["artifactVersion"] = version },
+                    ["path"] = nestedPath, ["isObfuscated"] = false
+                };
+                var descriptor = new JObject { ["jars"] = new JArray(data) };
+                byte[] inner = Archive((toml, Encoding.UTF8.GetBytes(ModernFml("nested_lib", version) + nestedDependencies)));
+                return f.Jar(Branch() + "-" + id + ".jar", (toml, Encoding.UTF8.GetBytes(ModernFml(id, "1"))),
+                    ("META-INF/jarjar/metadata.json", Encoding.UTF8.GetBytes(descriptor.ToString())), (nestedPath, inner));
+            }
+            string first = Create("first_parent", "1.5", "[1,2)");
+            string conflict = Create("second_parent", "2.5", "[2,3)");
+            var rejected = PackDependencyGraph.Check([first, conflict], minecraft, loaders);
+            Require(rejected.Problems.Any(problem => problem.Kind == ModDependencyIssueKind.DependencySelection && problem.IsError &&
+                problem.RequirementId == "fixture:library"), "JarJar accepted a coordinate with no compatible version.");
+            string alternative = Create("third_parent", "2.5", "[1,3)");
+            string consumer = f.Jar(Branch() + "-consumer.jar", (toml, Encoding.UTF8.GetBytes(ModernFml("consumer", "1") +
+                "[[dependencies.consumer]]\nmodId='nested_lib'\n" + (neo ? "type='required'\n" : "mandatory=true\n") + "versionRange='[1,2)'\n")));
+            Clean(PackDependencyGraph.Check([first, alternative, consumer], minecraft, loaders));
+            string shadowed = Create("shadow_parent", "1.5", "[1,2)",
+                "[[dependencies.nested_lib]]\nmodId='unused_ghost'\nmandatory=true\ntype='required'\nversionRange='*'\n");
+            string topLevel = f.Jar(Branch() + "-top-level.jar", (toml, Encoding.UTF8.GetBytes(ModernFml("nested_lib", "1.0"))));
+            Require(PackDependencyGraph.Check([shadowed], minecraft, loaders).HasErrors,
+                "The selected embedded mod's requirements must be checked when no standalone copy exists.");
+            Clean(PackDependencyGraph.Check([shadowed, topLevel], minecraft, loaders));
+        }
+    }
+
+    private static void FmlOrdering() {
+        using Fixture f = new();
+        string A(string id, string target, string side = "BOTH") => $"[[dependencies.{id}]]\nmodId='{target}'\nmandatory=true\ntype='required'\nversionRange='[1,2)'\nordering='BEFORE'\nside='{side}'\n";
+        string one = ModernFml("one", "1") + A("one", "two", "SERVER");
+        string two = "[[mods]]\nmodId='two'\nversion='1'\n" + A("two", "one");
+        string tail = "[[mods]]\nmodId='tail'\nversion='1'\n" + A("tail", "one");
+        string sharedForge = f.Jar("forge.jar", ("META-INF/mods.toml", Encoding.UTF8.GetBytes(one + two + tail)));
+        var forge = new Dictionary<ModLoaders, string> { [ModLoaders.Forge] = "47.4.0" };
+        Clean(PackDependencyGraph.Check([sharedForge], "1.20.1", forge));
+        string separateOne = f.Jar("forge-one.jar", ("META-INF/mods.toml", Encoding.UTF8.GetBytes(one)));
+        string separateTwo = f.Jar("forge-two.jar", ("META-INF/mods.toml", Encoding.UTF8.GetBytes(ModernFml("two", "1") + A("two", "one"))));
+        Require(PackDependencyGraph.Check([separateOne, separateTwo], "1.20.1", forge).Problems.Any(item =>
+            item.Kind == ModDependencyIssueKind.LoadOrderCycle && item.IsError), "Forge still sorts SERVER order declarations on CLIENT.");
+        string sharedNeo = f.Jar("neo.jar", ("META-INF/neoforge.mods.toml", Encoding.UTF8.GetBytes(one + two + tail)));
+        var problem = PackDependencyGraph.Check([sharedNeo], "1.21.1", new() { [ModLoaders.NeoForge] = "21.1.216" })
+            .Problems.Single(item => item.Kind == ModDependencyIssueKind.LoadOrderCycle);
+        Require(problem.IsError && problem.Message.Contains("one") && problem.Message.Contains("two") && !problem.Message.Contains("tail"),
+            "NeoForge's mod-level cycle must identify just the cycle's participants.");
+    }
+
+    private static string ModernFml(string id, string version) =>
+        $"modLoader='javafml'\nloaderVersion='*'\nlicense='MIT'\n[[mods]]\nmodId='{id}'\nversion='{version}'\n";
     private static string Neo(string id) => "modLoader='javafml'\nloaderVersion='[4,)'\nlicense='MIT'\n[[mods]]\nmodId='" + id + "'\nversion='1.0'\n" +
         "[[dependencies." + id + "]]\nmodId='minecraft'\ntype='required'\nversionRange='[1.21.1,1.22)'\nside='BOTH'\n" +
         "[[dependencies." + id + "]]\nmodId='neoforge'\ntype='required'\nversionRange='[21,)'\nside='BOTH'\n";

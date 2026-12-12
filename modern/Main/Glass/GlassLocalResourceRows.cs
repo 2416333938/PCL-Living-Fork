@@ -161,7 +161,7 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
             _artworkAddress = online?.IconUrl;
             _requestedArtwork = null;
             _fallback = entry.Icon;
-            _icon.Source = entry.Icon ?? GlassShellRuntime.LoadInstanceIcon(ModBase.PathImage + "Icons/NoIcon.png");
+            _icon.Source = entry.Icon ?? GlassResourceProjectRow.PlaceholderIcon;
         }
         if (_artworkAddress is not null && _requestedArtwork is null) _queueArtwork();
         AutomationProperties.SetName(_check, "选择 " + entry.Name);

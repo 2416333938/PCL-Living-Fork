@@ -17,7 +17,18 @@ public static partial class MmcRuntimeLaunchBuilder {
     private static readonly HashSet<string> PairJvmOptions = new(StringComparer.Ordinal) {
         "--add-opens", "--add-exports", "--add-reads", "--enable-native-access", "--add-modules", "--limit-modules", "--enable-final-field-mutation"
     };
-    public static async Task<MmcRuntimeLaunchPlan> BuildAsync(MmcRuntimeLaunchRequest request, CancellationToken cancellationToken = default) {
+    public static Task<MmcRuntimeLaunchPlan> BuildAsync(MmcRuntimeLaunchRequest request, CancellationToken cancellationToken = default) =>
+        BuildCoreAsync(request, null, cancellationToken);
+
+    /// <summary>The caller retains the admission lease on its owning thread until the build completes.</summary>
+    public static Task<MmcRuntimeLaunchPlan> BuildPreparedAsync(MmcAdmissionLease lease, MmcPreparedInstanceLaunch prepared,
+        MmcRuntimeLaunchRequest request, CancellationToken cancellationToken = default) {
+        var verified = ValidateSnapshotFiles(lease, prepared, request, cancellationToken);
+        return BuildCoreAsync(request, verified, cancellationToken);
+    }
+
+    private static async Task<MmcRuntimeLaunchPlan> BuildCoreAsync(MmcRuntimeLaunchRequest request,
+        Dictionary<string, MmcInstanceLaunchFile>? verified, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(request);
         var definition = request.Definition; var compiled = request.BoundPlan.CompiledProfile; var settings = request.Settings;
         ValidateSnapshot(request);
@@ -25,19 +36,21 @@ public static partial class MmcRuntimeLaunchBuilder {
         var currentPaths = MmcInstancePaths.Resolve(request.Paths.VersionRoot, definition.Layout.GameRootLeaf);
         var locks = definition.ArtifactLocks.ToDictionary(l => l.ArtifactKey, StringComparer.Ordinal);
         var targets = request.Targets.ToDictionary(t => t.ArtifactKey, StringComparer.Ordinal);
-        var activeArtifacts = compiled.Classpath.Concat(compiled.NativeArtifacts).Concat(compiled.DownloadOnlyArtifacts).Concat(compiled.AuxiliaryArtifacts).GroupBy(a => a.Key).Select(group => group.First()).ToArray();
+        var activeLocks = request.BoundPlan.ActiveArtifactLocks.ToHashSet();
+        var activeArtifacts = compiled.Classpath.Concat(compiled.NativeArtifacts).Concat(compiled.DownloadOnlyArtifacts)
+            .Concat(compiled.AuxiliaryArtifacts).DistinctBy(a => a.Key, StringComparer.Ordinal).ToArray();
+        string view = currentPaths.ResolveRelative(MmcPathRole.Runtime, request.Directories.ViewKey);
         List<(string Identity, string Path, string ExpectedHash, long? ExpectedSize, bool Owned)> specs = new(activeArtifacts.Length + 4);
         foreach (var artifact in activeArtifacts) {
-            if (!locks.TryGetValue(artifact.Key, out var adopted) || !request.BoundPlan.ActiveArtifactLocks.Any(l => l == adopted))
+            if (!locks.TryGetValue(artifact.Key, out var adopted) || !activeLocks.Contains(adopted))
                 Fail("MMC_RUNTIME_BINDING", "The runtime plan is missing an exact adopted active input binding.");
             if (!targets.TryGetValue(artifact.Key, out var target)) Fail("MMC_RUNTIME_BINDING", "The runtime plan is missing an actual target mapping.");
             if (target.TargetRelativePath != adopted.TargetRelativePath) Fail("MMC_RUNTIME_BINDING", "Actual target mapping differs from the bound definition.");
             string path = currentPaths.ResolveRelative(MmcPathRole.Instance, adopted.TargetRelativePath);
             MmcRuntimeFiles.SamePath(target.ActualPath, path);
-            if (artifact.Scope == MmcArtifactScope.Shared) MmcRuntimeFiles.Owned(path, currentPaths.ResolveRelative(MmcPathRole.Runtime, request.Directories.ViewKey));
+            if (artifact.Scope == MmcArtifactScope.Shared) MmcRuntimeFiles.Owned(path, view);
             specs.Add(("artifact:" + artifact.Key, path, adopted.AdoptedSha256, adopted.SizeBytes, true));
         }
-        string view = currentPaths.ResolveRelative(MmcPathRole.Runtime, request.Directories.ViewKey);
         MmcRuntimeFiles.SamePath(request.Directories.NativeDirectory, Path.Combine(view, "natives"));
         MmcRuntimeFiles.SamePath(request.Directories.AssetsRoot, Path.Combine(view, "assets"));
         ValidateGameAssets(request, view);
@@ -56,6 +69,14 @@ public static partial class MmcRuntimeLaunchBuilder {
         }
         var observedInputs = new MmcRuntimeInputObservation[specs.Count];
         await Task.Run(() => MmcInstancePaths.ForEachBounded(specs, (index, spec, token) => {
+            // Only reuse an exact file measured in this build. Java and host support
+            // files have their own trust boundaries and always go through Observe.
+            if (verified is not null && spec.Owned && !spec.Identity.StartsWith("support:", StringComparison.Ordinal) &&
+                verified.TryGetValue(spec.Path, out var file) && file.SizeBytes == spec.ExpectedSize &&
+                file.SizeBytes <= 4L * 1024 * 1024 * 1024 && file.Sha256 == spec.ExpectedHash) {
+                observedInputs[index] = new(spec.Identity, spec.Path, file.Sha256, file.SizeBytes);
+                return;
+            }
             observedInputs[index] = MmcRuntimeFiles.Observe(spec.Identity, spec.Path, spec.ExpectedHash, spec.ExpectedSize, token, spec.Owned);
         }, cancellationToken), cancellationToken).ConfigureAwait(false);
         List<MmcRuntimeInputObservation> inputs = [.. observedInputs];
@@ -201,9 +222,15 @@ public static partial class MmcRuntimeLaunchBuilder {
         MmcRuntimeLaunchPlan launch, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(prepared);
         ArgumentNullException.ThrowIfNull(launch);
-        if (prepared.Definition.InstanceId != launch.Request.Definition.InstanceId ||
-            prepared.Definition.Generation != launch.Request.Definition.Generation ||
-            !Path.GetFullPath(prepared.Paths.VersionRoot).Equals(Path.GetFullPath(launch.Request.Paths.VersionRoot), MmcRuntimeFiles.PathComparison))
+        var verified = ValidateSnapshotFiles(lease, prepared, launch.Request, cancellationToken);
+        RevalidateRemainingInputs(launch, verified, cancellationToken);
+    }
+
+    private static Dictionary<string, MmcInstanceLaunchFile> ValidateSnapshotFiles(MmcAdmissionLease lease,
+        MmcPreparedInstanceLaunch prepared, MmcRuntimeLaunchRequest request, CancellationToken cancellationToken) {
+        if (prepared.Definition.InstanceId != request.Definition.InstanceId ||
+            prepared.Definition.Generation != request.Definition.Generation ||
+            !Path.GetFullPath(prepared.Paths.VersionRoot).Equals(Path.GetFullPath(request.Paths.VersionRoot), MmcRuntimeFiles.PathComparison))
             throw new MmcRuntimeLaunchException("MMC_RUNTIME_BINDING", "Prepared launch snapshot does not match runtime plan.");
         MmcInstanceBackend<object>.ValidatePreparedLaunch(lease, prepared, cancellationToken);
         var verifiedByPrepared = new Dictionary<string, MmcInstanceLaunchFile>(
@@ -213,7 +240,7 @@ public static partial class MmcRuntimeLaunchBuilder {
             string fullPath = Path.GetFullPath(Path.Combine(prepared.Paths.InstanceRoot, file.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
             verifiedByPrepared[fullPath] = file;
         }
-        RevalidateRemainingInputs(launch, verifiedByPrepared, cancellationToken);
+        return verifiedByPrepared;
     }
 
     private static void RevalidateRemainingInputs(MmcRuntimeLaunchPlan launch,

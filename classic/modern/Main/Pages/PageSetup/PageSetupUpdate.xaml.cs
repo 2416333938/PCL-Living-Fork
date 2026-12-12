@@ -56,7 +56,7 @@ public partial class PageSetupUpdate : MyPageRight
         ComboSource.SelectionChanged += (_, _) =>
         {
             if (refreshing || ComboSource.SelectedIndex < 0) return;
-            Settings.Set("ToolLauncherUpdateSource", ComboSource.SelectedIndex);
+            ModLauncherUpdate.ChangeUpdateSource(ComboSource.SelectedIndex);
             if (ModLauncherUpdate.AutomaticCheckEnabled) RefreshReleases();
             else ResetReleaseCatalog();
         };

@@ -65,6 +65,17 @@ public static partial class LegacyBaseOperations {
         if (content is null) return defaultValue;
         return content.GetOrDefault(key, defaultValue);
     }
+    public static string? ReadIniFromDisk(string fileName, string key, string? defaultValue = "") {
+        try {
+            fileName = IniPath(fileName);
+            lock (IniLock(fileName)) {
+                return FileUtils.Exists(fileName) ? ParseIni(ReadLegacyText(fileName)).GetOrDefault(key, defaultValue) : defaultValue;
+            }
+        } catch (Exception error) {
+            Logger.Error(error, $"读取 ini 文件失败（{fileName}）", LogBehavior.Toast);
+            return defaultValue;
+        }
+    }
     public static bool HasIniKey(string fileName, string key, ConcurrentDictionary<string, ConcurrentDictionary<string, string>> cache) {
         ConcurrentDictionary<string, string>? content = IniGetContent(fileName, cache);
         return content is not null && content.ContainsKey(key);

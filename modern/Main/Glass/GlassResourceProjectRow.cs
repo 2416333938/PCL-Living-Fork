@@ -20,6 +20,7 @@ internal sealed class GlassResourceProjectRow : Grid
     internal const double RowHeight = 52;
     private static readonly Geometry Heart = Geometry.Parse(ModBase.Logo.IconButtonLikeLine);
     private static readonly Geometry FilledHeart = Geometry.Parse(ModBase.Logo.IconButtonLikeFill);
+    internal static ImageSource? PlaceholderIcon { get; } = GlassShellRuntime.LoadInstanceIcon(ModBase.PathImage + "Icons/NoIcon.png");
     private readonly Image _image;
     private readonly Button _favorite;
     private readonly Path _heart;
@@ -48,7 +49,7 @@ internal sealed class GlassResourceProjectRow : Grid
         contents.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _image = new Image { Width = 32, Height = 32, Margin = new Thickness(0, 0, 12, 0),
             Clip = new RectangleGeometry(new Rect(0, 0, 32, 32), 7, 7),
-            Stretch = Stretch.Uniform, Source = (ImageSource)new MyBitmap(ModBase.PathImage + "Icons/NoIcon.png") };
+            Stretch = Stretch.Uniform, Source = PlaceholderIcon };
         contents.Children.Add(_image);
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         SetColumn(labels, 1);

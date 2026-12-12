@@ -422,7 +422,7 @@ namespace PCL
         {
             public override bool? HasActiveWorkload {
                 get {
-                    if (State == PCL.ModBase.LoadState.Loading) return true;
+                    if (State == PCL.ModBase.LoadState.Loading || Native.IsUpdating) return true;
                     bool unknown = false;
                     foreach (LoaderBase child in Loaders) {
                         bool? active = child.HasActiveWorkload;
@@ -562,6 +562,8 @@ namespace PCL
 
         public static void LoaderTaskbarProgressRefresh()
         {
+            if (LoaderTaskbarProgress == 1 && LoaderTaskbarProgressLast == System.Windows.Shell.TaskbarItemProgressState.None &&
+                LoaderTaskbar.Count == 0) return;
             var dispatcher = System.Windows.Application.Current?.Dispatcher;
             if (dispatcher is null || dispatcher.HasShutdownStarted ||
                 TaskbarRefreshPending?.Status == DispatcherOperationStatus.Pending ||

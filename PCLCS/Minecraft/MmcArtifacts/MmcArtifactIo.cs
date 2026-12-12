@@ -130,7 +130,8 @@ internal sealed class MmcArtifactIo {
     internal static (string Sha256, long Size, string Sha1) HashFile(string path, long maximum, CancellationToken token,
         string? expectedSha1 = null) {
         MmcInstancePaths.EnsureNoLinks(path);
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan);
+        // Both branches already rent their read buffer. Avoid a second 64 KiB allocation per small asset.
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
         long initialLength = input.CanSeek ? input.Length : -1;
         if (initialLength > maximum) throw new IOException("Artifact byte budget exceeded.");
         Span<byte> sha1Digest = stackalloc byte[20];
@@ -186,7 +187,7 @@ internal sealed class MmcArtifactIo {
 
     internal static (string Sha256, long Size) HashSha256(string path, long maximum, CancellationToken token) {
         MmcInstancePaths.EnsureNoLinks(path);
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan);
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
         if (input.Length > maximum) throw new IOException("Artifact byte budget exceeded.");
         if (input.CanSeek && input.Length <= 16 * 1024 * 1024) {
             token.ThrowIfCancellationRequested();

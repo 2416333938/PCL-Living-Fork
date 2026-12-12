@@ -83,6 +83,20 @@ internal sealed class LegacyJavaProcessGroup : IDisposable {
 
     public void Dispose() => job.Dispose();
 
+    /// <summary>
+    /// The Java processes in the group now: the entry and the JVM it may relay to (Oracle's javapath launcher starts the
+    /// real game as a child). Empty once the game has exited or the group is closed.
+    /// </summary>
+    internal int[] JavaProcessIds() {
+        if (job.IsClosed || !TryObserve(out int[] pids)) return [];
+        var java = new List<int>(pids.Length);
+        foreach (int pid in pids) {
+            using Process? process = OpenJava(pid);
+            if (process is not null) java.Add(pid);
+        }
+        return java.ToArray();
+    }
+
     private bool TryObserve(out int[] pids) {
         try { return MmcSessionProcessTree.TryObserveJobProcessIds(job, out pids, out _); }
         catch (ObjectDisposedException) { pids = []; return false; }

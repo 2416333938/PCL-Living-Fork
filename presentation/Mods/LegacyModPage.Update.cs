@@ -50,17 +50,26 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
                         origin = host.ReadPackOrigin(snapshot, token);
                         var problems = host.CheckUpdateDependencies(snapshot, plan.EnabledReplacements, origin.IsPack, token);
                         if (problems.Count == 0) return;
-                        if (origin.IsPack)
-                            throw new ModUpdateDependencyException(
-                                "这次模组更新会影响整合包当前的组合，已保留原有 Mod。请按下列结果调整更新选择，或通过「整合包更新」使用作者提供的版本。\r\n\r\n" +
-                                DependencyDetails(problems.OrderByDescending(problem => problem.Confirmed).ToArray()));
+                        if (origin.IsPack) {
+                            var blocking = problems.Where(problem => !problem.Advisory)
+                                .OrderByDescending(problem => problem.Confirmed).ToArray();
+                            if (blocking.Length > 0)
+                                throw new ModUpdateDependencyException(
+                                    "这次模组更新会影响整合包当前的组合，已保留原有 Mod。请按下列结果调整更新选择，或通过「整合包更新」使用作者提供的版本。\r\n\r\n" +
+                                    DependencyDetails(blocking));
+                            token.ThrowIfCancellationRequested();
+                            if (host.Message("本次更新会产生以下加载器警告。请核对后再继续。\r\n\r\n" +
+                                DependencyDetails(problems), "Mod 更新警告", "取消更新", "仍然更新", true) != 2)
+                                throw new OperationCanceledException();
+                            return;
+                        }
                         var confirmed = problems.Where(problem => problem.Confirmed).ToArray();
                         if (confirmed.Length > 0)
                             throw new ModUpdateDependencyException(
-                                "本次更新会导致必需前置缺失或版本不符。已保留原有 Mod，请补齐兼容前置，或取消选择相关更新后再试。\r\n\r\n" +
+                                "本次更新会引入下列模组加载问题。已保留原有 Mod，请调整更新选择或补齐兼容前置。\r\n\r\n" +
                                 DependencyDetails(confirmed));
                         token.ThrowIfCancellationRequested();
-                        if (host.Message("部分模组声明未能读全。以下必需前置未在已识别的启用模组中找到，请核对后再更新。\r\n\r\n" +
+                        if (host.Message("以下模组依赖或加载规则需要进一步核对。\r\n\r\n" +
                             DependencyDetails(problems), "核对新版必需前置", "取消更新", "仍然更新", true) != 2)
                             throw new OperationCanceledException();
                     }, () => {
@@ -107,6 +116,9 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
                         break;
                 }
             }
+        } catch (IOException error) {
+            Logger.Warn(error, "初始化 Mod 更新失败", LogBehavior.None);
+            host.Hint("Mod 更新失败：" + error.Message, 1, true);
         } catch (Exception error) { Logger.Warn(error, "初始化 Mod 更新失败"); }
     }
 

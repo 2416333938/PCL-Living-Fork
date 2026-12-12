@@ -1,7 +1,12 @@
+extern alias classic;
 using System.Collections;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -25,6 +30,56 @@ namespace PCLLF.Native.Facade.Tests;
 // These are hosted component checks, separate from the genuine product cold entry.
 internal static partial class ModFavoriteChecks {
     private static int Pending => (int)Native.Property(Native.Type("PCL.ResourceFavorites"), "PendingCount").GetValue(null)!;
+
+    internal static void CrossShell(FixtureEnvironment environment) {
+        using var scope = new Scope(environment);
+        var modern = typeof(ResourceFavorites);
+        var classic = typeof(classic::PCL.PageFavorites).Assembly.GetType("PCL.ResourceFavorites", throwOnError: true)!;
+        var classicStore = (ResourceFavoriteStore)Native.Property(classic, "Store").GetValue(null)!;
+        Native.Check(ReferenceEquals(scope.Store, classicStore), "The two frontend assemblies use different favorite snapshots.");
+
+        var project = Project("AcrossShells");
+        var classicToggle = Native.Method(classic, "Toggle");
+        var classicProject = Activator.CreateInstance(classicToggle.GetParameters()[0].ParameterType, project.ToJson())!;
+        bool ClassicHasFavorite() => (bool)Native.Method(classic, "IsFavorite").Invoke(null, [classicProject])!;
+        void AssertIdle() => Wait(() => Pending == 0 && (int)Native.Property(classic, "PendingCount").GetValue(null)! == 0);
+
+        var modernRow = new Border();
+        var classicRow = new Border();
+        int modernEvents = 0, classicEvents = 0;
+        Native.Method(modern, "Observe").Invoke(null, [modernRow, (EventHandler<EventArgs>)((_, _) => modernEvents++)]);
+        Native.Method(classic, "Observe").Invoke(null, [classicRow, (EventHandler<EventArgs>)((_, _) => classicEvents++)]);
+        scope.Observe(modernRow);
+        scope.Observe(classicRow);
+        int before = classicEvents;
+
+        Directory.CreateDirectory(Path.GetDirectoryName(scope.File)!);
+        using (var held = new FileStream(scope.File + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
+            ResourceFavorites.Toggle(project);
+            Native.Check((bool)Native.Method(classic, "IsBusy").Invoke(null, [classicProject])!,
+                "The classic row did not see the pending modern favorite.");
+            classicToggle.Invoke(null, [classicProject, null]);
+            Native.Check(Pending == 1, "Switching frontends admitted a duplicate toggle.");
+        }
+        AssertIdle();
+        Native.Check(ClassicHasFavorite() && classicEvents > before && classicStore.Snapshot.Count == 1,
+            "The classic frontend missed a favorite added by modern.");
+
+        before = modernEvents;
+        classicToggle.Invoke(null, [classicProject, null]);
+        AssertIdle();
+        Native.Check(!ResourceFavorites.IsFavorite(project) && modernEvents > before && scope.Store.Snapshot.Count == 0,
+            "The modern frontend missed a favorite removed by classic.");
+
+        var external = new ResourceFavoriteStore(scope.File);
+        Native.Check(external.TryToggle(ResourceFavorite.FromMetadata(project.ToJson(), DateTime.UtcNow), out bool saved, out _) && saved,
+            "The external writer fixture could not update favorites.");
+        before = modernEvents;
+        Native.Check(classicStore.Reload() && ResourceFavorites.IsFavorite(project) && modernEvents > before,
+            "Reloading favorites from classic did not publish the new snapshot to modern.");
+        environment.AssertNoForbiddenIo();
+    }
+
     internal static void Run(FixtureEnvironment environment) {
         using Scope scope = new(environment);
         LocalRows(scope);
@@ -32,6 +87,251 @@ internal static partial class ModFavoriteChecks {
         environment.AssertNoForbiddenIo();
         Console.WriteLine("PASS native resource favorites: original PageResource search/result/paging BAML, default online-controller host contract, native search/Enter/reset/source/tag/exact-version/loader/category combinations and last-item pagination; zero remote request callbacks and an unstarted favorites search loader; project identity, online/detail/local stars, cache metadata, writer heartbeat/failure/corruption and minimum-window/theme policies. Hosted component, not product cold entry.");
     }
+
+    internal static void Batch(FixtureEnvironment environment) {
+        BatchCompatibleFiles();
+        BatchSelectionPaging();
+        BatchInstalledCompatibility(environment);
+        ReadOnlyDeclarationRanges();
+        DownloadCompatibilityControls();
+        environment.AssertNoForbiddenIo();
+        Console.WriteLine("PASS favorite batch selection across pages and exact compatible release selection.");
+    }
+
+    private static void DownloadCompatibilityControls() {
+        const string key = "ToolDownloadModCompatibility";
+        object previous = Settings.Get(key);
+        var resources = Application.Current.Resources;
+        try {
+            var modern = new PageSetupSystem();
+            modern.ShowSection(FormMain.PageSubType.SetupDownload);
+            var modernCheck = (CheckBox)modern.FindName("CheckModDownloadCompatibility");
+            Native.Check(SettingService.GetKey(modernCheck) == key, "The workbench switch uses a different setting.");
+            Application.Current.Resources = new classic::PCL.ClassicApplicationResources();
+            var classicPage = new classic::PCL.PageSetupSystem();
+            classicPage.ShowSection(classic::PCL.FormMain.PageSubType.SetupDownload);
+            var classicCheck = (classic::PCL.MyCheckBox)classicPage.FindName("CheckModDownloadCompatibility");
+            Native.Check(classic::PCL.SettingService.GetKey(classicCheck) == key, "The classic switch uses a different setting.");
+            Application.Current.Resources = resources;
+            foreach (bool enabled in new[] { false, true }) {
+                Settings.Set(key, enabled);
+                SettingService.RefreshSettings(modernCheck);
+                Native.Check(modernCheck.IsChecked == enabled && ModDownloadCompatibility.Enabled == enabled,
+                    "The download compatibility preference did not reach the switch and the download path.");
+            }
+        } finally {
+            Application.Current.Resources = resources;
+            Settings.Set(key, previous);
+        }
+    }
+
+    private static void BatchInstalledCompatibility(FixtureEnvironment environment) {
+        string mods = Path.Combine(environment.Data, "favorite-compatibility", "mods");
+        Directory.CreateDirectory(mods);
+        var context = new ModDependencyInspector.InspectionContext { MinecraftVersion = "1.21.1", LoaderKnown = true };
+        context.LoaderVersions["fabricloader"] = "0.16.10";
+        Write("renamed.jar", "local_addon", breaks: new JObject { ["blocked"] = "*" });
+        Write("disabled.jar.disabled", "disabled_addon");
+        Write("old.jar", "older_mod");
+        Write("base.jar", "base_lib");
+        Write("base-user.jar", "base_user", depends: new JObject { ["base_lib"] = "<2.0.0" });
+        Write("preexisting.jar", "preexisting", depends: new JObject { ["already_missing"] = "*" });
+
+        var blocked = Selection("blocked");
+        var reverse = Selection("reverse");
+        var disabled = Selection("can_install");
+        var permittedUpdate = Selection("older_mod");
+        var incompatibleUpdate = Selection("base_lib");
+        var pair = Selection("first_in_pair");
+        var later = Selection("second_in_pair");
+        var library = Selection("unsafe_lib");
+        var dependent = Selection("needs_lib");
+        var dependencyPlan = new ModDownloadDependencyPlan<ResourceVersion>();
+        dependencyPlan.Dependencies.Add(new() { Project = library.Project, Version = library.Version, ProjectId = library.Project.Id! });
+        dependent = dependent with { Plan = dependencyPlan };
+
+        var accepted = new List<FavoriteModBatch.ModSelection> { blocked, reverse, disabled, permittedUpdate, incompatibleUpdate, pair, later, dependent };
+        var check = new ModDownloadCompatibility(mods, ModDependencyInspector.InspectForImpact(mods, context), default);
+        var declarations = new Dictionary<string, ModDependencyInspector.InspectionReport?>(StringComparer.Ordinal);
+        Add(blocked);
+        Add(reverse, breaks: new JObject { ["local_addon"] = "*" });
+        Add(disabled, breaks: new JObject { ["disabled_addon"] = "*" });
+        Add(permittedUpdate, "2.0.0");
+        Add(incompatibleUpdate, "2.0.0");
+        Add(pair);
+        Add(later, breaks: new JObject { ["first_in_pair"] = "*" });
+        Add(library, breaks: new JObject { ["local_addon"] = "*" });
+        Add(dependent, depends: new JObject { ["unsafe_lib"] = "*" });
+
+        var skips = FavoriteModBatch.RemoveConflicts(accepted, check, declarations, mods, default, allowMissingForNew: false);
+        Native.Check(accepted.Select(item => item.Project.Id).SequenceEqual(new[] { "can_install", "older_mod", "first_in_pair" }),
+            "Batch accepted a conflict, blocked an unrelated project, or failed to model a same-ID replacement.");
+        Native.Check(skips.All(skip => skip.Conflict) &&
+            skips.Select(skip => skip.Project.Id).ToHashSet().SetEquals(new[] { "blocked", "reverse", "base_lib", "second_in_pair", "needs_lib" }) &&
+            skips.Single(skip => skip.Project.Id == "needs_lib").Reason.Contains("unsafe_lib", StringComparison.Ordinal),
+            "A newly introduced conflict lacked its affected favorite or prerequisite reason.");
+        Native.Check(FavoriteModBatch.DownloadsFor(accepted, mods, out _).Length == 3 && Directory.GetFiles(mods).Length == 6,
+            "Batch still planned the skipped prerequisites or touched the instance during review.");
+
+        object oldPreference = Settings.Get(ModDownloadCompatibility.SettingKey);
+        try {
+            Settings.Set(ModDownloadCompatibility.SettingKey, false);
+            var withoutCheck = new FavoriteBatchPreview {
+                Target = new ModMinecraft.McInstance(Path.GetDirectoryName(mods)), Type = ResourceTypes.Mod,
+                Game = "1.21.1", Loaders = ModLoaders.Fabric, Folder = mods
+            };
+            FavoriteModBatch.ApplyCompatibility(withoutCheck, [blocked, disabled], checkDependencies: false, default,
+                () => throw new InvalidOperationException("Disabled compatibility still entered the local graph check."));
+            Native.Check(withoutCheck.Mods.Select(item => item.Project.Id).SequenceEqual(new[] { "blocked", "can_install" }) &&
+                withoutCheck.Skipped.Count == 0 && withoutCheck.CompatibilityNote is null && withoutCheck.VerifyMods is null,
+                "Turning off Mod compatibility still filtered local conflicts or queued post-download verification.");
+        } finally { Settings.Set(ModDownloadCompatibility.SettingKey, oldPreference); }
+
+        var late = Selection("unverified");
+        var remaining = new List<FavoriteModBatch.ModSelection> { late, disabled };
+        var proposed = FavoriteModBatch.DownloadsFor(remaining, mods, out _);
+        declarations[late.Key] = null;
+        Native.Check(check.FindConflict(proposed, declarations, default) is null, "An unavailable range was falsely reported as a known conflict.");
+        string staged = Path.Combine(environment.Data, "previewed-file.jar");
+        System.IO.File.WriteAllBytes(staged, Archive("unverified", "1.0.0", breaks: new JObject { ["local_addon"] = "*" }));
+        var report = check.ReadDownloaded([new(proposed[0], staged)], default);
+        declarations[late.Key] = report[late.Key];
+        Native.Check(check.FindConflict(proposed, declarations, default, downloaded: true) is { } after &&
+            after.Files.Single().Project.Id == "unverified", "Staged review failed to catch a conflict absent from the remote declaration preview.");
+        Console.WriteLine("PASS favorite compatibility: enabled local Mods, bidirectional conflicts, upgrades, disabled files, batch peers and staged fallback.");
+
+        FavoriteModBatch.ModSelection Selection(string id) => new(Project(id), new ResourceVersion {
+            Id = id + "-version", ProjectId = id, FileName = id + ".jar"
+        }, null);
+
+        void Write(string name, string id, JObject? depends = null, JObject? breaks = null) =>
+            System.IO.File.WriteAllBytes(Path.Combine(mods, name), Archive(id, "1.0.0", depends, breaks));
+
+        void Add(FavoriteModBatch.ModSelection item, string version = "1.0.0", JObject? depends = null, JObject? breaks = null) {
+            using var stream = new MemoryStream(Archive(item.Project.Id!, version, depends, breaks));
+            declarations.Add(item.Key, ModDependencyInspector.ReadArchiveDeclarations(stream, Path.Combine(mods, item.Version.FileName!), context, default));
+        }
+    }
+
+    private static byte[] Archive(string id, string version, JObject? depends = null, JObject? breaks = null, bool payload = false) {
+        using var bytes = new MemoryStream();
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true)) {
+            using (var writer = new StreamWriter(zip.CreateEntry("fabric.mod.json").Open())) {
+                var metadata = new JObject { ["schemaVersion"] = 1, ["id"] = id, ["name"] = id, ["version"] = version };
+                if (depends is not null) metadata["depends"] = depends;
+                if (breaks is not null) metadata["breaks"] = breaks;
+                writer.Write(metadata.ToString());
+            }
+            if (payload) {
+                using var unused = zip.CreateEntry("assets/fixture/payload.dat", CompressionLevel.NoCompression).Open();
+                unused.Write(new byte[512 * 1024]);
+            }
+        }
+        return bytes.ToArray();
+    }
+
+    private static void ReadOnlyDeclarationRanges() {
+        byte[] bytes = Archive("range_mod", "1.0.0", payload: true);
+        using var handler = new ArchiveRanges(bytes);
+        using var client = new HttpClient(handler);
+        var constructor = typeof(ModArchiveRangeStream).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+            [typeof(HttpClient), typeof(string), typeof(long), typeof(CancellationToken)], null)!;
+        using var stream = (Stream)constructor.Invoke([client, "https://cdn.modrinth.com/data/range_mod.jar", (long)bytes.Length, CancellationToken.None]);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+        using var reader = new StreamReader(archive.GetEntry("fabric.mod.json")!.Open());
+        Native.Check(reader.ReadToEnd().Contains("range_mod", StringComparison.Ordinal) && handler.Requests >= 2 &&
+            handler.BytesRead <= 3 * 32 * 1024, $"Reading Mod metadata fetched {handler.BytesRead} bytes including unrelated payload.");
+    }
+
+    private sealed class ArchiveRanges(byte[] archive) : HttpMessageHandler {
+        internal int Requests, BytesRead;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            var range = request.Headers.Range!.Ranges.Single();
+            int start = (int)range.From!.Value, end = (int)range.To!.Value;
+            Native.Check(Requests == 0 || request.Headers.IfMatch.Single().Tag == "\"unchanged\"", "Subsequent range did not pin the archive validator.");
+            Requests++;
+            BytesRead += end - start + 1;
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent) {
+                Content = new ByteArrayContent(archive, start, end - start + 1)
+            };
+            response.Headers.ETag = new EntityTagHeaderValue("\"unchanged\"");
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, archive.Length);
+            return Task.FromResult(response);
+        }
+    }
+
+    private static void BatchCompatibleFiles() {
+        const string game = "1.21.1", projectId = "ModBatch1";
+        var identity = new ResourceFavoriteIdentity(ResourcePlatforms.Modrinth, projectId);
+        var newest = VersionFor("latest.jar", 2);
+        var older = VersionFor("older.jar", 1);
+        var beta = VersionFor("beta.jar", 3);
+        beta.ReleaseType = ResourceVersion.ReleaseTypes.Beta;
+
+        var wrongGame = VersionFor("wrong-game.jar", 4);
+        wrongGame.ExactGameVersions = ["1.21.2"]; // The display/normalized game list still contains 1.21.1.
+        var wrongLoader = VersionFor("wrong-loader.jar", 4);
+        wrongLoader.ModLoaders = ModLoaders.Forge;
+        var wrongProject = VersionFor("wrong-project.jar", 4);
+        wrongProject.ProjectId = "OtherMod";
+        var wrongType = VersionFor("wrong-type.jar", 4);
+        wrongType.ResourceType = ResourceTypes.ResourcePack;
+        var unsafeName = VersionFor("../outside.jar", 4);
+        var wrongExtension = VersionFor("resource.zip", 4);
+        var unavailable = VersionFor("unavailable.jar", 4);
+        unavailable.DownloadUrls = null;
+        var missingUrls = VersionFor("no-urls.jar", 4);
+        missingUrls.DownloadUrls = [];
+        var noVersionId = VersionFor("no-id.jar", 4);
+        noVersionId.Id = "";
+        ResourceVersion[] incompatible = [wrongGame, wrongLoader, wrongProject, wrongType, unsafeName, wrongExtension, unavailable, missingUrls, noVersionId];
+
+        ResourceVersion? SelectFile(params ResourceVersion[] files) => FavoriteModBatch.CompatibleFile(files, identity, game, ModLoaders.Fabric);
+        Native.Check(SelectFile(incompatible) is null, "Batch downloads admitted a wrong game, loader, project, resource type, unsafe path or unavailable file.");
+        Native.Check(ReferenceEquals(SelectFile([.. incompatible, older, beta, newest]), newest),
+            "The batch picker did not prefer the newest compatible release over a newer beta.");
+        Native.Check(ReferenceEquals(SelectFile(beta), beta), "A compatible beta should remain available when the project has no matching release.");
+        var cached = VersionFor("cached.jar", 1);
+        cached.ExactGameVersions = null;
+        Native.Check(ReferenceEquals(SelectFile(cached), cached), "A cached version without a separate exact list could not use its declared game versions.");
+
+        ResourceVersion VersionFor(string name, int day) => new() {
+            Id = name,
+            FileName = name, DownloadUrls = ["https://cdn.modrinth.com/data/" + projectId + "/version/file.jar"],
+            ResourceType = ResourceTypes.Mod, ModLoaders = ModLoaders.Fabric, ProjectId = projectId,
+            GameVersions = [game], ExactGameVersions = [game], ReleaseType = ResourceVersion.ReleaseTypes.Release,
+            ReleaseDate = new DateTime(2026, 1, day)
+        };
+    }
+
+    private static void BatchSelectionPaging() {
+        using var page = new GlassResourceBrowserPage(null!, null);
+        var entries = Enumerable.Range(0, 43).Select(index => ResourceFavorite.FromMetadata(
+            Project("Batch" + index, type: index == 0 ? ResourceTypes.Shader : ResourceTypes.Mod).ToJson(), DateTime.UtcNow)).ToArray();
+        Native.Set(page, "_active", true);
+        Native.Set(page, "_category", (ResourceTypes?)ResourceTypes.Mod);
+        Native.Set(page, "_favoritesPerPage", 40);
+        Native.Set(page, "_favorites", entries);
+        var type = typeof(GlassResourceBrowserPage);
+        Native.Call(type, "PresentFavorites", page);
+        Button Action(string field) => (Button)Native.Get(page, field)!;
+        void Press(string field) => Action(field).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var selected = (HashSet<ResourceFavoriteIdentity>)Native.Get(page, "_selectedFavorites")!;
+        Native.Check(Action("_selectFavoritePage").IsEnabled && !Action("_downloadFavorites").IsEnabled,
+            "The favorites batch selection was unavailable or a batch action was enabled without a selection.");
+        Press("_selectFavoritePage");
+        Native.Check(selected.Count == 39 && !selected.Contains(entries[0].Identity) && !selected.Contains(entries[40].Identity),
+            "Selecting a favorites page included a shader or a Mod off the current page.");
+        Native.Call(type, "ChangePage", page, 1);
+        Press("_selectFavoritePage");
+        Native.Check(selected.Count == 42 && Action("_downloadFavorites").IsEnabled && Action("_removeFavorites").IsEnabled,
+            "Switching pages lost selected favorites or failed to enable the batch actions.");
+        Press("_clearFavoriteSelection");
+        Native.Check(selected.Count == 0 && !Action("_downloadFavorites").IsEnabled && !Action("_removeFavorites").IsEnabled,
+            "Clearing the selection left a batch action enabled.");
+    }
+
     private static void LocalRows(Scope s) {
         string firstRoot = Path.Combine(s.Root, "instance-a");
         s.Legacy = Path.Combine(firstRoot, "PCL", "Setup.ini"); Directory.CreateDirectory(Path.GetDirectoryName(s.Legacy)!);
@@ -136,7 +436,8 @@ internal static partial class ModFavoriteChecks {
         private readonly ModMinecraft.McInstance previousInstance = LauncherInstanceContext.Instance;
         private readonly Dictionary<string, ModAnimation.AniGroupEntry> groups = ModAnimation.AniGroups;
         private readonly int suppression = ModAnimation.AniControlEnabled;
-        private readonly List<DictionaryEntry> versions = new(), projects = new();
+        private readonly KeyValuePair<string, List<ResourceVersion>>[] versions;
+        private readonly List<DictionaryEntry> projects = new();
         private readonly IDictionary projectCache = (IDictionary)Native.Field(typeof(ResourceProject), "Cache").GetValue(null)!;
         private readonly List<FrameworkElement> observed = new();
         private readonly Dictionary<string, bool> settings = new[] { "LivingModpackMode", "LivingModpackExported", "UiHiddenPageFavorites" }.ToDictionary(key => key, key => Settings.Get<bool>(key));
@@ -145,7 +446,8 @@ internal static partial class ModFavoriteChecks {
         private readonly object searchHost;
         private readonly object? searchRequest;
         private int requests;
-        internal readonly IDictionary VersionCache = (IDictionary)Native.Field(typeof(ResourceVersion), "ProjectFilesCache").GetValue(null)!;
+        private readonly ResourceVersionListCache<ResourceVersion> versionCache =
+            (ResourceVersionListCache<ResourceVersion>)Native.Field(typeof(ResourceVersion), "ProjectFilesCache").GetValue(null)!;
         internal readonly string Root, File;
         internal readonly ResourceFavoriteStore Store;
         internal readonly Dictionary<string, byte[]> ModBytes = new();
@@ -158,7 +460,8 @@ internal static partial class ModFavoriteChecks {
             Store = (ResourceFavoriteStore)Native.Property(Native.Type("PCL.ResourceFavorites"), "Store").GetValue(null)!;
             Native.Check(Store.Snapshot.Count == 0, "Refusing pre-existing cached favorites");
             globals = new[] { "FrmMain", "FrmInstanceMod" }.ToDictionary(name => name, name => Native.Field(typeof(ModMain), name).GetValue(null));
-            foreach (DictionaryEntry pair in VersionCache) versions.Add(pair); foreach (DictionaryEntry pair in projectCache) projects.Add(pair);
+            versions = versionCache.Snapshot();
+            foreach (DictionaryEntry pair in projectCache) projects.Add(pair);
             object pipeline = Native.Field(Native.Type("PCL.ResourceCatalogRuntime"), "Pipeline").GetValue(null)!;
             networkHost = Native.Get(pipeline, "host")!; request = Native.Get(networkHost, "Request");
             Native.Set(networkHost, "Request", new Func<string, System.Net.Http.HttpMethod, string, string, JToken>((_, _, _, _) => {
@@ -181,7 +484,7 @@ internal static partial class ModFavoriteChecks {
             Native.Check(requests == 0, "Favorites unexpectedly requested a platform endpoint"); Native.Set(networkHost, "Request", request);
             Native.Set(searchHost, "Request", searchRequest);
             if (System.IO.File.Exists(File)) System.IO.File.Delete(File); Store.Reload();
-            VersionCache.Clear(); foreach (DictionaryEntry pair in versions) VersionCache[pair.Key] = pair.Value;
+            versionCache.Clear(); foreach (var pair in versions) versionCache.Store(pair.Key, pair.Value);
             projectCache.Clear(); foreach (DictionaryEntry pair in projects) projectCache[pair.Key] = pair.Value;
             foreach (var pair in globals) Native.Field(typeof(ModMain), pair.Key).SetValue(null, pair.Value);
             LauncherInstanceContext.Instance = previousInstance; foreach (var pair in settings) Native.Cache(pair.Key, pair.Value);

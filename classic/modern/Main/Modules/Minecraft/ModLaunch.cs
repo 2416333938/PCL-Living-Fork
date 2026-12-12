@@ -517,10 +517,11 @@ namespace PCL
                 RefreshPageAfterSwitch = new Action(() => global::PCL.ModMain.FrmLaunchLeft.RefreshPage(false, false)),
                 AprilGiveup = new Action(() => global::PCL.ModMain.FrmMain.AprilGiveup()),
                 RemoveInstanceSelectionPage = global::PCL.ModLaunch.RemoveInstanceSelectionPage,
+                OpenLaunchLog = MinecraftLaunchLogWindow.Open,
                 LoginPage = new Action(() => global::PCL.ModMain.FrmLaunchLeft.PageChangeToLogin()),
                 ClearLaunchLog = new Action(() => global::PCL.ModMain.FrmLaunchRight.LabLog.Text = ""),
                 LaunchingPage = new Action(() => global::PCL.ModMain.FrmLaunchLeft.PageChangeToLaunching()),
-                RefreshLaunching = new Action(() => global::PCL.ModMain.FrmLaunchLeft.Dispatcher.Invoke(global::PCL.ModMain.FrmLaunchLeft.LaunchingRefresh)),
+                RefreshLaunching = () => ModMain.FrmLaunchLeft?.RequestLaunchingRefresh(),
                 RefreshRecentVisibility = new Action(() => global::PCL.ModMain.FrmLaunchRight?.UpdateRecentWorldVisibility()),
                 RefreshLoginPage = new Action(() => global::PCL.ModMain.FrmLaunchLeft.RefreshPage(true, false)),
                 RefreshRecentWorlds = new Action(() => global::PCL.ModMain.FrmLaunchRight?.RefreshRecentWorlds()),
@@ -959,6 +960,7 @@ namespace PCL
             return LauncherApplicationServices.Launch.Start(Options);
         }
         internal static bool StartFromApplication(McLaunchOptions options) => Service.McLaunchStart(options);
+        internal static PCLCS.MinecraftLaunchLog CurrentLaunchLog => Service.CurrentLaunchLog;
         public static void McLaunchLog(global::System.String Text, global::MeloongCore.LogLevel Level = global::MeloongCore.LogLevel.Info)
         {
             global::PCL.ModLaunch.Service.McLaunchLog(Text, Level);

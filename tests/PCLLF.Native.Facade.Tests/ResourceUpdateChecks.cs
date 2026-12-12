@@ -69,7 +69,55 @@ internal static class ResourceUpdateChecks
         Console.WriteLine("PASS native resource-updates: real Main MR/CF matching, direct replacement without recycle copies, error/cancel/stale filename preservation; injected transport only, no HTTP.");
         ModUpdateWithNewRequiredDependency(scope.Root);
         ModUpdateRollsBack(scope.Root);
+        ModUpdateAcrossDirectories(scope.Root);
         LocalModSortChecks.Run(environment);
+    }
+
+    private static void ModUpdateAcrossDirectories(string root)
+    {
+        string fixture = Path.Combine(root, "mod-update-across-directories");
+        string mods = Path.Combine(fixture, "mods");
+        string versionMods = Path.Combine(mods, "1.12.2");
+        string cache = Path.Combine(fixture, "mods-cache");
+        Directory.CreateDirectory(versionMods);
+        string first = Path.Combine(mods, "shared-1.jar");
+        string second = Path.Combine(versionMods, "shared-1.jar");
+        ModJar(first, "first", "1");
+        ModJar(second, "second", "1");
+
+        var plan = new LegacyLocalModFiles<LocalResourceFile, ResourceProject, ResourceVersion, ModNet.NetFile>(
+            [Update(first), Update(second)], () => cache, (version, path) => new ModNet.NetFile(version.DownloadUrls, path));
+        try {
+            var files = plan.Files.Select(file => file.LocalPath).ToArray();
+            Native.Check(files.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 2 &&
+                files.All(path => Path.GetFileName(path) == "shared-2.jar"),
+                "Distinct update destinations need independent downloads that keep their original filenames.");
+            Directory.CreateDirectory(Path.GetDirectoryName(files[0])!);
+            Directory.CreateDirectory(Path.GetDirectoryName(files[1])!);
+            ModJar(files[0], "first", "2");
+            ModJar(files[1], "second", "2");
+            string firstHash = Hash(files[0]), secondHash = Hash(files[1]);
+            plan.Replace(() => { }, () => { }, CancellationToken.None);
+            Native.Check(!File.Exists(first) && !File.Exists(second) &&
+                Hash(Path.Combine(mods, "shared-2.jar")) == firstHash &&
+                Hash(Path.Combine(versionMods, "shared-2.jar")) == secondHash,
+                "The batch did not publish each downloaded mod to its own original directory.");
+        } finally { plan.Clean(); }
+        Native.Check(!Directory.EnumerateFileSystemEntries(Path.Combine(cache, "mods")).Any(),
+            "The batch left its download staging directories behind.");
+
+        ModJar(first, "first", "1");
+        var collision = Rejected(() => _ = new LegacyLocalModFiles<LocalResourceFile, ResourceProject, ResourceVersion, ModNet.NetFile>(
+            [Update(first), Update(Path.Combine(mods, "shared-2.jar"), "shared-2.jar")],
+            () => cache, (version, path) => new ModNet.NetFile(version.DownloadUrls, path)));
+        Native.Check(collision is IOException && collision.Message.Contains("重复目标文件", StringComparison.Ordinal),
+            "Different origin paths with the same final destination must still be rejected.");
+        Console.WriteLine("PASS batch mod updates with the same filename in different directories, staging cleanup, and real destination collision.");
+
+        static LocalResourceFile Update(string path, string oldName = "shared-1.jar") => new(path) {
+            ProjectVersion = new ResourceVersion { FileName = oldName },
+            UpdateFile = new ResourceVersion { FileName = "shared-2.jar", DownloadUrls = ["https://cdn.modrinth.com/data/fixture/version.jar"] }
+        };
     }
 
     private static void ModUpdateRollsBack(string root)
@@ -89,6 +137,7 @@ internal static class ResourceUpdateChecks
             string firstDownload = plan.Files[0].LocalPath;
             string secondDownload = plan.Files[1].LocalPath;
             Directory.CreateDirectory(Path.GetDirectoryName(firstDownload)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(secondDownload)!);
             ModJar(firstDownload, "provider", "2");
             ModJar(secondDownload, "sample", "2");
             Native.Check(Path.GetFileName(secondDownload) == "sample-enabled.jar.disabled",
@@ -151,6 +200,7 @@ internal static class ResourceUpdateChecks
             Action<CancellationToken>? replace = null;
             Action<LegacyModUpdateJob>? onStateChanged = null;
             string? dialogue = null;
+            string? hint = null;
             int captures = 0;
             var reachedCapture = new InvalidOperationException("Reached history capture");
             Native.Set(host, "HistoryBusy", new Func<bool>(() => false));
@@ -162,6 +212,7 @@ internal static class ResourceUpdateChecks
             Native.Set(host, "RefreshDownloadButton", new Action(() => { }));
             Native.Set(host, "RibbleDownloadButton", new Action(() => { }));
             Native.Set(host, "Background", new Action<Action, string, ThreadPriority>((_, _, _) => { }));
+            Native.Set(host, "Hint", new Action<string, int, bool>((message, _, _) => hint = message));
             Native.Set(host, "Message", new Func<string, string, string, string, bool, int>((body, title, _, _, _) => {
                 Native.Check(title is "Mod 更新需要核对" or "核对新版必需前置", "A blocked update did not show its dependency dialog.");
                 dialogue = body;
@@ -178,6 +229,9 @@ internal static class ResourceUpdateChecks
                 replace = apply;
                 return new LegacyModUpdateJob { Start = () => { }, AddTaskbar = () => { }, SetOnStateChanged = changed => onStateChanged = changed };
             }));
+            page.UpdateMods([selected, selected]);
+            Native.Check(replace is null && hint?.Contains(Path.Combine(mods, Path.GetFileName(candidate)), StringComparison.OrdinalIgnoreCase) == true,
+                "A genuinely conflicting update plan must show the destination before any download. Hint: " + hint);
             page.UpdateMods([selected]);
             Native.Check(replace is not null, "The real bulk update entry did not plan a downloaded replacement.");
             Exception failure = Rejected(() => replace!(CancellationToken.None));
@@ -278,11 +332,107 @@ internal static class ResourceUpdateChecks
             Native.Check(ModDependencyInspector.CheckPackUpdate(mods, context, changes, CancellationToken.None)
                 .Any(finding => finding.Message.Contains("无法完整核对新版模组", StringComparison.Ordinal)),
                 "The pack checker accepted a new archive whose metadata could not be read.");
+            CheckQualifiedMavenPackUpdate(fixture, context);
+            CheckJarJarSeverityChange(fixture, context);
             Console.WriteLine("PASS pack mod updates: baseline findings stay silent, new reverse constraints and duplicate IDs block, and coordinated candidates are checked together.");
             Console.WriteLine("PASS native Mod update: new missing, disabled and out-of-range NeoForge prerequisites are blocked before replacement, with an actionable dialog. Compatible files and unrelated baseline issues preserve the update path.");
         } finally {
             LauncherInstanceContext.Instance = previousInstance;
         }
+    }
+
+    private static void CheckJarJarSeverityChange(string fixture, ModDependencyInspector.InspectionContext context)
+    {
+        string mods = Path.Combine(fixture, "jarjar-severity-mods");
+        Directory.CreateDirectory(mods);
+        string first = Path.Combine(mods, "first.jar");
+        string second = Path.Combine(mods, "second.jar");
+        string candidate = Path.Combine(fixture, "jarjar-severity-candidate.jar");
+        Host(first, "first_host", "1.5", "[1,3)");
+        Host(second, "second_host", "2.5", "[1,3)");
+        Host(candidate, "second_host", "2.5", "[4,5)");
+        var failures = ModDependencyInspector.CheckPackUpdate(mods, context,
+            new Dictionary<string, string> { [second] = candidate }, CancellationToken.None);
+        Native.Check(failures.Any(item => item.Confirmed && item.Message.Contains("example:shared", StringComparison.Ordinal)),
+            "A previous JarJar selection warning masked a new unsatisfiable version intersection.");
+
+        void Host(string path, string id, string version, string range) {
+            string nested = Path.Combine(fixture, id + "-inner.jar");
+            if (File.Exists(nested)) File.Delete(nested);
+            ModJar(nested, "embedded", version);
+            ModJar(path, id, "1");
+            using var archive = ZipFile.Open(path, ZipArchiveMode.Update);
+            const string inside = "META-INF/jarjar/nested.jar";
+            var metadata = new JObject {
+                ["jars"] = new JArray(new JObject {
+                    ["identifier"] = new JObject { ["group"] = "example", ["artifact"] = "shared" },
+                    ["version"] = new JObject { ["range"] = range, ["artifactVersion"] = version },
+                    ["path"] = inside
+                })
+            };
+            using (var writer = new StreamWriter(archive.CreateEntry("META-INF/jarjar/metadata.json").Open()))
+                writer.Write(metadata);
+            using var output = archive.CreateEntry(inside).Open();
+            output.Write(File.ReadAllBytes(nested));
+        }
+    }
+
+    private static void CheckQualifiedMavenPackUpdate(string fixture, ModDependencyInspector.InspectionContext context)
+    {
+        string mods = Path.Combine(fixture, "qualified-maven-mods");
+        Directory.CreateDirectory(mods);
+        string consumer = Path.Combine(mods, "consumer.jar");
+        string provider = Path.Combine(mods, "provider.jar");
+        string candidate = Path.Combine(fixture, "qualified-provider.jar");
+        ModJar(consumer, "consumer", "1.0", """
+            [[dependencies.consumer]]
+            modId="provider"
+            type="optional"
+            versionRange="[0,)"
+            side="BOTH"
+            """);
+        ModJar(provider, "provider", "1.2.1");
+        var replacements = new Dictionary<string, string> { [provider] = candidate };
+
+        ModJar(candidate, "provider", "1.3.0+alpha");
+        var compatible = ModDependencyInspector.CheckPackUpdate(mods, context, replacements, CancellationToken.None);
+        Native.Check(compatible.Count == 0,
+            "A qualified Maven version above zero falsely blocked a pack update: " + string.Join(", ", compatible.Select(item => item.Message)));
+
+        File.Delete(candidate);
+        ModJar(candidate, "provider", "0-alpha");
+        var incompatible = ModDependencyInspector.CheckPackUpdate(mods, context, replacements, CancellationToken.None);
+        Native.Check(incompatible.Any(item => item.Confirmed && item.Message.Contains("provider", StringComparison.Ordinal)),
+            "The range [0,) must still reject Maven prereleases below zero.");
+
+        File.Delete(candidate);
+        ModJar(candidate, "provider", "${version}");
+        var unknown = ModDependencyInspector.CheckPackUpdate(mods, context, replacements, CancellationToken.None);
+        Native.Check(unknown.Any(item => !item.Confirmed && item.Message.Contains("无法核对", StringComparison.Ordinal)),
+            "An unresolved version must still require verification when introduced by an update.");
+
+        File.Delete(provider);
+        ModJar(provider, "provider", "${previous}");
+        var changedProvider = ModDependencyInspector.CheckPackUpdate(mods, context, replacements, CancellationToken.None);
+        Native.Check(changedProvider.Any(item => !item.Advisory && item.Message.Contains("${previous}", StringComparison.Ordinal)
+            && item.Message.Contains("${version}", StringComparison.Ordinal)),
+            "A replaced provider was waived because its consumer's unresolved declaration was already present.");
+
+        File.Delete(provider);
+        ModJar(provider, "provider", "1.2.1");
+        File.Delete(consumer);
+        ModJar(consumer, "consumer", "1.0");
+        File.Delete(candidate);
+        ModJar(candidate, "consumer", "2.0", """
+            [[dependencies.consumer]]
+            modId="provider"
+            type="discouraged"
+            versionRange="[0,)"
+            """);
+        var warning = ModDependencyInspector.CheckPackUpdate(mods, context,
+            new Dictionary<string, string> { [consumer] = candidate }, CancellationToken.None);
+        Native.Check(warning.Count == 1 && warning[0].Advisory && !warning[0].Confirmed,
+            "A NeoForge discouraged declaration must be kept as an advisory for a pack update.");
     }
 
     private static void ModJar(string path, string id, string version, string dependencies = "")

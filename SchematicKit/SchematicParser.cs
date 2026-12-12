@@ -12,10 +12,12 @@ public sealed class SchematicData
     public int Width;
     public int Height;
     public int Length;
-    public List<SchematicBlock> Blocks { get; } = [];
+    public List<SchematicBlock> Blocks { get; private set; } = [];
     public string? Error;
 
     public bool IsEmpty => Blocks.Count == 0;
+
+    internal void ReleaseBlockPositions() => Blocks = [];
 
     /// <summary>方块在三个轴上的实际包围范围；没有方块时返回 false。</summary>
     public bool TryGetBounds(out int minX, out int minY, out int minZ, out int maxX, out int maxY, out int maxZ)
@@ -74,11 +76,21 @@ public static class SchematicFormats
 
 /// <summary>
 ///     只读的投影解析器：把 .litematic / .schem / .nbt 转换成方块列表，不修改原文件。
-///     旧版 .schematic（MCEdit）与 Sponge v2/v3 的 varint 编码暂不支持，会通过
+///     旧版 .schematic（MCEdit）暂不支持，会通过
 ///     <see cref="SchematicData.Error" /> 说明原因。
 /// </summary>
 public static class SchematicParser
 {
+    private const int MaxSpongeVolume = 8_000_000;
+    private const int MaxLitematicVolume = 64_000_000;
+    private const int MaxPackedBlocks = 2_000_000;
+    private const int MaxStructureBlocks = 500_000;
+
+    private readonly record struct PaletteState(string Name, string? Properties)
+    {
+        public bool IsSolid { get; } = IsSolidName(Name);
+    }
+
     /// <summary>读取文件并提取方块列表；任何异常都会转成 <see cref="SchematicData.Error" />，不向外抛。</summary>
     internal static SchematicData Read(NbtCompound root, SchematicFormat format, CancellationToken token)
     {
@@ -115,7 +127,7 @@ public static class SchematicParser
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            data.Blocks.Clear();
+            data.ReleaseBlockPositions();
             data.Error = ex.Message;
             SchematicOptions.Log(ex, "解析投影方块失败");
         }
@@ -136,7 +148,7 @@ public static class SchematicParser
         var blocks = root.Get<NbtList>("blocks");
         if (palette is null || blocks is null) return;
 
-        var states = new (string Name, string? Properties)[palette.Count];
+        var states = new PaletteState[palette.Count];
         for (var i = 0; i < palette.Count; i++)
             states[i] = ReadPaletteEntry(palette[i]);
 
@@ -154,7 +166,7 @@ public static class SchematicParser
             var stateIndex = state.Value;
             if (stateIndex < 0 || stateIndex >= states.Length) continue;
 
-            AddBlock(data, x, y, z, states[stateIndex]);
+            AddBlock(data, x, y, z, states[stateIndex], MaxStructureBlocks);
         }
     }
 
@@ -164,21 +176,24 @@ public static class SchematicParser
         data.Width = root.Get<NbtShort>("Width")?.Value ?? 0;
         data.Height = root.Get<NbtShort>("Height")?.Value ?? 0;
         data.Length = root.Get<NbtShort>("Length")?.Value ?? 0;
-        int volume = Volume(data.Width, data.Height, data.Length);
+        Volume(data.Width, data.Height, data.Length, MaxSpongeVolume);
         var blocks = root.Get<NbtCompound>("Blocks");
         var palette = (blocks ?? root).Get<NbtCompound>("Palette");
         var bytes = (blocks?.Get<NbtByteArray>("Data") ?? root.Get<NbtByteArray>("BlockData"))?.Value;
         if (palette is null || bytes is null) throw new InvalidDataException("投影文件缺少 Sponge 方块数据。");
 
-        var states = new Dictionary<int, (string Name, string? Properties)>();
+        var states = new Dictionary<int, PaletteState>();
         foreach (var tag in palette)
             if (tag is NbtInt index && index.Value >= 0) states.Add(index.Value, SplitState(tag.Name ?? ""));
         int offset = 0;
-        for (int index = 0; index < volume; index++) {
+        for (int y = 0; y < data.Height; y++)
+        for (int z = 0; z < data.Length; z++)
+        for (int x = 0; x < data.Width; x++)
+        {
             token.ThrowIfCancellationRequested();
             if (!states.TryGetValue(ReadVarInt(bytes, ref offset), out var state))
                 throw new InvalidDataException("Sponge 方块状态索引无效。");
-            AddBlock(data, index % data.Width, index / data.Width / data.Length, index / data.Width % data.Length, state);
+            AddBlock(data, x, y, z, state, MaxPackedBlocks);
         }
     }
 
@@ -215,11 +230,11 @@ public static class SchematicParser
             if (signedX < 0) posX = checked(posX + signedX + 1);
             if (signedY < 0) posY = checked(posY + signedY + 1);
             if (signedZ < 0) posZ = checked(posZ + signedZ + 1);
-            int volume = Volume(sizeX, sizeY, sizeZ);
+            int volume = Volume(sizeX, sizeY, sizeZ, MaxLitematicVolume);
             totalVolume += volume;
-            if (totalVolume > MaxVolume) throw new InvalidDataException("投影区域总体积超过预览上限。");
+            if (totalVolume > MaxLitematicVolume) throw new InvalidDataException("投影区域总格数超过预览上限。");
 
-            var states = new (string Name, string? Properties)[paletteTag.Count];
+            var states = new PaletteState[paletteTag.Count];
             for (var i = 0; i < paletteTag.Count; i++)
                 states[i] = ReadPaletteEntry(paletteTag[i]);
 
@@ -227,34 +242,49 @@ public static class SchematicParser
             var values = statesTag.Value;
             if (values.LongLength * 64 < (long)volume * bits) throw new InvalidDataException("投影方块状态数据不完整。");
 
-            for (var y = 0; y < sizeY; y++)
-            for (var z = 0; z < sizeZ; z++)
-            for (var x = 0; x < sizeX; x++)
+            var mask = (1UL << bits) - 1;
+            bool zeroIsAir = states.Length > 0 && !states[0].IsSolid;
+            var nextCancellationCheck = 0;
+            for (var index = 0; index < volume;)
             {
-                var blockIndex = (y * sizeZ + z) * sizeX + x;
-                token.ThrowIfCancellationRequested();
-                var stateIndex = ReadLongBits(values, blockIndex * bits, bits);
-                if (stateIndex < 0 || stateIndex >= states.Length) continue;
-
-                AddBlock(data, checked(posX + x), checked(posY + y), checked(posZ + z), states[stateIndex]);
+                if (index >= nextCancellationCheck) {
+                    token.ThrowIfCancellationRequested();
+                    nextCancellationCheck = index + 4096;
+                }
+                long bitIndex = (long)index * bits;
+                var word = (int)(bitIndex >> 6);
+                var shift = (int)(bitIndex & 63);
+                int remaining = 64 - shift;
+                var value = (ulong)values[word] >> shift;
+                if (zeroIsAir && value == 0 && remaining >= bits) {
+                    // 跨打包字的状态可能在下一个字有非零位，只跳过当前字里完整的空气状态。
+                    index += remaining / bits;
+                    continue;
+                }
+                if (remaining < bits) value |= (ulong)values[word + 1] << remaining;
+                var stateIndex = (int)(value & mask);
+                if ((uint)stateIndex < (uint)states.Length && states[stateIndex].IsSolid) {
+                    int row = index / sizeX;
+                    AddBlock(data, checked(posX + index % sizeX), checked(posY + row / sizeZ),
+                        checked(posZ + row % sizeZ), states[stateIndex], MaxPackedBlocks);
+                }
+                index++;
             }
         }
     }
 
-    private const int MaxVolume = 8_000_000;
-
-    private static int Volume(int x, int y, int z)
+    private static int Volume(int x, int y, int z, int maxVolume)
     {
-        if (x <= 0 || y <= 0 || z <= 0 || (long)x * y > MaxVolume / z)
+        if (x <= 0 || y <= 0 || z <= 0 || (long)x * y > maxVolume / z)
             throw new InvalidDataException("投影尺寸超过预览上限。");
         return x * y * z;
     }
 
-    private static void AddBlock(SchematicData data, int x, int y, int z, (string Name, string? Properties) state)
+    private static void AddBlock(SchematicData data, int x, int y, int z, PaletteState state, int maxBlocks)
     {
-        if (string.IsNullOrEmpty(state.Name) || !IsSolid(state.Name)) return;
+        if (!state.IsSolid) return;
         if (x is < -1_000_000 or > 1_000_000 || y is < -1_000_000 or > 1_000_000 || z is < -1_000_000 or > 1_000_000 ||
-            data.Blocks.Count >= 500_000) throw new InvalidDataException("方块数量或坐标超过预览上限。");
+            data.Blocks.Count >= maxBlocks) throw new InvalidDataException("方块数量或坐标超过预览上限。");
         data.Blocks.Add(new SchematicBlock(x, y, z, state.Name, state.Properties));
     }
 
@@ -270,52 +300,39 @@ public static class SchematicParser
         throw new InvalidDataException("Sponge 方块数据不完整。");
     }
 
-    private static int ReadLongBits(long[] data, int bitIndex, int bitCount)
+    private static PaletteState ReadPaletteEntry(NbtTag? tag)
     {
-        if (bitCount <= 0 || bitCount > 32) return 0;
-        var result = 0UL;
-        for (var i = 0; i < bitCount; i++)
-        {
-            var globalBit = bitIndex + i;
-            var longIndex = globalBit >> 6;
-            if (longIndex >= data.Length) return 0;
-            var bit = (int)((ulong)data[longIndex] >> (globalBit & 63)) & 1;
-            result |= (ulong)bit << i;
-        }
-
-        return (int)result;
-    }
-
-    private static (string Name, string? Properties) ReadPaletteEntry(NbtTag? tag)
-    {
-        if (tag is not NbtCompound entry) return ("minecraft:stone", null);
+        if (tag is not NbtCompound entry) return new PaletteState("minecraft:stone", null);
         var name = entry.Get<NbtString>("Name")?.Value ?? "minecraft:stone";
         var properties = entry.Get<NbtCompound>("Properties");
-        if (properties is null) return (name, null);
+        if (properties is null) return new PaletteState(name, null);
 
         var parts = new List<string>();
         foreach (var child in properties)
             if (child is NbtString value)
                 parts.Add(child.Name + "=" + value.Value);
-        return (name, parts.Count == 0 ? null : string.Join(",", parts));
+        return new PaletteState(name, parts.Count == 0 ? null : string.Join(",", parts));
     }
 
     /// <summary>把 Sponge 的调色板键名拆成方块名与状态串。</summary>
-    private static (string Name, string? Properties) SplitState(string raw)
+    private static PaletteState SplitState(string raw)
     {
         var open = raw.IndexOf('[');
-        if (open < 0 || !raw.EndsWith("]", StringComparison.Ordinal)) return (raw, null);
-        return (raw[..open], raw[(open + 1)..^1]);
+        if (open < 0 || !raw.EndsWith("]", StringComparison.Ordinal)) return new PaletteState(raw, null);
+        return new PaletteState(raw[..open], raw[(open + 1)..^1]);
     }
 
-    private static bool IsSolid(string name)
+    private static bool IsSolidName(string name)
     {
-        var id = name;
-        var cut = id.IndexOfAny(['[', '{']);
+        if (name.Length == 0) return false;
+        var id = name.AsSpan();
+        var cut = id.IndexOfAny('[', '{');
         if (cut >= 0) id = id[..cut];
-        id = id.Trim().ToLowerInvariant();
-        if (id.StartsWith("minecraft:", StringComparison.Ordinal)) id = id[10..];
-        // 只排除三种空气，不能用包含判断：oak_stairs 这类名字里也含有 "air"
-        return id is not ("air" or "cave_air" or "void_air" or "structure_void");
+        id = id.Trim();
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        if (id.StartsWith("minecraft:", comparison)) id = id["minecraft:".Length..];
+        // oak_stairs 这类实心方块名也包含 air，必须按完整 ID 匹配。
+        return !id.Equals("air", comparison) && !id.Equals("cave_air", comparison) &&
+               !id.Equals("void_air", comparison) && !id.Equals("structure_void", comparison);
     }
 }

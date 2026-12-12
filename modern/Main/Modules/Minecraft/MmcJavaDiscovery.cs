@@ -67,8 +67,9 @@ internal static class MmcJavaDiscovery {
             if (inspection.Management.CanUseLegacyBackend) return null;
             if (!inspection.IsConsistent) return ManagementFailure(inspection);
             var state = States.GetValue(instance, _ => new());
+            bool searching = worker.Running && IsCurrentRequest(instance, worker);
             lock (state) {
-                if (worker.Running) return new(InstanceJavaPreviewState.Searching, "正在按整合包组件声明和实际 Java 检查选择……");
+                if (searching) return new(InstanceJavaPreviewState.Searching, "正在按整合包组件声明和实际 Java 检查选择……");
                 if (state.Value.State==InstanceJavaPreviewState.Searching)
                     return new(InstanceJavaPreviewState.Failed, "Java 识别未完成，请修改设置或重新打开页面后重试。", 1);
                 return state.Value with { Message = state.Value.Message + (state.Declaration.Length==0 ? "" : "\r\n" + state.Declaration) };

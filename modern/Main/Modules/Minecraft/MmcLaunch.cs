@@ -80,7 +80,6 @@ public static class MmcLaunch {
                         break;
                     case "launch-artifact-scope-start":
                         Advance(prepInitProgress, ref maxInit, 1.0);
-                        prepDownloadProgress?.Set(1);
                         Advance(prepWorkProgress, ref maxWork, 0.05);
                         shouldLog = loggedPhases.Add(value.Phase);
                         break;
@@ -88,7 +87,10 @@ public static class MmcLaunch {
                     case "asset-index-preparation": Advance(prepWorkProgress, ref maxWork, 0.28); break;
                     case "asset-object-preparation": Advance(prepWorkProgress, ref maxWork, 0.45); break;
                     case "asset-view-materialization": Advance(prepWorkProgress, ref maxWork, 0.65); break;
-                    case "launch-preserved-check-start": Advance(prepWorkProgress, ref maxWork, 0.72); break;
+                    case "launch-preserved-check-start":
+                        prepDownloadProgress?.Set(1);
+                        Advance(prepWorkProgress, ref maxWork, 0.72);
+                        break;
                     case "launch-preserved-check-complete": Advance(prepWorkProgress, ref maxWork, 0.78); break;
                     case "launch-bind-start": Advance(prepWorkProgress, ref maxWork, 0.82); break;
                     case "launch-bind-complete": Advance(prepWorkProgress, ref maxWork, 0.88); break;
@@ -165,7 +167,7 @@ public static class MmcLaunch {
             var prepDownloadProgress = prepSlices?[1];
             var prepWorkProgress = prepSlices?[2];
             ProgressProvider activeDownloadProgress = null;
-            var primary = MmcSavedSourceStore.ReadPrimary(paths);
+            var primary = MmcSavedSourceStore.ReadPrimary(paths, token);
             instanceId = primary.Definition.InstanceId;
             paths = MmcInstancePaths.Resolve(instance.PathVersion, primary.Definition.Layout.GameRootLeaf);
             ReconcilePrevious(paths, instanceId, pins, token,runtimeAuthority);
@@ -226,8 +228,16 @@ public static class MmcLaunch {
             RunPackageCommand(MmcRuntimeCommandStage.PreLoad, null, token);
             activeDownloadProgress = prepDownloadProgress;
             var backendProgress = CreateBackendProgress(prepInitProgress, prepDownloadProgress, prepWorkProgress);
+            ImmutableArray<MmcInstanceLaunchSupportInput> supportInputs = [];
+            if (preferences.RuntimeSettings.WrapperMode == MmcRuntimeWrapperMode.JavaWrapper) {
+                byte[] bridge = MmcRuntimeBridgeTransport.CreateJarBytes();
+                supportInputs = [new("JavaWrapper.jar", WrapperBytes(), WrapperSha256),
+                    new("MmcExactBridge.jar", bridge, Convert.ToHexStringLower(SHA256.HashData(bridge)))];
+            }
             var result = await backend.PrepareLaunchAsync(new(paths.InstanceRoot, java.Environment, primary.Definition.InstanceId,
                 primary.Definition.Generation) {
+                    ExpectedPrimarySha256 = primary.Sha256,
+                    SupportInputs = supportInputs,
                     PreloadedSources = java.RequiresVariantAdoption ? null : saved,
                     PreloadedSourcesPrimarySha256 = java.RequiresVariantAdoption ? null : primary.Sha256
                 }, token, backendProgress).ConfigureAwait(false);
@@ -235,12 +245,7 @@ public static class MmcLaunch {
             prepared = result.Snapshot ?? throw new IOException("MMC 环境准备未完成：" + result.Failure);
             prepareProgress?.Set(1);
             instance.Load();
-            if (preferences.RuntimeSettings.WrapperMode == MmcRuntimeWrapperMode.JavaWrapper) {
-                byte[] bridge = MmcRuntimeBridgeTransport.CreateJarBytes();
-                support = (await MmcInstanceBackend<ModNet.NetFile>.PrepareLaunchSupportAsync(prepared,
-                    new[] { new MmcInstanceLaunchSupportInput("JavaWrapper.jar", WrapperBytes(), WrapperSha256),
-                        new MmcInstanceLaunchSupportInput("MmcExactBridge.jar", bridge, Convert.ToHexStringLower(SHA256.HashData(bridge))) }, token).ConfigureAwait(false)).ToArray();
-            } else support = [];
+            support = result.Support.ToArray();
             var authProgress = tailProgress?.SplitTo(0.65);
             await authentication.PrepareAsync(prepared, java.Java, authProgress, token).ConfigureAwait(false);
             tailProgress?.Set(0.7);
@@ -295,10 +300,9 @@ public static class MmcLaunch {
                 // The named admission mutex is thread-affine. Block only this worker while the
                 // pure runtime reader finishes, retaining the same thread through Process.Start.
                 admission = AcquireQuiescedAdmission(prepared.Paths.InstanceRoot, prepared.Definition.InstanceId, token);
-                MmcInstanceBackend<ModNet.NetFile>.ValidatePreparedLaunch(admission.Lease, prepared);
                 MmcLaunchPreferences.Revalidate(instance, preferences);
                 authentication.Revalidate(instance, ModLaunch.McLoginLoader.Output, java.Java);
-                runtime = MmcRuntimeLaunchBuilder.BuildAsync(request, token).GetAwaiter().GetResult();
+                runtime = MmcRuntimeLaunchBuilder.BuildPreparedAsync(admission.Lease, prepared, request, token).GetAwaiter().GetResult();
                 var classes = MmcClasspathInspector.ObserveAsync(runtime, token).GetAwaiter().GetResult();
                 string wrapperHash = Support("JavaWrapper.jar")?.Sha256 ?? Convert.ToHexStringLower(SHA256.HashData("PCLLF:direct-main:v1"u8));
                 var authority = MmcLaunchAuthorityEvaluator.Evaluate(prepared.Definition, prepared.BoundPlan, saved.Resolved.Resolution.Profile,

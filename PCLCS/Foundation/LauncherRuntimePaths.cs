@@ -7,9 +7,7 @@ namespace PCLCS;
 
 /// <summary>LF-owned runtime files. Persistent preferences continue to use the shared PCL paths.</summary>
 public static class LauncherRuntimePaths {
-    public const string DirectoryName = "PCL-LF";
-    private const string DataDirectoryName = "PCL";
-    private const string UpdateDirectoryName = "LF_Updates";
+    public const string DirectoryName = LauncherUpdatePaths.PortableDirectoryName;
     public const string LogFilePrefix = "LF_log";
     public const string LatestLogName = LogFilePrefix + "1.txt";
     public const string LatestLaunchScriptName = "LF_LatestLaunch.bat";
@@ -18,20 +16,13 @@ public static class LauncherRuntimePaths {
     public static string RoamingFolder => Path.Combine(Paths.AppData, DirectoryName);
     public static string SystemFolder(string drive) => Path.Combine(drive, "ProgramData", DirectoryName);
     public static string DefaultTempFolder => PathUtils.AddSlashSuffix(Path.Combine(Path.GetTempPath(), DirectoryName));
-    public static string DataFolder(string basePath) => Path.Combine(basePath, DataDirectoryName);
+    public static string DataFolder(string basePath) => Path.Combine(basePath, LauncherUpdatePaths.DataDirectoryName);
     public static string LogFile(string basePath) => Path.Combine(DataFolder(basePath), LatestLogName);
     public static string LatestLaunchScript(string basePath) => Path.Combine(DataFolder(basePath), LatestLaunchScriptName);
-    public static string UpdateFolder(string basePath) => Path.Combine(DataFolder(basePath), UpdateDirectoryName);
+    public static string UpdateFolder(string basePath) => Path.Combine(DataFolder(basePath), LauncherUpdatePaths.CurrentStagingName);
 
     // Updates started by older LF releases must still hand off from their original staging folders.
-    public static bool IsUpdateFolder(string path) {
-        string? parent = Path.GetFileName(Path.GetDirectoryName(path));
-        string name = Path.GetFileName(path);
-        var comparer = StringComparer.OrdinalIgnoreCase;
-        if (comparer.Equals(parent, DataDirectoryName))
-            return comparer.Equals(name, UpdateDirectoryName) || comparer.Equals(name, "Updates");
-        return comparer.Equals(parent, DirectoryName) && comparer.Equals(name, "Updates");
-    }
+    public static bool IsUpdateFolder(string path) => LauncherUpdatePaths.IsStagingFolder(path);
 
     public static string TempFolder(string? sharedPreference) {
         if (string.IsNullOrWhiteSpace(sharedPreference)) return DefaultTempFolder;

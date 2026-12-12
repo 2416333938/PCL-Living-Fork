@@ -48,42 +48,48 @@ public void McLaunchJava(LegacyLaunchTask<int, int> Task)
     private int? launchRamMiB;
     private LegacyMinecraftLibrary[] launchFreeTypeLibraries = [];
 
-    public void McLaunchArgumentMain(LegacyLaunchTask<string, int> Loader)
+    public void McLaunchArgumentMain(LegacyLaunchTask<string, int> Loader) => BuildLaunchArguments(SelectedJavaLibraries(true).ToArray());
+
+    private void BuildLaunchArguments(LegacyMinecraftLibrary[] libraries)
     {
         launchRamMiB = null;
         launchFreeTypeLibraries = [];
         // 获取基础参数
         var Arguments = new List<string>();
         McLaunchLog("参数获取开始");
-        Arguments.AddRange(McLaunchArgumentsJVM()); // JVM 参数
+        Arguments.AddRange(BuildJvmArguments(libraries)); // JVM 参数
         Arguments.Add((string)McInstanceSelected.JsonObject["mainClass"]); // mainClass
         Arguments.AddRange(McLaunchArgumentsGame()); // 游戏参数
         // 替换
         McLaunchLog("=================== 启动参数开始 ===================");
-        var Replacements = McLaunchArgumentsReplace(Arguments).ToList();
-        string Argument = "";
+        var Replacements = BuildReplacements(Arguments, libraries).ToList();
+        var command = new StringBuilder();
         foreach (var OriginalArg in Arguments)
         {
             var Arg = OriginalArg;
             // 应用替换标记
-            foreach (var Replacement in Replacements)
-                Arg = Arg.Replace(Replacement.Key, Replacement.Value);
+            if (Arg.Contains("${", StringComparison.Ordinal))
+                foreach (var replacement in Replacements)
+                    Arg = Arg.Replace(replacement.Key, replacement.Value);
             // 为带特殊字符的参数添加双引号
-            if (Arg.IndexOfAny(new[] { '&', '|', '<', '>', '^', ' ' }) >= 0 && !Arg.StartsWithF("\"") && !Arg.EndsWithF("\""))
+            if (Arg.AsSpan().IndexOfAny("&|<>^ ") >= 0 && !Arg.StartsWithF("\"") && !Arg.EndsWithF("\""))
             {
                 Arg = $"\"{Arg.Replace("\"", @"\""")}\""; // 转义在原本参数中间的双引号
             }
             // 输出
-            McLaunchLog(Arg);
-            Argument += Arg + " ";
+            // Individual values may be credentials whose option name was on the preceding line.
+            WriteLaunchLog(Arg, LogLevel.Info, false);
+            command.Append(Arg).Append(' ');
         }
         McLaunchLog("=================== 启动参数结束 ===================");
         // 输出
-        McLaunchArgument = Argument.TrimEnd();
+        McLaunchArgument = command.ToString().TrimEnd();
     }
 
 
-public List<string> McLaunchArgumentsJVM()
+    public List<string> McLaunchArgumentsJVM() => BuildJvmArguments(null);
+
+    private List<string> BuildJvmArguments(LegacyMinecraftLibrary[] libraries)
     {
         var Args = new List<string>();
 
@@ -200,7 +206,8 @@ public List<string> McLaunchArgumentsJVM()
         McLaunchLog("使用 JLW：" + UseJLW);
 
         // LUA
-        bool UseLUA = !Setting<bool>("LaunchAdvanceDisableLUA") && !Setting<bool>("VersionAdvanceDisableLUA", McInstanceSelected) && SelectedJavaLibraries(false).Select(e => e.OriginalName).Contains("org.lwjgl:lwjgl:3.4.1");
+        bool UseLUA = !Setting<bool>("LaunchAdvanceDisableLUA") && !Setting<bool>("VersionAdvanceDisableLUA", McInstanceSelected) &&
+            (libraries ?? SelectedJavaLibraries(false)).Any(library => library.OriginalName == "org.lwjgl:lwjgl:3.4.1");
         if (UseLUA)
             Args.Add($"-javaagent:\"{LaunchUtils.ExtractPatch(@"Launch\LwjglUnsafeAgent.jar", host.PureFolder())}\"");
         McLaunchLog("使用 LUA：" + UseLUA);
@@ -239,9 +246,8 @@ public List<string> McLaunchArgumentsJVM()
         // 1：在 Java 21+ 使用分代 ZGC，20- 使用 G1GC
         // 2：仅 G1GC
         // 3：不指定，玩家自定义
-        int SetupType = Setting<int>("LaunchAdvanceGC");
-        if (McInstanceSelected is not null && Setting<int>("VersionAdvanceGC", McInstanceSelected) > 0)
-            SetupType = Setting<int>("VersionAdvanceGC", McInstanceSelected) - 1; // 去掉默认
+        int instanceGc = Setting<int>("VersionAdvanceGC", McInstanceSelected);
+        int SetupType = instanceGc > 0 ? instanceGc - 1 : Setting<int>("LaunchAdvanceGC");
         if (PrepareJavaGcArguments(Args, McLaunchJavaSelected.VirtualMachine, SetupType, McLaunchJavaSelected.Is32Bit))
         {
             // 确定是使用 G1GC 还是 ZGC
@@ -261,7 +267,7 @@ public List<string> McLaunchArgumentsJVM()
                 Args.Add("-XX:+UseG1GC");
                 Args.Add("-XX:G1NewSizePercent=20");
                 Args.Add("-XX:G1ReservePercent=20");
-                Args.Add("-XX:G1HeapRegionSize=32M");
+                Args.Add($"-XX:G1HeapRegionSize={TunedG1RegionMiB(McLaunchJavaSelected.Version.Major, TargetRam)}M");
                 Args.Add("-XX:MaxGCPauseMillis=50");
                 if (!host.Debug())
                     Args.Add("-XX:+PerfDisableSharedMem");
@@ -341,6 +347,14 @@ public List<string> McLaunchArgumentsJVM()
         return DeduplicateJavaArguments(Args, true);
     }
 
+
+    // Give small and medium heaps finer evacuation granularity without making common
+    // texture buffers humongous. Keep the original sizing on legacy and newer VMs.
+    internal static int TunedG1RegionMiB(int javaMajor, int heapMiB)
+    {
+        if (javaMajor is < 17 or > 24) return 32;
+        return heapMiB switch { <= 2048 => 8, <= 4096 => 16, _ => 32 };
+    }
 
     internal static bool PrepareJavaGcArguments(List<string> arguments, string virtualMachine, int gcMode, bool x86)
     {
@@ -486,25 +500,30 @@ public List<string> McLaunchArgumentsGame()
     }
 
 
-public IEnumerable<(string Key, string Value)> McLaunchArgumentsReplace(List<string> Arguments)
+    public IEnumerable<(string Key, string Value)> McLaunchArgumentsReplace(List<string> Arguments) =>
+        BuildReplacements(Arguments, null);
+
+    private IEnumerable<(string Key, string Value)> BuildReplacements(List<string> Arguments, LegacyMinecraftLibrary[] libraries)
     {
         // 基础参数
         yield return ("${classpath_separator}", ";");
         yield return ("${natives_directory}", PathUtils.RemoveSlashSuffix(GetNativesFolder()));
-        yield return ("${library_directory}", PathUtils.ToShortPath(host.SelectedFolder() + "libraries"));
-        yield return ("${libraries_directory}", PathUtils.ToShortPath(host.SelectedFolder() + "libraries"));
+        string libraryRoot = PathUtils.ToShortPath(host.SelectedFolder() + "libraries");
+        yield return ("${library_directory}", libraryRoot);
+        yield return ("${libraries_directory}", libraryRoot);
         yield return ("${pure_directory}", PathUtils.RemoveSlashSuffix(host.PureFolder())); // 由 PCL 添加，这会允许在分割参数并去重后再替换路径，防止路径中的特殊字符影响参数分割和去重
         yield return ("${launcher_name}", "PCL");
         yield return ("${launcher_version}", host.VersionCode());
         yield return ("${version_name}", McInstanceSelected.Name);
-        yield return ("${game_directory}", PathUtils.ToShortPath(Strings.Left(McInstanceSelected.PathIndie, McInstanceSelected.PathIndie.Count() - 1)));
+        yield return ("${game_directory}", PathUtils.ToShortPath(PathUtils.RemoveSlashSuffix(McInstanceSelected.PathIndie)));
         yield return ("${assets_root}", PathUtils.ToShortPath(host.SelectedFolder() + "assets"));
         yield return ("${user_properties}", "{}");
-        yield return ("${auth_player_name}", McLoginLoader.Output.Name);
-        yield return ("${auth_uuid}", McLoginLoader.Output.Uuid);
-        yield return ("${auth_access_token}", McLoginLoader.Output.AccessToken);
-        yield return ("${access_token}", McLoginLoader.Output.AccessToken);
-        yield return ("${auth_session}", McLoginLoader.Output.AccessToken);
+        var login = McLoginLoader.Output;
+        yield return ("${auth_player_name}", login.Name);
+        yield return ("${auth_uuid}", login.Uuid);
+        yield return ("${auth_access_token}", login.AccessToken);
+        yield return ("${access_token}", login.AccessToken);
+        yield return ("${auth_session}", login.AccessToken);
         yield return ("${user_type}", "msa"); // #1221
         yield return ("${primary_jar}", PathUtils.ToShortPath(McInstanceSelected.PathVersion + McInstanceSelected.Name + ".jar")); // #6942
         yield return ("${game_assets}", PathUtils.ToShortPath(host.SelectedFolder() + @"assets\virtual\legacy")); // 1.5.2 的 pre-1.6 资源索引应与 legacy 合并
@@ -567,7 +586,7 @@ public IEnumerable<(string Key, string Value)> McLaunchArgumentsReplace(List<str
         // 支持库
         var Cps = new List<string>();
         string OptiFineCp = null;
-        var libraries = SelectedJavaLibraries(true).ToArray();
+        libraries ??= SelectedJavaLibraries(true).ToArray();
         launchFreeTypeLibraries = libraries.Where(library => library.RequiredSecuritySha256 is not null).ToArray();
         foreach (LegacyMinecraftLibrary Library in libraries)
         {

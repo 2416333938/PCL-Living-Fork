@@ -192,7 +192,7 @@ internal static class MmcImportChecks {
                 DownloadCreated = _ => { forbidden++; throw new IOException("Refused MMC fixtures cannot start downloads."); }
             }));
             Set("RequestTempFolder", new Func<string>(() => { if (MmcPhase) Forbidden("ordinary temporary folder"); string folder = Path.Combine(Root, "temporary", Guid.NewGuid().ToString("N")) + Path.DirectorySeparatorChar; Directory.CreateDirectory(folder); temporary.Add(folder); return folder; }));
-            Set("InstallGame", new Func<string, string, McComponents, List<ModLoader.LoaderBase>>((name, folder, components) => { if (MmcPhase) Forbidden("ordinary InstallGame"); OrdinaryRequests.Add(new(name, folder, components)); return []; }));
+            Set("InstallGame", new Func<string, string, McComponents, string, List<ModLoader.LoaderBase>>((name, folder, components, _) => { if (MmcPhase) Forbidden("ordinary InstallGame"); OrdinaryRequests.Add(new(name, folder, components)); return []; }));
             Set("Start", new Action<ModLoader.LoaderBase, string>((loader, _) => { var task = (Combo)loader; tasks.Add(task); task.State = ModBase.LoadState.Canceled; foreach (var child in task.Loaders) child.State = ModBase.LoadState.Canceled; }));
             Set("AttachInstallState", new Action<ModLoader.LoaderBase>(_ => { if (MmcPhase) Forbidden("ordinary installation cleanup"); }));
             Set("AddTaskbar", new Action<ModLoader.LoaderBase>(task => ModLoader.LoaderTaskbar.Add(task)));

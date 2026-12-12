@@ -26,7 +26,7 @@ namespace PCL
             ModPack,
             Update
         }
-        protected internal static Dictionary<string, List<ResourceVersion>> ProjectFilesCache = new Dictionary<string, List<ResourceVersion>>();
+        protected internal static readonly ResourceVersionListCache<ResourceVersion> ProjectFilesCache = new();
 
         public static ResourceVersion FromPlatformJson(JObject Data, ResourceTypes ExpectedResourceType)
         {

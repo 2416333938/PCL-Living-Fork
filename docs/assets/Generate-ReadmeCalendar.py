@@ -13,6 +13,7 @@ import re
 import struct
 import subprocess
 import urllib.request
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 CST = dt.timezone(dt.timedelta(hours=8))
@@ -62,6 +63,8 @@ def extract_release_summary(body: str, fallback: str) -> str:
         clean = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", line)
         clean = clean.replace("**", "").replace("`", "").strip()
         clean = re.sub(r"^PCL Living Fork[^。]*。", "", clean).strip()
+        if clean.startswith(("适用于 Windows", "运行环境")):
+            continue
         if clean:
             first_para = clean
             break
@@ -923,12 +926,28 @@ BLOCK_THEMES = {
 }
 
 
+def load_brand_logo_path(repo: Path) -> str | None:
+    """Read the single monochrome vector path from modern/Main/Images/Branding/PCLLF.svg."""
+    logo_file = repo / "modern/Main/Images/Branding/PCLLF.svg"
+    if not logo_file.is_file():
+        return None
+    try:
+        root = ET.parse(logo_file).getroot()
+        for elem in root.iter():
+            if elem.tag.endswith("path") and elem.attrib.get("d"):
+                return elem.attrib["d"]
+    except Exception:
+        return None
+    return None
+
+
 def render_blocks(
     commits: dict[str, int],
     releases: list[dict],
     today: dt.date,
     dark: bool,
     stars: dict[str, int] | None = None,
+    logo_path: str | None = None,
 ) -> str:
     """Block poster: bitmap numerals, a stacked-block commit skyline (one block = 2x commits) and a two-ink riso palette."""
     import math
@@ -957,12 +976,23 @@ def render_blocks(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" fill="none" role="img" aria-labelledby="calendar-title calendar-description">',
         '<title id="calendar-title">PCL Living Fork · 开发脉搏</title>',
         '<desc id="calendar-description">以方块堆叠呈现的近 5 周每日提交、像素数字仓库统计、Star 增长与最近发布，由 GitHub Actions 自动同步。</desc>',
+        '<defs>',
+        f'  <clipPath id="calendar-frame"><rect x="1" y="1" width="{width - 2}" height="{height - 2}" rx="9.5"/></clipPath>',
+        '</defs>',
         '<style>',
         "  .ui { font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', -apple-system, sans-serif; }",
         "  .mono { font-family: 'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, monospace; font-variant-numeric: tabular-nums; }",
         '</style>',
         f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="10" fill="{t["paper"]}" stroke="{t["frame"]}"/>',
     ]
+    if logo_path:
+        logo_op = "0.16" if dark else "0.13"
+        out.append(
+            f'<g clip-path="url(#calendar-frame)">'
+            f'<g transform="translate(744 474) rotate(-9 99 99) scale(0.158)" opacity="{logo_op}">'
+            f'<path d="{logo_path}" fill="{t["blue"]}" fill-rule="evenodd"/>'
+            f'</g></g>'
+        )
 
     def txt(x: float, y: float, value: str, size: float = 12, color: str | None = None, weight: int = 400, cls: str = "ui", anchor: str = "start", spacing: float = 0) -> None:
         ls = f' letter-spacing="{spacing}"' if spacing else ""
@@ -995,9 +1025,9 @@ def render_blocks(
 
     def release_mark(x: float, y: float, stable: bool, size: float = 8) -> None:
         if stable:
-            out.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{size}" height="{size}" fill="{t["orange"]}"/>')
+            out.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{size}" height="{size}" rx="1.5" fill="{t["orange"]}"/>')
         else:
-            out.append(f'<rect x="{x + 0.75:.1f}" y="{y + 0.75:.1f}" width="{size - 1.5}" height="{size - 1.5}" stroke="{t["orange"]}" stroke-width="1.5"/>')
+            out.append(f'<rect x="{x + 0.75:.1f}" y="{y + 0.75:.1f}" width="{size - 1.5}" height="{size - 1.5}" rx="1.5" stroke="{t["orange"]}" stroke-width="1.5"/>')
 
     # --- Masthead: a 3x3 block emblem + wordmark ---
     emblem = ("bbo", "b.b", "obb")
@@ -1074,12 +1104,12 @@ def render_blocks(
         level = 0 if count <= 0 else min(max_blocks, math.ceil(math.log2(count + 1)))
         out.append(f'<g><title>{day.isoformat()} · {count} 次提交</title>')
         if future:
-            out.append(f'<rect x="{bx + 0.5:.1f}" y="{base - block + 0.5:.1f}" width="{block - 1}" height="{block - 1}" stroke="{t["rule"]}" stroke-dasharray="2 2"/>')
+            out.append(f'<rect x="{bx + 0.5:.1f}" y="{base - block + 0.5:.1f}" width="{block - 1}" height="{block - 1}" rx="2" stroke="{t["rule"]}" stroke-dasharray="2 2"/>')
         elif level == 0:
-            out.append(f'<rect x="{bx:.1f}" y="{base - block:.1f}" width="{block}" height="{block}" fill="{t["empty"]}"/>')
+            out.append(f'<rect x="{bx:.1f}" y="{base - block:.1f}" width="{block}" height="{block}" rx="2" fill="{t["empty"]}"/>')
         for b in range(level):
             shade = mix(t["empty"], t["blue"], 0.42 + 0.58 * (b + 1) / max_blocks)
-            out.append(f'<rect x="{bx:.1f}" y="{base - block - b * step:.1f}" width="{block}" height="{block}" fill="{shade}"/>')
+            out.append(f'<rect x="{bx:.1f}" y="{base - block - b * step:.1f}" width="{block}" height="{block}" rx="2" fill="{shade}"/>')
         if count:
             is_peak = count == peak
             txt(bx + block / 2, base - level * step - 5, str(count), 9.5, t["blue"] if is_peak else t["muted"], 700 if is_peak else 500, cls="mono", anchor="middle")
@@ -1145,7 +1175,11 @@ def main() -> None:
     render = RENDERERS[args.style]
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    if args.style in ("pulse", "blocks"):
+    if args.style == "blocks":
+        logo_path = load_brand_logo_path(ROOT)
+        light_svg = render(commits, releases, today, dark=False, stars=stars, logo_path=logo_path)
+        dark_svg = render(commits, releases, today, dark=True, stars=stars, logo_path=logo_path)
+    elif args.style == "pulse":
         light_svg = render(commits, releases, today, dark=False, stars=stars)
         dark_svg = render(commits, releases, today, dark=True, stars=stars)
     else:

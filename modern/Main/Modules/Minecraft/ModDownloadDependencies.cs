@@ -37,7 +37,11 @@ internal static class ModDownloadDependencies {
     internal static Func<ModDownloadDependencyPlan<ResourceVersion>, ModDependencyDownloadChoice> Select = null;
 
     internal static ModDownloadDependencyPlan<ResourceVersion> Prepare(ResourceProjectModelData project, ResourceVersion version,
-        string target, ModMinecraft.McInstance owner, CancellationToken token) {
+        string target, ModMinecraft.McInstance owner, CancellationToken token) =>
+        PrepareWithHashes(project, version, owner, new InstalledHashes(Path.GetDirectoryName(Path.GetFullPath(target))), token);
+
+    internal static ModDownloadDependencyPlan<ResourceVersion> PrepareWithHashes(ResourceProjectModelData project, ResourceVersion version,
+        ModMinecraft.McInstance owner, InstalledHashes installed, CancellationToken token) {
         string minecraft = "";
         ModLoaders loader = ModLoaders.None;
         if (owner is not null) {
@@ -53,15 +57,16 @@ internal static class ModDownloadDependencies {
             if (versions.Length == 1) minecraft = versions[0];
             loader = version.ModLoaders;
         }
-        var installed = new InstalledHashes(Path.GetDirectoryName(Path.GetFullPath(target)));
         return new ModDownloadDependencyResolver<ResourceVersion> {
             Project = ReadProject, Versions = ReadVersions, ExactVersion = ReadVersion, Installed = installed.Contains
         }.Resolve(project, version, minecraft, loader, token);
     }
 
     internal static ModDependencyDownloadChoice Confirm(ModDownloadDependencyPlan<ResourceVersion> plan) {
-        if (Select is not null) return Select(plan);
         bool installable = plan.CanInstall;
+        if (installable && Settings.Get<bool>("ToolDownloadModDependenciesSkipConfirmation"))
+            return ModDependencyDownloadChoice.WithDependencies;
+        if (Select is not null) return Select(plan);
         bool missing = plan.Dependencies.Any(item => !item.Installed);
         int result = ModMain.MyMsgBoxConfirmContent(
             Summary(plan), "下载 Mod 与必需前置", !installable ? "仅下载此模组" : missing ? "安装并补全" : "下载此模组", () => CreateView(plan),
@@ -110,7 +115,7 @@ internal static class ModDownloadDependencies {
         panel.Children.Add(prompt);
         return panel;
     }
-    private static Border Card(ResourceProjectModelData project, string title, string version, string status, PCLCS.ModDependencyTone tone) {
+    internal static Border Card(ResourceProjectModelData project, string title, string version, string status, PCLCS.ModDependencyTone tone) {
         var content = new Grid();
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -119,9 +124,8 @@ internal static class ModDownloadDependencies {
         var bar = new Border { CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 2, 0, 2) };
         bar.SetResourceReference(Border.BackgroundProperty, PCLCS.ModDependencyVisuals.BarKey(tone));
         content.Children.Add(bar);
-        string fallback = ModBase.PathImage + "Icons/NoIcon.png";
         var icon = new Image { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(11, 0, 0, 0),
-            Source = (ImageSource)new MyBitmap(fallback),
+            Source = FallbackIcon(),
             Stretch = Stretch.Uniform, Clip = new RectangleGeometry(new Rect(0, 0, 36, 36), 7, 7) };
         if (project is ResourceProject) icon.Loaded += LoadIcon;
         async void LoadIcon(object sender, RoutedEventArgs args) {
@@ -147,6 +151,14 @@ internal static class ModDownloadDependencies {
         card.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
         card.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationControlStroke");
         return card;
+    }
+    // Converting the placeholder through System.Drawing for every card stalls long lists; share one frozen copy.
+    private static ImageSource fallbackIcon;
+    private static ImageSource FallbackIcon() {
+        if (fallbackIcon is not null) return fallbackIcon;
+        ImageSource image = new MyBitmap(ModBase.PathImage + "Icons/NoIcon.png");
+        if (image.CanFreeze) image.Freeze();
+        return fallbackIcon = image;
     }
     private static string Summary(ModDownloadDependencyPlan<ResourceVersion> plan) => !plan.CanInstall
         ? "部分必需前置无法自动安装，可取消后手动核对，或仅下载当前模组。"

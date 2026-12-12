@@ -76,8 +76,13 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
         return CodePagesEncodingProvider.Instance.GetEncoding(codePage) ?? Encoding.GetEncoding(codePage);
 #endif
     }
-    public void McLaunchLog(string text, LogLevel level = LogLevel.Info) {
+    private volatile MinecraftLaunchLog? launchLog;
+    public MinecraftLaunchLog? CurrentLaunchLog => launchLog;
+
+    public void McLaunchLog(string text, LogLevel level = LogLevel.Info) => WriteLaunchLog(text, level, true);
+    private void WriteLaunchLog(string text, LogLevel level, bool display) {
         text = host.FilterUserName(host.FilterAccessToken(text, '*'), '*');
+        if (display) launchLog?.Write($"[{DateTime.Now:HH:mm:ss}] {text}");
         if (host.Debug()) host.Dispatch(() => host.AppendLog($"[{DateTime.Now:HH':'mm':'ss'.'fff}] {text}\r\n"));
         Logger.Log(text, level);
     }

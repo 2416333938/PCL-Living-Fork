@@ -106,6 +106,7 @@ namespace PCL
 
         // Quick folders as icon tiles, and the instance's contents as counts that open their pages.
         private readonly global::System.Collections.Generic.List<(string Folder, string[] Patterns, bool Directories, global::System.Windows.Controls.TextBlock Value)> _stats = new();
+        private int _statsRevision;
 
         private void BuildOverviewTiles()
         {
@@ -130,6 +131,7 @@ namespace PCL
 
         private async void RefreshStats()
         {
+            int revision = ++_statsRevision;
             if (global::PCL.LauncherInstanceContext.Instance is not { } instance) return;
             string root;
             try { root = instance.PathIndie; } catch (global::System.Exception) { return; }
@@ -143,10 +145,14 @@ namespace PCL
                     return files + folders;
                 }
                 catch (global::System.Exception) { return -1; }
-            }).ToArray());
-            if (!ReferenceEquals(instance, global::PCL.LauncherInstanceContext.Instance)) return;
-            for (int index = 0; index < counts.Length && index < _stats.Count; index++)
-                _stats[index].Value.Text = counts[index] < 0 ? "—" : counts[index].ToString();
+            }).ToArray()).ConfigureAwait(false);
+            if (Dispatcher.HasShutdownStarted) return;
+            _ = Dispatcher.InvokeAsync(() => {
+                if (!IsLoaded || revision != _statsRevision ||
+                    !ReferenceEquals(instance, global::PCL.LauncherInstanceContext.Instance)) return;
+                for (int index = 0; index < counts.Length; index++)
+                    _stats[index].Value.Text = counts[index] < 0 ? "—" : counts[index].ToString();
+            }, System.Windows.Threading.DispatcherPriority.Background);
         }
 
         private static global::PCLCS.InstanceComponentsTask<global::PCL.PageInstanceOverall.ComponentRequest, global::PCL.PageInstanceOverall.ComponentResult> ComponentTask(global::PCL.ModLoader.LoaderTask<global::PCL.PageInstanceOverall.ComponentRequest, global::PCL.PageInstanceOverall.ComponentResult> Loader)

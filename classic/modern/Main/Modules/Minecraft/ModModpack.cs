@@ -91,7 +91,7 @@ namespace PCL
                 Start = new Action<global::PCL.ModLoader.LoaderBase, global::System.String>((Loader, Folder) => Loader.Start(Folder)),
                 RefreshDownload = new Action(() => global::PCL.ModMain.FrmMain.BtnExtraDownload.ShowRefresh()),
                 RibbleDownload = new Action(() => global::PCL.ModMain.FrmMain.BtnExtraDownload.Ribble()),
-                RecordInstalled = global::PCL.ModpackUpdate.RecordInstalled,
+                RecordInstalled = global::PCL.ModpackUpdate.RecordInstalledAt,
                 OptiFineFinished = new Func<global::System.Boolean>(() => (global::PCL.ModDownload.DlOptiFineListBmclapiLoader.State == global::PCL.ModBase.LoadState.Finished)),
                 WaitOptiFine = new Action(() => global::PCL.ModDownload.DlOptiFineListBmclapiLoader.WaitForExit()),
                 OptiFineEntries = new Func<global::System.Collections.Generic.IEnumerable<global::PCL.ModDownload.DlOptiFineListEntry>>(() => global::PCL.ModDownload.DlOptiFineListBmclapiLoader.Output.Value),
@@ -112,9 +112,9 @@ namespace PCL
                 Prompt = new Func<global::System.String>(() => global::PCL.ModMain.MyMsgBoxInput("输入版本名称", "", "", new global::System.Collections.ObjectModel.Collection<global::PCL.Validate>() { Rule }))
             };
         }
-        private static global::System.Collections.Generic.List<global::PCL.ModLoader.LoaderBase> InstallGame(global::System.String Name, global::System.String Folder, global::PCLCS.McComponents Components)
+        private static global::System.Collections.Generic.List<global::PCL.ModLoader.LoaderBase> InstallGame(global::System.String Name, global::System.String Folder, global::PCLCS.McComponents Components, global::System.String MinecraftFolder)
         {
-            return global::PCL.ModDownloadLib.McInstallLoadersGet(new global::PCL.ModDownloadLib.McInstallRequest() { NewInstanceName = Name, InstanceFolder = Folder, Components = Components });
+            return global::PCL.ModDownloadLib.McInstallLoadersGet(new global::PCL.ModDownloadLib.McInstallRequest() { NewInstanceName = Name, InstanceFolder = Folder, Components = Components, MinecraftFolder = MinecraftFolder });
         }
         private static global::PCL.ModLoader.LoaderBase ApplyOptions(global::PCL.ModLoader.LoaderBase Loader, global::PCLCS.MinecraftDownloadLoaderSettings Options)
         {
@@ -156,9 +156,11 @@ namespace PCL
         {
             global::PCL.ModModpack.Service.ModpackInstall();
         }
-        public static global::PCL.ModLoader.LoaderCombo<global::System.String> ModpackInstall(global::System.String File, global::System.String InstanceName = null, global::System.String Logo = null, global::Newtonsoft.Json.Linq.JObject Source = null)
+        public static global::PCL.ModLoader.LoaderCombo<global::System.String> ModpackInstall(global::System.String File, global::System.String InstanceName = null,
+            global::System.String Logo = null, global::Newtonsoft.Json.Linq.JObject Source = null, global::System.String MinecraftFolder = null,
+            global::System.Boolean OwnsArchive = false, global::System.Action<global::PCL.ModLoader.LoaderBase> OnInstallerCreated = null)
         {
-            return (global::PCL.ModLoader.LoaderCombo<global::System.String>)global::PCL.ModModpack.Service.ModpackInstall(File, InstanceName, Logo, Source);
+            return (global::PCL.ModLoader.LoaderCombo<global::System.String>)global::PCL.ModModpack.Service.ModpackInstall(File, InstanceName, Logo, Source, MinecraftFolder, OwnsArchive, OnInstallerCreated);
         }
         private static void ExtractModpackFiles(global::System.String InstallTemp, global::System.String FileAddress, global::System.Threading.CancellationToken c = default(global::System.Threading.CancellationToken), global::MeloongCore.ProgressProvider p = null)
         {

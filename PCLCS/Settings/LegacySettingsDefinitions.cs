@@ -136,6 +136,9 @@ public static class LegacySettingsDefinitions {
         Add("LaunchEnvironmentHistoryRetention", 10);
         Add("LaunchModDependencyCheck", true);
         Add("LaunchModDependencyAutoFill", true);
+        Add("LaunchShowLog", false);
+        Add("LaunchLogWrap", false);
+        Add("LaunchLogAutoScroll", true);
         Add("LaunchAdvanceJvm", "-XX:-OmitStackTraceInFastThrow -Djdk.lang.Process.allowAmbiguousCommands=True -Dfml.ignoreInvalidMinecraftCertificates=True -Dfml.ignorePatchDiscrepancies=True");
         Add("LaunchAdvanceGame", "");
         Add("LaunchAdvanceRun", "");
@@ -159,7 +162,9 @@ public static class LegacySettingsDefinitions {
         Add("ToolDownloadTranslateV2", 1, LegacySettingSource.Registry);
         Add("ToolDownloadCert", false, LegacySettingSource.Registry);
         Add("ToolDownloadMod", 2, LegacySettingSource.Registry);
+        Add("ToolDownloadModCompatibility", true);
         Add("ToolDownloadModDependencies", true);
+        Add("ToolDownloadModDependenciesSkipConfirmation", false);
         Add("ToolDownloadResourcePageSize", 15);
         Add("ToolLocalModPageSize", 30);
         Add("ToolModLocalNameStyle", 0, LegacySettingSource.Registry);
@@ -168,6 +173,7 @@ public static class LegacySettingsDefinitions {
         Add("ToolLauncherUpdateSource", 0);
         Add("ToolLauncherUpdateChannel", 0);
         Add("UiLauncherColorMode", 1);
+        Add("UiSkipWindowAnimations", false);
         Add("UiPanelOpacity", 850);
         Add("UiLauncherTransparent", 600);
         Add("UiLauncherHue", hostDefault("UiLauncherHue"));
@@ -177,7 +183,6 @@ public static class LegacySettingsDefinitions {
         Add("UiLauncherTheme", 0);
         Add("UiLauncherThemeHide", "0|1|2|3|4", LegacySettingSource.Registry, true);
         Add("UiLauncherThemeHide2", "0|1|2|3|4", LegacySettingSource.Registry, true);
-        Add("UiLauncherLogo", false);
         Add("UiLauncherEmail", false);
         Add("UiBackgroundMode", 0);
         // The interface to start with lives in the LF registry key (per Windows user), not in Setup.ini: no value

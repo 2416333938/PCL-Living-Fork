@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       native_run: ${{ steps.scope.outputs.native_run }}
+      native_upgrade_run: ${{ steps.scope.outputs.native_upgrade_run }}
       public_slim_run: ${{ steps.scope.outputs.public_slim_run }}
     steps:
       - name: Checkout selection source and diff history
@@ -38,12 +39,12 @@ jobs:
         if: steps.scope.outputs.docs_only == 'true'
         run: python3 scripts/Check-Documentation.py
       - name: Setup Python for isolated native build-tool regressions
-        if: steps.scope.outputs.native_run == 'true'
+        if: steps.scope.outputs.native_upgrade_run == 'true'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Verify actual native upgrade qualification blocks with offline fixtures
-        if: steps.scope.outputs.native_run == 'true'
+        if: steps.scope.outputs.native_upgrade_run == 'true'
         run: |
           python -m pip install --disable-pip-version-check PyYAML==6.0.2
           python scripts/tests/Test-MainCiGates.py
@@ -71,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        configuration: [Debug, Release]
+        configuration: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Debug","Release"]' || '["Release"]') }}
     defaults:
       run:
         shell: pwsh
@@ -358,7 +359,7 @@ jobs:
         id: upgrade_qualification
         # Data-only facade failures remain workflow failures, but do not revoke
         # a package whose required product gates actually succeeded in this run.
-        if: ${{ !cancelled() && matrix.configuration == 'Release' && steps.main.outcome == 'success' && steps.resources.outcome == 'success' && steps.package.outcome == 'success' && steps.package_roles.outcome == 'success' && steps.credentials.outcome == 'success' && steps.metadata_identity.outcome == 'success' && steps.cold_entry.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.select.outputs.native_upgrade_run == 'true' && matrix.configuration == 'Release' && steps.main.outcome == 'success' && steps.resources.outcome == 'success' && steps.package.outcome == 'success' && steps.package_roles.outcome == 'success' && steps.credentials.outcome == 'success' && steps.metadata_identity.outcome == 'success' && steps.cold_entry.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $root = [IO.Path]::GetFullPath($env:NATIVE_LOG_DIRECTORY)
@@ -614,10 +615,10 @@ jobs:
 
   native-upgrade:
     name: Genuine legacy to native update entry
-    needs: native
+    needs: [select, native]
     # Keep the matrix/workflow red on any failure. Only this separate fresh-host
     # acceptance may proceed, after same-run qualified Release bytes are checked.
-    if: ${{ !cancelled() && (needs.native.result == 'success' || needs.native.result == 'failure') }}
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.native_upgrade_run == 'true' && (needs.native.result == 'success' || needs.native.result == 'failure') }}
     runs-on: windows-latest
     timeout-minutes: 20
     # A separate hosted machine/profile: never reuse a matrix job that ran Main
@@ -659,7 +660,7 @@ jobs:
             legacyArtifactName = 'PCL-Living-Fork Release 8ff80de'
             legacyZipSha256 = 'c0583c65e294e20c2c781ea7842f817ac8c57c84cb71cbb7d99a171392883bc3'
             legacyExeSha256 = 'f4c88a842d506c62e812d50493126c5f25a73b0bfa866bb749c0473e2740d151'
-            selectedCases = @('legacy', 'manual', 'parent-timeout', 'invalid-inputs')
+            selectedCases = @('legacy', 'manual', 'parent-timeout', 'invalid-inputs', 'native-reinstall')
             aclRollback = 'Not selected by this default job. Requires separate explicit case and observed post-replacement phase; pending never passes.'
             sourcePolicy = 'Actual producer Native Main and fixed published old Main; no old rebuild or replacement test entry.'
           } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $evidence 'context.json')
@@ -782,7 +783,7 @@ jobs:
       - name: Require genuine old bridge and actual Native entry protocol cases
         run: |
           $ErrorActionPreference = 'Stop'
-          # Default cases only: legacy/manual/parent-timeout/invalid-inputs.
+          # The default cases cover both legacy and current LF staging paths.
           # No ACL mutation is enabled by the workflow. Unknown/pending UI,
           # unobserved phases and forced process cleanup remain nonzero.
           & powershell -NoProfile -STA -File scripts/Test-NativeUpdateBridge.ps1 -NativeExecutablePath "$env:UPGRADE_NATIVE_EXE" -BridgeExecutablePath "$env:UPGRADE_MANAGED_BRIDGE" -LegacyExecutablePath "$env:UPGRADE_LEGACY_EXE" -ExpectedLegacySha256 'f4c88a842d506c62e812d50493126c5f25a73b0bfa866bb749c0473e2740d151' -LegacyArtifactArchive "$env:UPGRADE_LEGACY_ZIP" -WorkspaceRoot "$env:GITHUB_WORKSPACE" -NativeProjectPath modern/Main/PCL-Living-Fork.Modern.csproj -EvidenceRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts/native-upgrade/runtime') 2>&1 | Tee-Object -FilePath (Join-Path $env:GITHUB_WORKSPACE 'artifacts/native-upgrade/actual-entry.log')
@@ -823,6 +824,6 @@ jobs:
       - name: Require genuine legacy to native upgrade acceptance
         env:
           SELECTION_RESULT: ${{ needs.select.result }}
-          VALIDATION_SELECTED: ${{ needs.select.outputs.native_run }}
+          VALIDATION_SELECTED: ${{ needs.select.outputs.native_upgrade_run }}
           VALIDATION_RESULT: ${{ needs.native-upgrade.result }}
         run: python scripts/Check-CiGate.py

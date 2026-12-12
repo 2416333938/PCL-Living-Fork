@@ -41,23 +41,54 @@ internal sealed class GlassWin10AccentHost : IDisposable {
     private static bool _classRegistered;
 
     private readonly nint _owner;
+    private readonly Action _queueSync;
+    private readonly GlassWindowCloakWatch _cloakWatch;
     private readonly List<Companion> _companions = [];
+    private bool _suspended;
+    private bool _resetCompanions;
 
     internal nint Handle => _companions.Count > 0 ? _companions[0].Handle : 0;
 
     internal static bool IsSupported =>
-        RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
-        OperatingSystem.IsWindowsVersionAtLeast(10) && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
+        OperatingSystem.IsWindows() && SupportsPlatform(RuntimeInformation.ProcessArchitecture, Environment.OSVersion.Version) &&
         GetSystemMetrics(SmRemoteSession) == 0;
 
-    internal GlassWin10AccentHost(nint owner) {
+    // Windows 10 21H2 (including LTSC 2021) can leave unowned Accent companions
+    // visible after desktop/display switches. Use the existing wallpaper fallback on that build (#93).
+    internal static bool SupportsPlatform(Architecture architecture, Version version) =>
+        architecture == Architecture.X64 && version.Major == 10 && version.Build is not 19044 and < 22000;
+
+    internal GlassWin10AccentHost(nint owner, Action queueSync) {
         _owner = owner;
+        _queueSync = queueSync;
         int result = DwmIsCompositionEnabled(out bool compositionEnabled);
         if (result < 0) throw new COMException("Windows could not query desktop composition.", result);
         if (!compositionEnabled) throw new COMException("Desktop composition is disabled.", unchecked((int)0x80263001));
 
         RegisterWindowClass();
-        _companions.Add(CreateCompanion());
+        _cloakWatch = new GlassWindowCloakWatch(owner, OnOwnerCloakChanged);
+        try {
+            if (_cloakWatch.IsUncloaked) _companions.Add(CreateCompanion());
+        } catch {
+            _cloakWatch.Dispose();
+            throw;
+        }
+    }
+
+    private void OnOwnerCloakChanged(bool cloaked) {
+        if (_suspended) return;
+        // A window moved to another virtual desktop must not reuse companions from its old desktop.
+        if (cloaked) {
+            _resetCompanions = true;
+            HideCompanions(0);
+        }
+        _queueSync();
+    }
+
+    internal void Suspend() {
+        // A display transition rebuilds the host after the existing settle delay.
+        _suspended = true;
+        HideCompanions(0);
     }
 
     private static Companion CreateCompanion() {
@@ -80,10 +111,21 @@ internal sealed class GlassWin10AccentHost : IDisposable {
 
     internal void SyncBounds(Func<bool> shouldBeVisible, Func<Size, IReadOnlyList<GlassWindowRegion>> getRegions,
                              Matrix toDevice, double presence) {
-        if (Handle == 0) return;
+        if (_suspended) return;
+        if (_resetCompanions) {
+            _resetCompanions = false;
+            DestroyCompanions();
+        }
         var origin = new NativePoint();
-        if (presence < VisibilityThreshold || !shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner) ||
-            !ClientToScreen(_owner, ref origin) || !GetClientRect(_owner, out NativeRect client) ||
+        if (presence < VisibilityThreshold || !shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner)) {
+            HideCompanions(0);
+            return;
+        }
+        if (!_cloakWatch.IsUncloaked) {
+            DestroyCompanions();
+            return;
+        }
+        if (!ClientToScreen(_owner, ref origin) || !GetClientRect(_owner, out NativeRect client) ||
             client.Right <= 0 || client.Bottom <= 0) {
             HideCompanions(0);
             return;
@@ -94,6 +136,7 @@ internal sealed class GlassWin10AccentHost : IDisposable {
         nint insertAfter = _owner;
         int shown = 0;
         foreach (GlassWindowRegion region in getRegions(clientSize)) {
+            if (_suspended || _resetCompanions) break;
             // Accent has binary visibility. Wait until the foreground tint is visible.
             if (region.Opacity * presence < VisibilityThreshold) continue;
             Int32Rect pixels = InscribedPixelBounds(region, toDevice, clientSize);
@@ -104,7 +147,7 @@ internal sealed class GlassWin10AccentHost : IDisposable {
             companion.Position(insertAfter, bounds, ownerTopmost);
             insertAfter = companion.Handle;
         }
-        if (!shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner)) shown = 0;
+        if (_suspended || _resetCompanions || !shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner)) shown = 0;
         HideCompanions(shown);
     }
 
@@ -120,8 +163,8 @@ internal sealed class GlassWin10AccentHost : IDisposable {
         if (bounds.IsEmpty) return Int32Rect.Empty;
         // Leave room for pixel rounding and antialiasing differences at the corner.
         int guard = inset > 0 ? CornerPixelGuard : 0;
-        int left = (int)Math.Ceiling(bounds.Left) + guard, top = (int)Math.Ceiling(bounds.Top) + guard;
-        int right = (int)Math.Floor(bounds.Right) - guard, bottom = (int)Math.Floor(bounds.Bottom) - guard;
+        int left = (int)GlassWindowRegion.CeilingPixel(bounds.Left) + guard, top = (int)GlassWindowRegion.CeilingPixel(bounds.Top) + guard;
+        int right = (int)GlassWindowRegion.FloorPixel(bounds.Right) - guard, bottom = (int)GlassWindowRegion.FloorPixel(bounds.Bottom) - guard;
         return right > left && bottom > top ? new Int32Rect(left, top, right - left, bottom - top) : Int32Rect.Empty;
     }
 
@@ -142,6 +185,12 @@ internal sealed class GlassWin10AccentHost : IDisposable {
     }
 
     public void Dispose() {
+        _suspended = true;
+        _cloakWatch.Dispose();
+        DestroyCompanions();
+    }
+
+    private void DestroyCompanions() {
         foreach (var companion in _companions) {
             companion.Hide();
             DestroyWindow(companion.Handle);

@@ -52,7 +52,8 @@ public static class GlassPopupBackdrop {
         private readonly FrameworkElement _surface;
         private readonly HwndSource _source;
         private readonly HwndSourceHook _hook;
-        private readonly GlassBackdropSystemState _systemState;
+        private GlassBackdropSystemState? _systemState;
+        private DispatcherOperation? _nativeStart;
         private readonly GlassBackdropRecovery _recovery;
         private readonly Canvas? _wallpaperLayer;
         private readonly Border? _wallpaperHost;
@@ -70,7 +71,7 @@ public static class GlassPopupBackdrop {
                 _wallpaperHost = new Border(); _wallpaperLayer.Children.Add(_wallpaperHost);
                 panel.Children.Insert(0, _wallpaperLayer);
             }
-            _systemState = new GlassBackdropSystemState(source.Handle);
+            if (root.TemplatedParent is not ToolTip) _systemState = new GlassBackdropSystemState(source.Handle);
             _recovery = new GlassBackdropRecovery(root.Dispatcher, refresh => Refresh(refresh));
             _monitor = GlassCompositionHost.MonitorFromWindow(source.Handle, 2);
             source.AddHook(_hook);
@@ -86,7 +87,8 @@ public static class GlassPopupBackdrop {
         private void OnSystemChanged(object? sender, PropertyChangedEventArgs args) => _recovery.Request(GlassBackdropRefreshReason.SystemPreferences);
         private nint Hook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled) {
             if (message == 0x0082) { Dispose(); return 0; }
-            var reason = _systemState.ReadNotification(message, wParam, lParam);
+            var reason = _systemState?.ReadNotification(message, wParam, lParam) ?? GlassBackdropRefreshReason.None;
+            if (_systemState is null && message is 0x007E or 0x02E0) QueueRefresh(); // Wallpaper display/DPI change.
             if (message == 0x0047) {
                 nint monitor = GlassCompositionHost.MonitorFromWindow(hwnd, 2);
                 if (monitor != 0 && monitor != _monitor) {
@@ -95,6 +97,7 @@ public static class GlassPopupBackdrop {
                 }
             }
             if (message is 0x001A or 0x031A) reason |= GlassBackdropRefreshReason.SystemPreferences;
+            if ((reason & GlassBackdropRefreshReason.RebuildReasons) != 0) _accentHost?.Suspend();
             if (reason != GlassBackdropRefreshReason.None) _recovery.Request(reason);
             else if (message is 0x0047 or 0x0018) QueueRefresh();
             return 0;
@@ -104,7 +107,7 @@ public static class GlassPopupBackdrop {
             _queued = true;
             _root.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { _queued = false; if (!_disposed) Refresh(); }));
         }
-        private void Refresh(GlassBackdropRefresh? refresh = null) {
+        private void Refresh(GlassBackdropRefresh? refresh = null, bool startNative = false) {
             if (refresh?.Rebuild == true) DisposeHost();
             if (refresh.HasValue) GlassSystemPreferences.Refresh();
             if (_source.CompositionTarget is not { } target || _source.RootVisual is not { } windowRoot ||
@@ -118,23 +121,37 @@ public static class GlassPopupBackdrop {
                 WatchWallpaperWindow(original is null ? null : Window.GetWindow(original));
                 Rect surface = _surface.TransformToVisual(_root).TransformBounds(new Rect(_surface.RenderSize));
                 bool crossesWallpaper = false;
-                if (wallpaper && original is not null && TryWallpaperPlacement(original, out Rect texture, out Rect visible)) {
-                    // Use one sample of the scene for the full popup when it straddles the window edge.
-                    crossesWallpaper = !visible.Contains(surface);
+                bool extendWallpaper = _surface is GlassSurface { ExtendWallpaper: true };
+                if (wallpaper && original is not null && TryWallpaperPlacement(original, extendWallpaper, out Rect texture, out Rect visible)) {
+                    // Tooltips keep a single mirrored wallpaper sample while following the cursor.
+                    // Other popups can use a single live desktop sample when they straddle the wallpaper.
+                    crossesWallpaper = !extendWallpaper && !visible.Contains(surface);
+                    if (_wallpaperHost is not null && extendWallpaper) WallpaperBlurCache.ShareHostCache(_wallpaperHost, original);
                     useWallpaper = requested && !crossesWallpaper && AlignWallpaper(original, texture);
                 }
+                if (!useWallpaper && _wallpaperHost is not null && extendWallpaper) WallpaperBlurCache.ShareHostCache(_wallpaperHost, null);
                 bool desktopEnabled = GlassMaterial.GetDesktopBackdropEnabled(context);
                 bool requestedNative = crossesWallpaper || (!wallpaper && desktopEnabled);
-                bool useWin10Accent = GlassWin10AccentHost.IsSupported && desktopEnabled && target.UsesPerPixelOpacity;
-                bool allowed = requested && requestedNative && !SystemParameters.HighContrast && !_systemState.EnergySaverEnabled &&
+                bool useWin10Accent = requestedNative && desktopEnabled && target.UsesPerPixelOpacity && GlassWin10AccentHost.IsSupported;
+                bool allowed = requested && requestedNative && !SystemParameters.HighContrast &&
                                GlassSystemPreferences.TransparencyEnabled && (GlassCompositionHost.IsSupported || useWin10Accent);
+                if (allowed && _systemState is null && _root.TemplatedParent is ToolTip { IsOpen: true }) {
+                    // Show the tooltip text and service queued input before setting up power notifications and DWM.
+                    if (startNative) _systemState = new GlassBackdropSystemState(_source.Handle);
+                    else _nativeStart ??= _root.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => {
+                        _nativeStart = null;
+                        if (!_disposed && _root.TemplatedParent is ToolTip { IsOpen: true }) Refresh(startNative: true);
+                    }));
+                }
+                allowed &= _systemState is { EnergySaverEnabled: false };
                 bool checkReady = !_waitingForNative || refresh.HasValue;
                 if (!allowed) {
                     DisposeHost();
                     _waitingForNative = false;
                 } else if (checkReady) {
-                    if (useWin10Accent) _accentHost ??= new GlassWin10AccentHost(_source.Handle);
-                    else _host ??= new GlassCompositionHost(_source.Handle);
+                    if (useWin10Accent) _accentHost ??= new GlassWin10AccentHost(_source.Handle, QueueRefresh);
+                    else _host ??= new GlassCompositionHost(_source.Handle, QueueRefresh,
+                        () => _recovery.Request(GlassBackdropRefreshReason.VirtualDesktop));
                 }
 
                 if (_host is not null || _accentHost is not null) {
@@ -149,7 +166,7 @@ public static class GlassPopupBackdrop {
                         host.SetRegions(regions, target.TransformToDevice);
                         host.SyncBounds(ShouldShow);
                         if (checkReady) {
-                            host.EnsureEffectReady();
+                            if (!host.HasBlurredEffectBrush) host.EnsureEffectReady();
                             _waitingForNative = !host.HasBlurredEffectBrush;
                             if (_waitingForNative && !RetryNative(refresh)) DisposeHost();
                         }
@@ -189,19 +206,21 @@ public static class GlassPopupBackdrop {
             GlassMaterial.SetWallpaperHost(_root, wallpaper ? _wallpaperHost : null);
         }
 
-        private bool TryWallpaperPlacement(FrameworkElement original, out Rect texture, out Rect visible) {
+        private bool TryWallpaperPlacement(FrameworkElement original, bool extendWallpaper, out Rect texture, out Rect visible) {
             texture = visible = Rect.Empty;
             if (ReferenceEquals(original, _wallpaperHost) || original.RenderSize.Width <= 0 || original.RenderSize.Height <= 0 ||
                 PresentationSource.FromVisual(original)?.RootVisual is not FrameworkElement windowRoot) return false;
             texture = ToPopupBounds(original, new Rect(original.RenderSize));
             visible = texture;
+            if (texture.IsEmpty || texture.Width <= 0 || texture.Height <= 0) return false;
+            if (extendWallpaper) return true;
             for (Visual? element = original; element is not null; element = VisualTreeHelper.GetParent(element) as Visual) {
                 if (VisualTreeHelper.GetClip(element) is { } clip)
                     visible.Intersect(ToPopupBounds(element, clip.Bounds));
                 if (ReferenceEquals(element, windowRoot)) break;
             }
             visible.Intersect(ToPopupBounds(windowRoot, new Rect(windowRoot.RenderSize)));
-            return !texture.IsEmpty && texture.Width > 0 && texture.Height > 0;
+            return true;
         }
 
         private Rect ToPopupBounds(Visual original, Rect bounds) => bounds.IsEmpty ? Rect.Empty : new Rect(
@@ -231,7 +250,8 @@ public static class GlassPopupBackdrop {
         public void Dispose() {
             if (_disposed) return; _disposed = true;
             _source.RemoveHook(_hook);
-            _systemState.Dispose();
+            _nativeStart?.Abort();
+            _systemState?.Dispose();
             _recovery.Dispose();
             _root.LayoutUpdated -= OnLayoutUpdated;
             SystemParameters.StaticPropertyChanged -= OnSystemChanged;
@@ -239,6 +259,7 @@ public static class GlassPopupBackdrop {
             OpacityProperty?.RemoveValueChanged(_surface, OnSurfaceOpacityChanged);
             _transform.Dispose();
             DisposeHost();
+            if (_wallpaperHost is not null) WallpaperBlurCache.ShareHostCache(_wallpaperHost, null);
             if (_root is Panel panel && _wallpaperLayer is not null) panel.Children.Remove(_wallpaperLayer);
             _root.ClearValue(GlassMaterial.IsEnabledProperty); _root.ClearValue(GlassMaterial.WallpaperHostProperty);
             _root.ClearValue(GlassMaterial.WallpaperSourceProperty);

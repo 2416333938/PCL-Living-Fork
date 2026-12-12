@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using MeloongCore;
@@ -55,8 +56,8 @@ public sealed class ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TIns
     where TLoader : class where TNetFile : class where TVersion : ResourceVersionModelData where TInstance : class {
     public IMinecraftInstallLoaders<TLoader, TNetFile> Loaders = null!;
     public MinecraftInstallStates States = null!;
-    public Dictionary<ResourceTypes, string> CachedFolders = null!;
-    public Func<string> MinecraftFolder = null!;
+    public ResourceDownloadFolderHistory CachedFolders = null!;
+    public Func<string> MinecraftFolder = null!, RequestTempFolder = null!;
     public Func<TInstance?> SelectedInstance = null!;
     public Func<IEnumerable<TInstance>> Instances = null!;
     public Func<bool> InstanceListFinished = null!;
@@ -64,13 +65,17 @@ public sealed class ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TIns
     public Func<int> TranslateSetting = null!;
     public Func<string, DownloadNameValidator> NameValidator = null!;
     public Func<TVersion, string, ResourceDownloadReason, string?, ModLoaders, TNetFile> NetFile = null!;
-    public Action<string, string, string?, Newtonsoft.Json.Linq.JObject> InstallPack = null!;
+    public Action<TNetFile, CancellationToken, ProgressProvider> DownloadPackArchive = null!;
+    public Action<string, string, string?, Newtonsoft.Json.Linq.JObject, string, Action<TLoader>> InstallPack = null!;
+    public Action<TLoader> CancelPackInstall = null!;
+    public Func<string, TLoader?, Task> ReleasePackArchive = null!;
     public Func<string, string> MapDownloadFolder = null!;
     public Func<string, string, CancellationToken, string> InstallMap = null!;
     public Action<TLoader, bool> InterruptOnCancel = null!;
-    public Action<TLoader> StateHint = null!, ClearFailedFolder = null!;
+    public Action<TLoader> StateHint = null!;
     public Action<string, int> Hint = null!;
     public Action<ResourceProjectModelData, TVersion, string, ResourceDownloadReason, TInstance?>? InstallMod;
+    public Func<string, bool>? ConfirmCompatibility;
     public Func<string?, string?, string, string?, string?> SaveFile = null!;
     public Action<string> Explorer = null!;
     public Action<Action, string> RunInNewThread = null!;

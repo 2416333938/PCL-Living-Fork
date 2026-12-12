@@ -50,6 +50,7 @@ namespace PCL
             KeyDown += FormMain_KeyDown;
             MouseDown += FormMain_MouseDown;
             Activated += (_, _) => FormMain_Activated();
+            PreviewDrop += Controller.PreviewDrop;
             Drop += FrmMain_Drop;
             MouseMove += FormMain_MouseMove;
             Controller.ConstructBeforeXaml(_switchingShell);
@@ -183,6 +184,9 @@ namespace PCL
             }
             try { Close(); }
             finally {
+                if (ImgBack is not null) ImgBack.Background = null;
+                try { GlassVideoWallpaper.Stop(); }
+                catch (Exception error) { Logger.Warn(error, "释放经典界面的动态壁纸失败"); }
                 if (ReferenceEquals(ModMain.FrmMain, this)) {
                     ModAnimation.AniGroups.Clear();
                     ModMain.FrmMain = null;
@@ -324,11 +328,20 @@ namespace PCL
         private void BtnExtraShutdown_ClickEvent(object sender, MouseButtonEventArgs e) => BtnExtraShutdown_Click();
         private void BackToTop_ClickEvent(object sender, MouseButtonEventArgs e) => BackToTop();
 
+        private ClassicFarewell _farewell;
+
         private LegacyMainWindowView CreateWindowView() => new LegacyMainWindowView
         {
             Window = this,
             UsesGlassShell = () => GlassShellActive,
-            PlayClose = done => !GlassShellActive && ClassicFarewell.Play(this, done),
+            PlayClose = done => {
+                if (Settings.Get<bool>("UiSkipWindowAnimations")) {
+                    // Returning false would fall back to the legacy rotation and fade.
+                    done();
+                    return true;
+                }
+                return !GlassShellActive && (_farewell ??= ClassicFarewell.TryPlay(this, done)) is not null;
+            },
             SuppressesLaunchKey = () => GlassAccountPageOpen,
             PanBack = () => PanBack, PanForm = () => PanForm, PanMain = () => PanMain,
             PanTitle = () => PanTitle, PanTitleMain = () => PanTitleMain, PanTitleInner = () => PanTitleInner, PanMsg = () => PanMsg,
@@ -367,13 +380,12 @@ namespace PCL
                         ? Math.Max(980, Convert.ToInt32(Math.Round(Convert.ToDouble(value) - GlassShellIntegration.LeftOverhangAllowance)))
                         : value),
                 ResetSetting = key => Settings.Reset(key),
-                UpdateLogIdentity = () => CurrentUpdateLogIdentity,
+                IsUpdateLogSuppressed = () => IsCurrentUpdateLogSuppressed,
                 HasIniKey = (file, key) => ModBase.HasIniKey(file, key), ThemeRefresh = value => ModSecret.ThemeRefresh(value),
                 ThemeRefreshMain = () => ModSecret.ThemeRefreshMain(), RefreshHidden = () => PageSetupUI.HiddenRefresh(),
                 RefreshBackground = (first, second) => PageSetupUI.BackgroundRefresh(first, second), RefreshMusic = (first, second) => ModMusic.MusicRefreshPlay(first, second),
                 CreateResizer = target => new MyResizer(target), WorkingAreaHeight = () => My.MyWpfExtension.Computer.Screen.WorkingArea.Height,
                 WorkingAreaWidth = () => My.MyWpfExtension.Computer.Screen.WorkingArea.Width, PixelToWpf = value => ModBase.GetWPFSize(value),
-                HasStartWindow = () => ModMain.FrmStart != null, CloseStartWindow = value => ModMain.FrmStart.Close(value),
                 IsAdmin = () => WindowsUtils.HasAdminRole(), IsDebug = () => ModBase.ModeDebug,
                 PackEnabled = () => ModModpackMode.Enabled, ApplyPackVisibility = target => ModModpackMode.ApplyVisibility((FormMain)target),
                 PackBlocksPage = value => ModModpackMode.BlocksPage((PageType)value),
@@ -418,6 +430,7 @@ namespace PCL
                 InstanceBlocksNavigation = value => ModMinecraft.McInstanceLock.BlocksNavigation(value),
                 WriteInstanceSetting = (key, value, target) => Settings.Set(key, value, Instance: target),
                 UsesGlobalAccounts = true,
+                OpenExternalLogin = server => ClassicAccountsPage.Open(this, ClassicAccountsPage.Section.External, server),
                 ValidateHttp = value => new ValidateHttp().Validate(value), ReloadInstanceSetup = () => ModMain.FrmInstanceSetup.Reload(),
                 RefreshLaunchPage = () => ModMain.FrmLaunchLeft.RefreshPage(true, false), RefreshCustomHome = () => ModMain.FrmLaunchRight.ForceRefresh(),
                 InstallMods = value => PageInstanceMod.InstallMods(value), InstallModpack = value => ModModpack.ModpackInstall(value), CreateCrashAnalyzer = CrashPort,
@@ -458,8 +471,7 @@ namespace PCL
             ModBase.VersionBaseName, ModBase.ReleaseBaselineVersion, ModBase.ReleaseBaselineIsPrerelease,
             ModBase.VersionCode, (int)ModBase.BuildType);
 
-        internal static bool IsCurrentUpdateLogSuppressed => !LegacyUpdateLogPrompt.ShouldShow(
-            key => Settings.Get<string>(key), CurrentUpdateLogIdentity);
+        internal static bool IsCurrentUpdateLogSuppressed => LegacyUpdateLogPrompt.IsLauncherSuppressed(CurrentUpdateLogIdentity);
 
         internal static bool PersistUpdateLogSuppression(bool suppress)
         {

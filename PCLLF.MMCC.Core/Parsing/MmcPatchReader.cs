@@ -127,6 +127,10 @@ internal static class MmcPatchReader {
     }
 
     private static void Logging(JsonElement value, string source, bool enabled, List<MmcDiagnostic> diagnostics) {
+        if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("client", out var client)) {
+            CheckObjectFields(value, ["client"], "logging", source, enabled, diagnostics);
+            value = client;
+        }
         CheckObjectFields(value, ["argument", "file", "type"], "logging", source, enabled, diagnostics);
         MmcJson.String(value, "argument", source, true);
         string type = MmcJson.String(value, "type", source, true)!;

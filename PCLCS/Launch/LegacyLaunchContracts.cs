@@ -35,6 +35,24 @@ public interface ILegacyLaunchServerData : ILegacyLaunchLoginData {
 public static class AuthlibEndpoint {
     public const string CredentialServerSetting = "CacheAuthCredentialServer";
     public const string AuthPath = "/authserver";
+    private const string DragPrefix = "authlib-injector:yggdrasil-server:";
+
+    public static bool IsDragLink(string? text) => text.AsSpan().Trim().StartsWith(DragPrefix, StringComparison.OrdinalIgnoreCase);
+
+    public static bool TryParseDragLink(string? text, out Uri uri) {
+        uri = null!;
+        if (text is null || text.Length > 8192 || !IsDragLink(text)) return false;
+        string address = text.Trim()[DragPrefix.Length..];
+        // The card encodes the entire API URL. Leave escapes in URLs already supplied in raw form intact.
+        if (!address.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            address = Uri.UnescapeDataString(address);
+        foreach (char character in address)
+            if (char.IsControl(character) || character == '\\') return false;
+        if (!TryParse(address, out var candidate) || candidate.Scheme != Uri.UriSchemeHttps) return false;
+        uri = candidate;
+        return true;
+    }
+
     public static string ForServer(string? server) => (server ?? "").Trim().TrimEnd('/') + AuthPath;
 
     public static bool Same(string? left, string? right) =>

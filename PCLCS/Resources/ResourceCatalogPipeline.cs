@@ -10,7 +10,7 @@ namespace PCLCS;
 
 public sealed class ResourceCatalogHost<TProject, TVersion> where TProject : ResourceProjectModelData where TVersion : ResourceVersionModelData {
     public Func<Dictionary<string, TProject>> ProjectCache = null!;
-    public Func<Dictionary<string, List<TVersion>>> VersionCache = null!;
+    public Func<ResourceVersionListCache<TVersion>> VersionCache = null!;
     public Func<JObject, TProject> CreateProject = null!;
     public Func<TVersion> CreateVersion = null!;
     public Func<string, HttpMethod?, string?, string?, JToken> Request = null!;
@@ -59,7 +59,8 @@ public sealed class ResourceCatalogPipeline<TProject, TVersion>
         ValidatePlatform(platform);
         TProject targetProject = FromProjectId(projectId, platform);
         string key = ResourceProjectKey.Get(platform, projectId);
-        if (!host.VersionCache().ContainsKey(key)) {
+        var cache = host.VersionCache();
+        if (!cache.TryGetValue(key, out var result)) {
             host.Info($"开始获取项目版本列表：{projectId}");
             JArray? resultJsonArray = null;
             if (platform == ResourcePlatforms.CurseForge) {
@@ -77,10 +78,10 @@ public sealed class ResourceCatalogPipeline<TProject, TVersion>
                 }
             } else resultJsonArray = (JArray)host.Request($"https://api.modrinth.com/v2/project/{projectId}/version?include_changelog=false", null, null, null);
             HashSet<string?> seen = new();
-            host.VersionCache()[key] = resultJsonArray!.Select(value => ResourceVersionRules.FromPlatformJson((JObject)value, targetProject.Types, host.CreateVersion))
+            result = resultJsonArray!.Select(value => ResourceVersionRules.FromPlatformJson((JObject)value, targetProject.Types, host.CreateVersion))
                 .Where(value => value.DownloadAvailable).Where(value => seen.Add(value.Id)).ToList();
+            cache.Store(key, result);
         }
-        List<TVersion> result = host.VersionCache()[key];
         if (!loadDependencies) return result;
         List<string> dependencies = result.SelectMany(file => file.RawDependencies).Distinct().ToList();
         if (dependencies.Any()) {

@@ -32,6 +32,7 @@ internal static class UpdateLogPromptChecks
         string identity = (string)Native.Property(typeof(FormMain), "CurrentUpdateLogIdentity").GetValue(null)!;
         Native.Check(identity == LegacyUpdateLogPrompt.BuildIdentity(ModBase.VersionBaseName, ModBase.ReleaseBaselineVersion,
             ModBase.ReleaseBaselineIsPrerelease, ModBase.VersionCode, (int)ModBase.BuildType), "The dismissal did not use the actual Main build identity.");
+        CheckCrossShellDismissal(file, identity);
 
         object runtime = Native.Field(typeof(ModMain), "NativeMessages").GetValue(null)!;
         var host = (MainMessageHost<ModMain.MyMsgBoxConverter, ModMain.MyMsgBoxType>)Native.Get(runtime, "host")!;
@@ -147,6 +148,26 @@ internal static class UpdateLogPromptChecks
         }
     }
 
+    private static void CheckCrossShellDismissal(string file, string identity)
+    {
+        Type classic = Assembly.Load("PCLLF.Classic").GetType("PCL.FormMain", throwOnError: true)!;
+        Type modern = typeof(FormMain);
+        bool IsSuppressed(Type shell) => (bool)Native.Property(shell, "IsCurrentUpdateLogSuppressed").GetValue(null)!;
+        bool Save(Type shell, bool suppress) => (bool)Native.Method(shell, "PersistUpdateLogSuppression").Invoke(null, [suppress])!;
+
+        Native.Check(Equals(Native.Property(classic, "CurrentUpdateLogIdentity").GetValue(null), identity),
+            "The installed classic and modern shells must use the same startup notice identity.");
+        Native.Check(!IsSuppressed(modern) && !IsSuppressed(classic), "A fresh notice unexpectedly started suppressed.");
+        Native.Check(Save(modern, true) && File.ReadAllText(file).Contains(identity, StringComparison.Ordinal),
+            "Modern did not persist the suppression to the shared setup file.");
+        Native.Check(IsSuppressed(modern) && IsSuppressed(classic), "An already initialized classic shell ignored the modern suppression.");
+        Native.Check(Save(classic, false) && !IsSuppressed(classic) && !IsSuppressed(modern),
+            "An already initialized modern shell ignored a classic manual restore.");
+        Native.Check(Save(classic, true) && IsSuppressed(modern), "Classic suppression was not visible to modern.");
+        Native.Check(Save(modern, false) && !IsSuppressed(classic), "Modern manual restore was not visible to classic.");
+        Native.Check(ModBase.ReadIni("Setup", "Keep", "") == "原设置", "Saving notice preferences replaced unrelated setup data.");
+    }
+
     private static void CheckStartupPromptOrder(ConcurrentQueue<ModMain.MyMsgBoxConverter> queue)
     {
         const string autoCheckKey = "ToolLauncherUpdateAutoCheck";
@@ -155,16 +176,19 @@ internal static class UpdateLogPromptChecks
         var interfaceSlot = Native.Field(preload, "_interfaceShown");
         var releaseSlot = Native.Field(preload, "_release");
         var sourceSlot = Native.Field(preload, "_releaseSource");
+        var channelSlot = Native.Field(preload, "_releaseChannel");
         var running = Native.Field(typeof(ModLauncherUpdate), "CheckRunning");
         var interfaceReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var noticeClosed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         object? oldInterface = interfaceSlot.GetValue(null), oldRelease = releaseSlot.GetValue(null), oldSource = sourceSlot.GetValue(null);
+        object? oldChannel = channelSlot.GetValue(null);
         int major = Version.Parse(ModBase.ReleaseBaselineVersion.Split('-')[0]).Major + 1;
         try
         {
             Native.Cache(autoCheckKey, true);
             interfaceSlot.SetValue(null, interfaceReady);
             sourceSlot.SetValue(null, Native.Static("PCL.ModLauncherUpdate", "PreferredUpdateSource"));
+            channelSlot.SetValue(null, Native.Static("PCL.ModLauncherUpdate", "PreferredUpdateChannel"));
             releaseSlot.SetValue(null, Task.FromResult(new JObject { ["tag_name"] = $"v{major}.0.0" }));
             Native.Static("PCL.ModLauncherUpdate", "CheckForUpdates", true, noticeClosed.Task);
             VisualAssetChecks.Pump(() => releaseSlot.GetValue(null) is null, "read the release checked during the splash");
@@ -187,6 +211,7 @@ internal static class UpdateLogPromptChecks
             interfaceSlot.SetValue(null, oldInterface);
             releaseSlot.SetValue(null, oldRelease);
             sourceSlot.SetValue(null, oldSource);
+            channelSlot.SetValue(null, oldChannel);
             Native.Cache(autoCheckKey, saved);
         }
     }

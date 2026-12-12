@@ -148,8 +148,9 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="1*"/>
                     </Grid.ColumnDefinitions>
-                    <classicControls:ClassicFrost CornerRadius="6" Width="{Binding Width, ElementName=RectLeftBackground}" />
-                    <Rectangle x:Name="RectLeftBackground" Width="0" RadiusX="6" RadiusY="6" Fill="{DynamicResource ColorBrushCard}" IsHitTestVisible="False">
+                    <classicControls:ClassicFrost x:Name="SidebarFrost" IsSidebar="True" CornerRadius="6" Width="{Binding Width, ElementName=RectLeftBackground}" />
+                    <Rectangle x:Name="RectLeftBackground" Width="0" RadiusX="6" RadiusY="6" Fill="{DynamicResource ColorBrushCard}"
+                               Opacity="{Binding TintOpacity, ElementName=SidebarFrost}" IsHitTestVisible="False">
                         <Rectangle.Effect><DropShadowEffect Color="{DynamicResource ColorObjectShadow}" ShadowDepth="0" BlurRadius="10" Opacity="0.14"/></Rectangle.Effect>
                     </Rectangle>
                     <Rectangle x:Name="RectLeftShadow" Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Grid.Column="1" Visibility="Collapsed">

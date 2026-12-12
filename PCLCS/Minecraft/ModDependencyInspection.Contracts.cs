@@ -13,10 +13,12 @@ using Newtonsoft.Json.Linq;
 namespace PCLCS;
 
 public enum ModDependencyMatchState { Unknown, Satisfied, Unsatisfied }
-public sealed record ModUpdateDependencyFinding(string Message, bool Confirmed);
+public sealed record ModUpdateDependencyFinding(string Message, bool Confirmed) {
+    public bool Advisory { get; init; }
+}
 public enum ModDependencyFileProviderKind { None, Required, Possible }
 public enum ModDependencyKind { Required, Optional, Recommended, Suggested, Incompatible, Conflict }
-public enum ModDependencyIssueKind { MissingRequired, DuplicateId, VersionMismatch, Incompatible, Recommendation, LoaderMismatch }
+public enum ModDependencyIssueKind { MissingRequired, DuplicateId, VersionMismatch, Incompatible, Recommendation, LoaderMismatch, DependencySelection, LoadOrderCycle }
 
 // LF Modules/Minecraft/ModDependencyInspector.vb at 50b028da5fcad2226d74d901a41d8c43a249bfb2
 // (MPL-2.0 for PCLLF-original code) is the behavior source; the existing migrated LF DTO storage remains unique.
@@ -46,6 +48,8 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
         public Dictionary<string, string?> LoaderVersions = new(StringComparer.Ordinal);
         public Dictionary<string, string?> AdditionalBuiltins = new(StringComparer.Ordinal);
         public string? LegacyForgeVersionFolder;
+        public string? FabricDependencyOverridesPath;
+        [JsonIgnore] public string? FabricDependencyOverridesContents;
     }
     public class ModData {
         public string Id = null!, Group = null!, Name = null!, RootPath = null!, MetadataPath = null!, IconPath = null!, Format = null!;
@@ -53,6 +57,11 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
         public string Side = "*";
         public string? DisplayParentId, SourceProject, LoaderMismatchDetail;
         public bool Enabled, IsNested, IsBuiltin, IsCandidate, IsGeneratedLibrary, IsMetadataOnly, IsRuntimeCandidate, IncompatibleLoader;
+        public string? FabricParentKey;
+        public int FabricSchema = -1;
+        public string JarJarArchive = "";
+        public List<JarJarDeclaration>? JarJarDeclarations;
+        [JsonIgnore] internal bool JarJarSuppressed, JarJarAmbiguous, JarJarSelected;
         public Dictionary<string, string?> Provides = new(StringComparer.Ordinal);
         public List<TDependency> Dependencies = new();
         public string Key => (RootPath ?? "") + "!" + (MetadataPath ?? "") + ":" + Id;
@@ -63,6 +72,9 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
             return copy;
         }
     }
+    public sealed record JarJarDeclaration(string Group, string Artifact, string Range, string Version, string Path,
+        bool Obfuscated, bool Present);
+
     public abstract class DependencyData {
         public string Id = null!;
         public JToken? Versions = new JValue("*");
@@ -71,6 +83,7 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
         [JsonIgnore]
         public abstract ModDependencyKind KindValue { get; set; }
         public string Side = "*", Reason = null!;
+        public string? Ordering;
         public List<TDependency> Children = new();
         public string Join = "any";
         public TDependency? Unless;

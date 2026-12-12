@@ -49,6 +49,8 @@
                             <local:MySlider x:Name="SliderPanelOpacity" Grid.Column="1" MaxValue="1000" ValueByKey="10" local:SettingService.Key="UiPanelOpacity"
                                             ToolTip="统一调整侧栏和卡片底色的不透明度，文字和图标保持清晰。" />
                         </Grid>
+                        <local:MyCheckBox local:SettingService.Key="UiSkipWindowAnimations" Text="跳过关闭动画" Margin="-1,0,0,8" Height="22"
+                                          ToolTip="保留经典界面的加载画面。此选项与现代工作台共用，开启后现代工作台也会跳过启动和关闭动画。" />
                         <Border x:Name="PanOfficialTheme" CornerRadius="4" Background="{DynamicResource ColorBrushBg1}" Padding="16" Margin="0,4,0,12">
                             <StackPanel>
                                 <TextBlock Text="想要使用自定义主题和使用其他颜色主题？请前往赞助，获取官方快照版" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" FontWeight="Bold" Margin="0,0,0,10" />
@@ -57,7 +59,6 @@
                                 <TextBlock Text="或者，你来试试PCL-LF的新界面？" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" Margin="0,10,0,0" />
                             </StackPanel>
                         </Border>
-                        <local:MyCheckBox local:SettingService.Key="UiLauncherLogo" Text="打开启动器时显示 PCL 图标" Margin="-1,0,0,1" Height="22" />
                     </StackPanel>
 
                 </Grid>
@@ -274,6 +275,8 @@
                     <local:MyCheckBox x:Name="CheckRecentWorlds" Text="在首页显示最近游玩的存档" local:SettingService.Key="LaunchRecentWorlds" Height="22" Margin="0,15,0,0" ToolTip="需要支持 Quick Play 的 Java 1.20 或更新版本，记录仅保存在此电脑。" />
                 </StackPanel>
             </local:MyCard>
+            <!-- The visibility controller (including F12) still updates CardSwitch itself. Hide only its host. -->
+            <Border Visibility="Collapsed">
             <local:MyCard x:Name="CardSwitch" Margin="0,0,0,15" Title="功能隐藏">
                 <StackPanel Margin="25,38,15,15">
                     <TextBlock Margin="0,1,0,1" Text="你可以隐藏不需要的页面或关闭特定功能。在任意界面按 F12 可以暂时显示被隐藏的功能。" TextWrapping="Wrap" />
@@ -319,6 +322,7 @@
                     </Grid>
                 </StackPanel>
             </local:MyCard>
+            </Border>
         </StackPanel>
     </local:MyScrollViewer>
 </local:MyPageRight>

@@ -84,6 +84,14 @@ internal static class AccountUiChecks
         oldAvatar.Freeze();
         using var view = new GlassLauncherView();
         view.SetState(new GlassLauncherViewState { AccountName = "FixtureA", AccountAvatar = oldAvatar });
+        var identity = (Button)Native.Property(typeof(GlassLauncherView), "HomeIdentityElement").GetValue(view)!;
+        Native.Check(((DockPanel)identity.Content).Children[0] is Grid { Background: null },
+            "The home header paints a rectangle behind the account avatar.");
+        var homeHead = (Grid)((DockPanel)identity.Content).Children[0];
+        var homeAvatar = homeHead.Children.OfType<Image>().Single();
+        var homeFallback = homeHead.Children.OfType<Border>().Single();
+        Native.Check(ReferenceEquals(homeAvatar.Source, oldAvatar) && homeFallback.Visibility == Visibility.Collapsed,
+            "The home header still displays the placeholder under an available account avatar.");
         Type workspaceType = Native.Type("PCL.GlassAccountWorkspace");
         var constructor = workspaceType.GetConstructor(Native.Flags, null, [typeof(GlassLauncherView)], null)!;
         using var workspace = (IDisposable)constructor.Invoke([view]);
@@ -134,6 +142,9 @@ internal static class AccountUiChecks
             view.SetState(new GlassLauncherViewState());
             Native.Check(Part<Image>(view, "AccountAvatarImage").Source is null && Part<TextBlock>(view, "AccountFallbackGlyph").Text == "?",
                 "The signed-out rail displayed a Minecraft avatar.");
+            Native.Check(homeAvatar.Source is null && homeFallback.Visibility == Visibility.Visible &&
+                homeFallback.CornerRadius.TopLeft > 0 && homeFallback.Child is TextBlock { Text: "?" },
+                "The signed-out home header did not display its rounded placeholder.");
             SavedSiteWaitsForChoice(view, workspace, workspaceType, confirmed);
             var types = (Panel)Native.Get(workspace, "_types")!;
             Native.Check(types.Children.OfType<Button>().Count() == 3 &&
@@ -260,8 +271,8 @@ internal static class AccountUiChecks
 
         var pendingProperty = Native.Property(Native.Type("PCL.GlassSkinSites"), "RoleSelectionPending");
         var pending = (bool)pendingProperty.GetValue(null)!;
-        var appearance = ((string Name, ImageSource? Avatar, string Method))Native.Static("PCL.GlassShellRuntime", "ReadAccountAppearance", pending)!;
-        Native.Check(pending && appearance.Name == "等待选择角色" && appearance.Avatar is null,
+        var appearance = ((string Name, ImageSource? Avatar, string Method, string? PictureKey, string? Uuid))Native.Static("PCL.GlassShellRuntime", "ReadAccountAppearance", pending)!;
+        Native.Check(pending && appearance.Name == "等待选择角色" && appearance.Avatar is null && appearance.PictureKey is null && appearance.Uuid is null,
             "A role selection in progress displayed the previously active account in the rail.");
         view.SetState(new GlassLauncherViewState { AccountName = appearance.Name, AccountAvatar = appearance.Avatar });
         Native.Check(Part<TextBlock>(view, "AccountFallbackGlyph").Visibility == Visibility.Visible && Part<Image>(view, "AccountAvatarImage").Source is null,
@@ -286,8 +297,9 @@ internal static class AccountUiChecks
             pending = (bool)pendingProperty.GetValue(null)!;
             Native.Check(!pending && Settings.Get<ModLaunch.McLoginType>("LoginType") == ModLaunch.McLoginType.Ms,
                 "Returning to the skin-site list left role selection pending or changed the previous login method.");
-            var restored = ((string Name, ImageSource? Avatar, string Method))Native.Static("PCL.GlassShellRuntime", "ReadAccountAppearance", pending)!;
-            Native.Check(restored.Name == "FixtureBUpdated" && restored.Avatar is not null, "Returning to the site list did not restore the previous account avatar.");
+            var restored = ((string Name, ImageSource? Avatar, string Method, string? PictureKey, string? Uuid))Native.Static("PCL.GlassShellRuntime", "ReadAccountAppearance", pending)!;
+            Native.Check(restored.Name == "FixtureBUpdated" && restored.Avatar is not null && restored.PictureKey == "ms:FixtureBUpdated",
+                "Returning to the site list did not restore the previous account avatar and card.");
             ModLaunch.McLaunchStart();
             Native.Check(dispatches == 1, "Returning to the site list kept blocking launch with the previously selected account.");
             dispatches = 0;

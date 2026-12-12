@@ -2,10 +2,12 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
+using System.Diagnostics;
 using System.IO.Compression;
 using fNbt;
 using PCL;
@@ -52,6 +54,10 @@ internal static class SchematicPreviewChecks
 
         CheckViewer(lite);
         CheckNativeEntry(environment, structure, lite);
+        CheckLargeViewer(root, jarPath, sparse: false);
+        CheckLargeViewer(root, jarPath, sparse: true);
+        CheckWaterSurface(root, jarPath);
+        CheckLargeSparseVolume(root, jarPath);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
         try {
@@ -66,14 +72,21 @@ internal static class SchematicPreviewChecks
     {
         string path = Path.Combine(root, "fixture.jar");
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
-        WriteTexture(archive, "assets/minecraft/textures/block/stone.png", Colors.White);
+        WriteTexture(archive, "assets/minecraft/textures/block/stone.png", Colors.White, Colors.Red);
         WriteJson(archive, "assets/minecraft/lang/en_us.json", """{"block.minecraft.stone":"Fixture stone"}""");
         return path;
     }
 
-    private static void WriteTexture(ZipArchive archive, string path, Color color)
+    private static void WriteTexture(ZipArchive archive, string path, Color color, Color? right = null)
     {
-        byte[] pixels = Enumerable.Range(0, 16 * 16).SelectMany(_ => new[] { color.B, color.G, color.R, color.A }).ToArray();
+        byte[] pixels = new byte[16 * 16 * 4];
+        for (int i = 0; i < 16 * 16; i++) {
+            Color pixel = i % 16 >= 8 && right is { } marker ? marker : color;
+            pixels[i * 4] = pixel.B;
+            pixels[i * 4 + 1] = pixel.G;
+            pixels[i * 4 + 2] = pixel.R;
+            pixels[i * 4 + 3] = pixel.A;
+        }
         var texture = BitmapSource.Create(16, 16, 96, 96, PixelFormats.Bgra32, null, pixels, 16 * 4);
         var image = new PngBitmapEncoder();
         image.Frames.Add(BitmapFrame.Create(texture));
@@ -278,7 +291,7 @@ internal static class SchematicPreviewChecks
             Task ready = viewer.InitializeAsync(session.Data);
             VisualAssetChecks.Pump(() => ready.IsCompleted, "build the schematic mesh");
             ready.GetAwaiter().GetResult();
-            var viewport = (Viewport3D)viewer.Content;
+            var viewport = (Viewport3D)((Panel)viewer.Content).Children[0];
             var scene = (Model3DGroup)((ModelVisual3D)viewport.Children[0]).Content;
             var rotatingModel = (Model3DGroup)scene.Children[^1];
             CheckOrbit(viewer, viewport, rotatingModel);
@@ -289,6 +302,220 @@ internal static class SchematicPreviewChecks
             VisualAssetChecks.Pump(() => !ReferenceEquals(model.Geometry, original), "rebuild one visible schematic layer");
             Native.Check(((MeshGeometry3D)model.Geometry).Positions.Count < original.Positions.Count, "Layer slicing did not update the viewport.");
         } finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static void CheckLargeViewer(string root, string jarPath, bool sparse)
+    {
+        string path = sparse ? Save(root, "sparse.schem", LargeSponge()) : Save(root, "solid.litematic", LargeLitematic());
+        var load = Stopwatch.StartNew();
+        using var session = SchematicService.LoadAsync(path, jarPath).GetAwaiter().GetResult();
+        load.Stop();
+        int expectedBlocks = sparse ? 1_000_001 : 1_000_000;
+        Native.Check(session.Data.Error is null && session.Data.Blocks.Count == expectedBlocks &&
+            session.BlockCounts.Sum(count => count.Count) == expectedBlocks && session.Textures is not null,
+            "Million-block file did not produce its full statistics and texture atlas.");
+        if (!sparse) Native.Check(session.Data.Blocks[21].Name == "minecraft:granite" &&
+            session.BlockCounts.Single(count => count.BlockId == "minecraft:granite").Count == 1,
+            "The packed palette value that crosses a 64-bit boundary was corrupted.");
+
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        Window? window = null;
+        try {
+            var viewer = new SchematicViewer3D(session.Textures!, animate: true);
+            var allocated = GC.GetTotalAllocatedBytes(precise: true);
+            var build = Stopwatch.StartNew();
+            Task ready = viewer.InitializeAsync(session.Data);
+            VisualAssetChecks.Pump(() => ready.IsCompleted, "build a million-block schematic", timeout: 20_000);
+            ready.GetAwaiter().GetResult();
+            build.Stop();
+            allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+            if (sparse) {
+                window = new Window {
+                    Content = viewer, Width = 700, Height = 370, Left = -30000, Top = -30000,
+                    WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false
+                };
+                window.Show();
+                window.UpdateLayout();
+                session.ReleaseBlockPositions();
+                var frame = ((Grid)viewer.Content).Children.OfType<Image>().Single();
+                double settledScale = Math.Min(VisualTreeHelper.GetDpi(viewer).DpiScaleX,
+                    Math.Min(1400 / viewer.ActualWidth, 1000 / viewer.ActualHeight));
+                int settledWidth = (int)(viewer.ActualWidth * settledScale);
+                BitmapSource WaitForFrame(BitmapSource? old)
+                {
+                    VisualAssetChecks.Pump(() => !(bool)Native.Get(viewer, "_renderingFrame")! &&
+                        frame.Source is BitmapSource bitmap && bitmap.PixelWidth == settledWidth &&
+                        !ReferenceEquals(bitmap, old), "complete the visible voxel frame", timeout: 20_000);
+                    return (BitmapSource)frame.Source;
+                }
+                var far = WaitForFrame(null);
+                // Exercise the moving camera before the settled frame can replace its first update.
+                var yaw = (AxisAngleRotation3D)Native.Get(viewer, "_yaw")!;
+                for (int tick = 0; tick < 3; tick++) {
+                    var prior = frame.Source;
+                    yaw.Angle += 3;
+                    Native.Call(typeof(SchematicViewer3D), "UpdateCamera", viewer);
+                    VisualAssetChecks.Pump(() => frame.Source != prior, "present a rotation frame");
+                    Native.Check(((BitmapSource)frame.Source).PixelWidth >= Math.Round(settledWidth * .70),
+                        "Camera motion stretched a thumbnail across the viewport.");
+                }
+                for (int i = 0; i < 10; i++)
+                    viewer.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120) { RoutedEvent = Mouse.MouseWheelEvent });
+                var near = WaitForFrame(far);
+                viewer.VisibleTopLayer = viewer.MinLayer - 1;
+                var empty = WaitForFrame(near);
+                var cleared = new int[empty.PixelWidth * empty.PixelHeight];
+                empty.CopyPixels(cleared, empty.PixelWidth * 4, 0);
+                Native.Check(cleared.All(pixel => pixel == 0), "A sliced-away block was visible in the viewport.");
+                viewer.VisibleTopLayer = null;
+                viewer.ResetView();
+                var restored = WaitForFrame(empty);
+                var farPixels = new int[far.PixelWidth * far.PixelHeight];
+                var after = new int[farPixels.Length];
+                far.CopyPixels(farPixels, far.PixelWidth * 4, 0);
+                restored.CopyPixels(after, restored.PixelWidth * 4, 0);
+                Native.Check(farPixels.Count(pixel => pixel != 0) > 1000 && farPixels.SequenceEqual(after),
+                    "Resetting the camera or restoring all layers lost visible blocks.");
+                Console.WriteLine($"PASS complete viewport, {expectedBlocks:N0} blocks, index {build.ElapsedMilliseconds} ms");
+                return;
+            }
+            var viewport = (Viewport3D)((Panel)viewer.Content).Children[0];
+            var rootModel = (Model3DGroup)((ModelVisual3D)viewport.Children[0]).Content;
+            var scene = (Model3DGroup)rootModel.Children[^1];
+            var model = (GeometryModel3D)scene.Children[0];
+            var original = (MeshGeometry3D)model.Geometry;
+            int quads = original.TriangleIndices.Count / 6;
+            Native.Check(viewer.IsLargePreview && original.IsFrozen && quads > 0 && quads <= 65_536 &&
+                quads == 60_000 && original.Bounds.X == -50,
+                "The mesh lost the exact solid surface or omitted the detached sparse blocks.");
+            Native.Check(!viewport.IsHitTestVisible && !((DispatcherTimer)Native.Get(viewer, "_spinTimer")!).IsEnabled &&
+                !(bool)Native.Get(viewer, "_introRunning")!, "The large model enabled picking or idle animation.");
+            session.ReleaseBlockPositions();
+            Native.Check(session.Data.Blocks.Capacity == 0 && session.BlockCounts.Sum(count => count.Count) == expectedBlocks,
+                "The preview still retained its raw block positions or lost the statistics.");
+            CheckOrbit(viewer, viewport, scene);
+            window = new Window {
+                Content = viewer, Width = 700, Height = 370, Left = -30000, Top = -30000,
+                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false
+            };
+            window.Show();
+            window.UpdateLayout();
+            VisualAssetChecks.Drain();
+            var rendered = new RenderTargetBitmap(700, 370, 96, 96, PixelFormats.Pbgra32);
+            rendered.Render(viewer);
+            const int sampleSize = 80;
+            var pixels = new byte[sampleSize * sampleSize * 4];
+            rendered.CopyPixels(new Int32Rect(310, 145, sampleSize, sampleSize), pixels, sampleSize * 4, 0);
+            Native.Check(Enumerable.Range(0, sampleSize * sampleSize).Any(i => pixels[i * 4 + 3] != 0),
+                "The large mesh generated geometry but did not draw in the WPF viewport.");
+            var dragSurface = (Panel)viewer.Content;
+            var centerHit = window.InputHitTest(dragSurface.TranslatePoint(new Point(dragSurface.ActualWidth / 2, dragSurface.ActualHeight / 2), window));
+            var cornerHit = window.InputHitTest(dragSurface.TranslatePoint(new Point(2, 2), window));
+            Native.Check(ReferenceEquals(centerHit, dragSurface) && ReferenceEquals(cornerHit, dragSurface),
+                $"Input surface missed the model or empty space ({centerHit?.GetType().Name}, {cornerHit?.GetType().Name}).");
+            var camera = (PerspectiveCamera)viewport.Camera;
+            double distance = camera.Position.Z;
+            viewer.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120) { RoutedEvent = Mouse.MouseWheelEvent });
+            Native.Check(camera.Position.Z < distance && ReferenceEquals(model.Geometry, original),
+                "Zoom did not move the camera while keeping the large mesh.");
+
+            var slice = Stopwatch.StartNew();
+            viewer.VisibleTopLayer = viewer.MinLayer + 75;
+            viewer.VisibleTopLayer = viewer.MinLayer + 24;
+            VisualAssetChecks.Pump(() => !ReferenceEquals(model.Geometry, original), "slice a million-block schematic");
+            slice.Stop();
+            var layer = (MeshGeometry3D)model.Geometry;
+            Native.Check(layer.IsFrozen && layer.Positions.Count > 0 && layer.Bounds.Y + layer.Bounds.SizeY == viewer.MinLayer + 25,
+                "The sliced mesh did not cover the latest requested layer or crossed its height.");
+            viewer.VisibleTopLayer = null;
+            Native.Check(ReferenceEquals(model.Geometry, original), "Restoring all layers rebuilt the full mesh.");
+            Console.WriteLine($"PASS {(sparse ? "sparse" : "solid")} {expectedBlocks:N0} blocks, {quads:N0} quads, " +
+                $"file {load.ElapsedMilliseconds} ms, mesh {build.ElapsedMilliseconds} ms / {allocated / 1048576d:F1} MiB allocated, layer {slice.ElapsedMilliseconds} ms.");
+        } finally {
+            window?.Close();
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+    }
+
+    private static void CheckWaterSurface(string root, string jarPath)
+    {
+        const int side = 384;
+        var ids = new byte[side * side];
+        Array.Fill(ids, (byte)1);
+        for (int z = 180; z < 204; z++) Array.Clear(ids, z * side + 180, 24);
+        string path = Save(root, "water.schem", new NbtCompound("") {
+            new NbtInt("Version", 3), new NbtShort("Width", side), new NbtShort("Height", 1), new NbtShort("Length", side),
+            new NbtCompound("Blocks") {
+                new NbtCompound("Palette") { new NbtInt("minecraft:air", 0), new NbtInt("minecraft:water", 1) },
+                new NbtByteArray("Data", ids)
+            }
+        });
+        using var session = SchematicService.LoadAsync(path, jarPath).GetAwaiter().GetResult();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        try {
+            var viewer = new SchematicViewer3D(session.Textures!, false);
+            var ready = viewer.InitializeAsync(session.Data);
+            VisualAssetChecks.Pump(() => ready.IsCompleted, "index a large water sheet");
+            ready.GetAwaiter().GetResult();
+            session.ReleaseBlockPositions();
+            var scene = Native.Get(viewer, "_voxelScene")!;
+            var trace = scene.GetType().GetMethod("Trace", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            foreach (double eyeHeight in new[] { 2d, 700d }) {
+                for (int z = 0; z < side; z += 5)
+                for (int x = 0; x < side; x += 5) {
+                    int pixel = (int)trace.Invoke(scene, [new Point3D(x + .5, eyeHeight, z + .5),
+                        new Vector3D(0, -1, 0), 1, .01d, .01d])!;
+                    bool hole = x is >= 180 and < 204 && z is >= 180 and < 204;
+                    Native.Check(hole ? pixel == 0 : (uint)pixel >> 24 is > 0 and < 255,
+                        "A real water block disappeared or the renderer filled the opening.");
+                }
+            }
+            Console.WriteLine("PASS water coverage at near and far distances, including the empty opening.");
+        } finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static void CheckLargeSparseVolume(string root, string jarPath)
+    {
+        const int width = 320, height = 128, length = 800, bits = 9;
+        const int volume = width * height * length;
+        var words = new long[(volume * bits + 63) / 64];
+        SetState(0, 1);
+        SetState(7, 256);
+        SetState(volume - 1, 1);
+        var palette = new NbtList("BlockStatePalette", NbtTagType.Compound);
+        for (int i = 0; i <= 256; i++)
+            palette.Add(new NbtCompound { new NbtString("Name", i == 1 ? "minecraft:stone" : i == 256 ? "minecraft:granite" : "minecraft:air") });
+        string path = Save(root, "sparse-volume.litematic", new NbtCompound("") {
+            new NbtInt("Version", 6),
+            new NbtCompound("Regions") {
+                new NbtCompound("Sparse") {
+                    new NbtCompound("Position") { new NbtInt("x", -200), new NbtInt("y", -15), new NbtInt("z", -200) },
+                    new NbtCompound("Size") { new NbtInt("x", width), new NbtInt("y", height), new NbtInt("z", length) },
+                    palette, new NbtLongArray("BlockStates", words)
+                }
+            }
+        });
+        using var session = SchematicService.LoadAsync(path, jarPath).GetAwaiter().GetResult();
+        Native.Check(session.Data.Error is null && session.Textures is not null &&
+            session.Data.Blocks.SequenceEqual([
+                new SchematicBlock(-200, -15, -200, "minecraft:stone"),
+                new SchematicBlock(-193, -15, -200, "minecraft:granite"),
+                new SchematicBlock(119, 112, 599, "minecraft:stone")
+            ]) && session.BlockCounts.Sum(count => count.Count) == 3,
+            "The large sparse Litematic lost a block after an air run, crossed palette word, or rejected its empty volume.");
+        Console.WriteLine($"PASS sparse Litematic decoding: {volume:N0} source slots and {words.Length * 8 / 1048576d:F1} MiB packed states.");
+
+        void SetState(int index, int state)
+        {
+            int bitIndex = index * bits;
+            int word = bitIndex >> 6;
+            int shift = bitIndex & 63;
+            words[word] |= (long)state << shift;
+            if (shift + bits > 64) words[word + 1] |= (long)state >> (64 - shift);
+        }
     }
 
     private static void CheckLayerBackdrop(ModMinecraft.McInstance instance, InstanceResourceEntry entry)
@@ -405,6 +632,45 @@ internal static class SchematicPreviewChecks
             }
         }
     };
+
+    private static NbtCompound LargeLitematic()
+    {
+        var states = new long[100 * 100 * 100 * 3 / 64];
+        states[1] = 2; // palette index 4 at bit 63
+        return new NbtCompound("") {
+            new NbtInt("Version", 6),
+            new NbtCompound("Regions") {
+                new NbtCompound("Solid") {
+                    new NbtCompound("Position") { new NbtInt("x", -50), new NbtInt("y", -20), new NbtInt("z", -30) },
+                    new NbtCompound("Size") { new NbtInt("x", 100), new NbtInt("y", 100), new NbtInt("z", 100) },
+                    new NbtList("BlockStatePalette", [Stone(), State("air"), State("dirt"), State("andesite"), State("granite")]),
+                    new NbtLongArray("BlockStates", states)
+                }
+            }
+        };
+
+        static NbtCompound State(string name) => new() { new NbtString("Name", "minecraft:" + name) };
+    }
+
+    private static NbtCompound LargeSponge()
+    {
+        const short width = 233, height = 100, length = 100;
+        var blocks = new byte[width * height * length];
+        for (int y = 0; y < height; y++)
+        for (int z = 0; z < length; z++)
+        for (int x = (y + z) % 2; x < 200; x += 2)
+            blocks[(y * length + z) * width + x] = 1;
+        for (int i = 0; i < 10; i += 2) blocks[i] = 0;
+        Array.Fill(blocks, (byte)1, blocks.Length - 9, 4);
+        blocks[^2] = blocks[^1] = 1;
+        return new NbtCompound("") {
+            new NbtInt("Version", 3), new NbtShort("Width", width), new NbtShort("Height", height), new NbtShort("Length", length),
+            new NbtCompound("Blocks") {
+                new NbtCompound("Palette") { new NbtInt("minecraft:air", 0), new NbtInt("minecraft:stone", 1) },
+                new NbtByteArray("Data", blocks)
+            }
+        };
+    }
 
     private static NbtCompound Structure() => new("") {
         new NbtList("size", [new NbtInt(1), new NbtInt(1), new NbtInt(1)]),

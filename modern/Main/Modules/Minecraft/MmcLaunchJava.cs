@@ -74,15 +74,23 @@ public static class MmcLaunchJava {
         if (preferred is not null) folders.Add(preferred);
         if (!preference.Force) {
             if (preference.InstanceFolderOnly) folders.AddRange(await Task.Run(() => InstanceFolders(instanceRoot, token), token).ConfigureAwait(false));
-            else folders.AddRange(catalogue.Where(j => j is not null).Select(j => j.Folder));
+            else {
+                var candidates = catalogue.Where(j => j is not null && !string.IsNullOrWhiteSpace(j.Folder));
+                // The installed view is always preferred. Cached versions are ordering hints
+                // only: probe the selected binary, and keep every fallback if a hint is stale.
+                if (definition.InstalledProjection?.RuntimeEnvironment is { JavaMajor: > 0 } installed)
+                    candidates = candidates.OrderByDescending(j => j.Version?.Major == installed.JavaMajor);
+                folders.AddRange(candidates.Select(j => j.Folder));
+            }
         }
-        if (preference.InstanceFolderOnly) folders = folders.Where(folder => Within(folder, instanceRoot)).ToList();
-        folders = folders.GroupBy(CanonicalPath, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).ToList();
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var constraints = (accountConstraints.IsDefault ? [] : accountConstraints).Concat(platformConstraints.IsDefault ? [] : platformConstraints).ToImmutableArray();
         MmcLaunchJavaSelection? variant = null, x86Current = null, x86Variant = null;
-        foreach (string folder in folders) {
+        foreach (string candidate in folders) {
             token.ThrowIfCancellationRequested();
             try {
+                string folder = BinFolder(candidate);
+                if (!visited.Add(folder) || preference.InstanceFolderOnly && !Within(folder, instanceRoot)) continue;
                 Probed actual = await ProbeAsync(folder, preference.InstanceFolderOnly ? instanceRoot : null, token).ConfigureAwait(false);
                 if (minimumVersion is not null && (actual.Java.Version is null || actual.Java.Version < minimumVersion)) {
                     if (preference.Force) Fail("MMC_JAVA_PREFERENCE_INCOMPATIBLE", "强制 Java 不满足认证或宿主要求的完整版本约束。");
@@ -133,7 +141,7 @@ public static class MmcLaunchJava {
                 Fail("MMC_JAVA_IMAGE", "候选 Java 的实际位置不在当前实例目录内。");
             return resolved;
         }
-        string executable = Resolve(Path.Combine(BinFolder(folder), "java.exe"));
+        string executable = Resolve(Path.Combine(folder, "java.exe"));
         string? redirectedVersion = null;
         if (IsOracleJavaRedirector(executable)) {
             // Oracle's launcher stub owns a different PID than its JVM. Bind the JVM's executable for session tracking.
@@ -213,6 +221,8 @@ public static class MmcLaunchJava {
     private static string NormalizeArchitecture(string value) => value switch { "amd64" or "x86_64" => "x86_64", "x86" or "i386" or "i686" => "x86", "aarch64" or "arm64" => "arm64", _ => value };
     private static int ParseMajor(string value) { if (value.StartsWith("1.", StringComparison.Ordinal)) value = value[2..]; return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int major) ? major : -1; }
     private static string BinFolder(string value) {
+        value = value.Trim();
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"') value = value[1..^1];
         if (!Path.IsPathFullyQualified(value)) throw new ArgumentException("Java preference path must be absolute.");
         string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
         if (File.Exists(path) || Path.GetFileName(path).Equals("java.exe", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).Equals("javaw.exe", StringComparison.OrdinalIgnoreCase)) {
@@ -233,11 +243,12 @@ public static class MmcLaunchJava {
         while (directories.TryDequeue(out string? directory)) {
             token.ThrowIfCancellationRequested();
             if (++visited > 8192) Fail("MMC_JAVA_SEARCH_BUDGET", "实例目录 Java 搜索超过目录上限，请直接指定 Java。");
-            foreach (string path in Directory.EnumerateFileSystemEntries(directory)) {
+            foreach (var item in new DirectoryInfo(directory).EnumerateFileSystemInfos()) {
                 token.ThrowIfCancellationRequested(); if (++entries > 100000) Fail("MMC_JAVA_SEARCH_BUDGET", "实例目录 Java 搜索超过条目上限，请直接指定 Java。");
-                var attributes = File.GetAttributes(path); if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
-                if ((attributes & FileAttributes.Directory) != 0) directories.Enqueue(path);
-                else if (Path.GetFileName(path).Equals("java.exe", StringComparison.OrdinalIgnoreCase)) result.Add(Path.GetDirectoryName(path)!);
+                var attributes = item.Attributes;
+                if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if ((attributes & FileAttributes.Directory) != 0) directories.Enqueue(item.FullName);
+                else if (item.Name.Equals("java.exe", StringComparison.OrdinalIgnoreCase)) result.Add(directory);
             }
         }
         return result;

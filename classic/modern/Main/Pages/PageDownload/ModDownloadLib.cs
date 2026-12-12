@@ -69,9 +69,9 @@ namespace PCL
                 PureFolder = new Func<global::System.String>(() => global::PCL.ModBase.PathPure.Value),
                 RequestTempFolder = new Func<global::System.Boolean, global::System.String>(Require => global::PCL.ModMain.RequestTaskTempFolder(Require)),
                 NewInstance = new Func<global::System.String, global::PCL.ModMinecraft.McInstance>(Folder => new global::PCL.ModMinecraft.McInstance(Folder)),
-                LibraryFiles = global::PCL.ModMinecraft.McLibNetFilesFromInstance,
-                AssetFiles = new Func<global::PCL.ModMinecraft.McInstance, global::System.Boolean, global::PCL.ModLoader.LoaderBase, global::System.Collections.Generic.List<global::PCL.ModNet.NetFile>>((Instance, Hash, Loader) => global::PCL.ModMinecraft.McAssetsFixList(Instance, Hash, ref Loader)),
-                AssetIndex = global::PCL.ModDownload.DlClientAssetIndexGet,
+                LibraryFiles = (instance, folder) => ModMinecraft.McLibNetFilesFromInstance(instance, folder),
+                AssetFiles = (instance, hash, loader, folder) => ModMinecraft.McAssetsFixList(instance, hash, ref loader, folder),
+                AssetIndex = (instance, folder) => ModDownload.DlClientAssetIndexGet(instance, folder),
                 ClientJar = global::PCL.ModDownload.DlClientJarGet,
                 ClientJsonUrl = new Func<global::System.String, global::System.String>(Id => Conversions.ToString(global::PCL.ModDownload.DlClientListGet(Id))),
                 LauncherUrls = global::PCL.ModDownload.DlSourceLauncherOrMetaGet,
@@ -130,13 +130,39 @@ namespace PCL
         private static void DrainOwnedInstall(IReadOnlyList<object> tasks)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var loaders = tasks.OfType<ModLoader.LoaderBase>().ToArray();
-            while (loaders.Any(loader => loader.State == ModBase.LoadState.Loading || loader.HasActiveWorkload == true)) {
-                timeout.Token.ThrowIfCancellationRequested();
-                Thread.Sleep(20);
+            DrainInstallWorkloadsAsync(tasks, timeout.Token).GetAwaiter().GetResult();
+        }
+
+        internal static async System.Threading.Tasks.Task ReleasePackArchiveAsync(string archive, params ModLoader.LoaderBase[] loaders)
+        {
+            try {
+                await DrainInstallWorkloadsAsync(loaders.Where(loader => loader is not null).SelectMany(InstallCleanupTasks)).ConfigureAwait(false);
+                FileUtils.Delete(archive);
+            } catch (Exception error) {
+                Logger.Warn(error, "清理整合包暂存文件失败：" + archive);
             }
+        }
+
+        private static async System.Threading.Tasks.Task DrainInstallWorkloadsAsync(IEnumerable<object> tasks, CancellationToken cancellation = default)
+        {
+            var loaders = tasks.OfType<ModLoader.LoaderBase>().ToArray();
+            while (loaders.Any(loader => loader.State == ModBase.LoadState.Loading || loader.HasActiveWorkload == true))
+                await System.Threading.Tasks.Task.Delay(20, cancellation).ConfigureAwait(false);
             var downloads = loaders.OfType<ModNet.LoaderDownload>().Where(loader => loader.State != ModBase.LoadState.Waiting);
-            System.Threading.Tasks.Task.WhenAll(downloads.Select(MmcDownloads.DrainAsync)).WaitAsync(timeout.Token).GetAwaiter().GetResult();
+            await System.Threading.Tasks.Task.WhenAll(downloads.Select(MmcDownloads.DrainAsync)).WaitAsync(cancellation).ConfigureAwait(false);
+        }
+
+        internal static void DownloadPackArchive(ModNet.NetFile archive, CancellationToken cancellation, ProgressProvider progress)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var loader = new ModNet.LoaderDownload("下载整合包文件", [archive]);
+            try {
+                loader.Start();
+                loader.WaitForExit(c: cancellation, p: progress, StartIfNeeded: false);
+            } finally {
+                if (loader.State == ModBase.LoadState.Loading) loader.Cancel();
+                if (loader.State != ModBase.LoadState.Waiting) MmcDownloads.DrainAsync(loader).GetAwaiter().GetResult();
+            }
         }
         private static void InstallHint(global::System.String Text, global::System.Int32 Kind)
         {
@@ -535,8 +561,8 @@ namespace PCL
         {
             return global::PCL.ModDownloadLib.Service.McInstallLoadersGet(Request);
         }
-        internal static MinecraftInstallPlan<ModLoader.LoaderBase> CreateModrinthGamePlan(string name, string folder, McComponents components)
-            => Service.CreateModrinthGamePlan(new McInstallRequest { NewInstanceName = name, InstanceFolder = folder, Components = components });
+        internal static MinecraftInstallPlan<ModLoader.LoaderBase> CreateModrinthGamePlan(string name, string folder, McComponents components, string minecraftFolder)
+            => Service.CreateModrinthGamePlan(new McInstallRequest { NewInstanceName = name, InstanceFolder = folder, Components = components, MinecraftFolder = minecraftFolder });
         private static void MergeJson(global::System.String VersionFolder, global::System.String OptiFineFolder, global::System.Boolean OptiFineAsMod, global::System.String ForgeFolder, global::System.String NeoForgeFolder, global::System.String FabricFolder, global::System.String LiteLoaderFolder)
         {
             global::PCL.ModDownloadLib.Service.MergeJson(VersionFolder, OptiFineFolder, OptiFineAsMod, ForgeFolder, NeoForgeFolder, FabricFolder, LiteLoaderFolder);

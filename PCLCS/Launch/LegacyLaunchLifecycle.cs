@@ -63,22 +63,50 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
     }
 
     public void McLaunchStart(LegacyLaunchTask<TOptions, object> loader) {
-        host.DispatchWait(host.LaunchingPage);
-        bool managed = !MmcInstanceInspector.Read(McInstanceSelected.PathVersion).IsLegacy;
-        try { McLaunchPrecheck(); McLaunchLog("预检测已通过"); }
+        host.DispatchWait(() => {
+            host.LaunchingPage();
+            if (CurrentLaunchOptions?.SaveBatch is null && McInstanceSelected is { } instance && host.OpenLaunchLog is not null) {
+                try { launchLog = host.OpenLaunchLog(instance.Name); }
+                catch (Exception error) { Logger.Warn(error, "打开 Minecraft 启动日志窗口失败"); }
+            }
+        });
+        string status = "启动已取消。";
+        try {
+            if (RunLaunch()) status = "Minecraft 启动成功。";
+        } catch (Exception error) {
+            if (!error.IsCanceled()) status = "启动失败：" + error.GetDisplay(false);
+            throw;
+        } finally {
+            var log = launchLog;
+            launchLog = null;
+            log?.LaunchFinished(status);
+        }
+    }
+
+    private bool RunLaunch() {
+        bool managed;
+        try { managed = PrecheckLaunch(); McLaunchLog("预检测已通过"); }
         catch (Exception ex) { if (!ex.IsCanceled()) Hint(ex.Message, LegacyLaunchHint.Red); throw; }
         bool isSavingBatch = CurrentLaunchOptions?.SaveBatch != null;
         try {
             LegacyLaunchStep? clientFix = managed ? null : host.ClientFix(McInstanceSelected);
             if (clientFix is not null) { clientFix.ProgressWeight = 15; clientFix.Show = false; }
+            // Resolve only after Java selection and file repair have finished. The
+            // classpath, agent detection and native extraction use this launch's list.
+            LegacyMinecraftLibrary[]? natives = null;
             List<LegacyLaunchStep> loaders = managed ? [new LegacyLaunchExistingStep { Task = McLoginLoader }] : [
                 new LegacyLaunchIntStep { Name = "获取 Java", Work = McLaunchJava, ProgressWeight = 4, Block = false },
                 new LegacyLaunchExistingStep { Task = McLoginLoader },
                 clientFix!,
                 new LegacyLaunchIntStep { Name = "恢复未完成的存档操作", Work = task => host.RecoverWorlds(McInstanceSelected.PathIndie, task.CreateCancellationToken()), ProgressWeight = 1 },
                 new LegacyLaunchIntStep { Name = "检查模组依赖", Work = McLaunchDependencyCheck, ProgressWeight = 1, InterruptOnCancel = false },
-                new LegacyLaunchStringStep { Name = "获取启动参数", Work = McLaunchArgumentMain, ProgressWeight = 2 },
-                new LegacyLaunchIntStep { Name = "解压文件", Work = McLaunchNatives, ProgressWeight = 2 },
+                new LegacyLaunchStringStep { Name = "获取启动参数", Work = _ => {
+                    var libraries = SelectedJavaLibraries(true).ToArray();
+                    BuildLaunchArguments(libraries);
+                    natives = libraries.Where(library => library.IsNatives).ToArray();
+                }, ProgressWeight = 2 },
+                new LegacyLaunchIntStep { Name = "解压文件", Work = task =>
+                    ExtractNatives(task, natives ?? throw new InvalidOperationException("尚未生成启动参数。")), ProgressWeight = 2 },
                 new LegacyLaunchIntStep { Name = "预启动处理", Work = _ => McLaunchPrerun(), ProgressWeight = 1 },
                 new LegacyLaunchIntStep { Name = "执行自定义命令", Work = McLaunchCustom, ProgressWeight = 1 },
                 new LegacyLaunchProcessStep { Name = "启动进程", Work = McLaunchRun, ProgressWeight = 2 },
@@ -102,11 +130,11 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
             while (launch.State == LegacyLaunchState.Loading) { host.RefreshLaunching(); Thread.Sleep(100); }
             host.RefreshLaunching();
             switch (launch.State) {
-                case LegacyLaunchState.Finished: Hint(McInstanceSelected.Name + " 启动成功！", LegacyLaunchHint.Green); break;
+                case LegacyLaunchState.Finished: Hint(McInstanceSelected.Name + " 启动成功！", LegacyLaunchHint.Green); return true;
                 case LegacyLaunchState.Canceled:
                     if (CanceledHint == null) Hint(isSavingBatch ? "已取消导出启动脚本！" : "已取消启动！", LegacyLaunchHint.Blue);
                     else Hint(CanceledHint, LegacyLaunchHint.Green);
-                    break;
+                    return false;
                 case LegacyLaunchState.Failed: throw launch.Error;
                 default: throw new Exception("错误的状态改变：" + launch.State);
             }
@@ -133,13 +161,17 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
         }
     }
 
-    public void McLaunchPrecheck() {
+    public void McLaunchPrecheck() => PrecheckLaunch();
+
+    private bool PrecheckLaunch() {
         if (Setting<bool>("SystemDebugDelay")) Thread.Sleep(host.RandomInteger(100, 2000));
-        if (McInstanceSelected.PathIndie.Contains("!") || McInstanceSelected.PathIndie.Contains(";")) throw new Exception("游戏路径中不可包含 ! 或 ;（" + McInstanceSelected.PathIndie + "）");
-        if (McInstanceSelected.PathVersion.Contains("!") || McInstanceSelected.PathVersion.Contains(";")) throw new Exception("游戏路径中不可包含 ! 或 ;（" + McInstanceSelected.PathVersion + "）");
         if (McInstanceSelected == null) throw new Exception("未选择 Minecraft 版本！");
+        string gameRoot = McInstanceSelected.PathIndie;
+        if (gameRoot.Contains('!') || gameRoot.Contains(';')) throw new Exception("游戏路径中不可包含 ! 或 ;（" + gameRoot + "）");
+        if (McInstanceSelected.PathVersion.Contains('!') || McInstanceSelected.PathVersion.Contains(';')) throw new Exception("游戏路径中不可包含 ! 或 ;（" + McInstanceSelected.PathVersion + "）");
         McInstanceSelected.Load();
-        if (MmcInstanceInspector.Read(McInstanceSelected.PathVersion).IsLegacy && Convert.ToInt32(McInstanceSelected.State) == 0)
+        bool managed = !MmcInstanceInspector.Read(McInstanceSelected.PathVersion).IsLegacy;
+        if (!managed && Convert.ToInt32(McInstanceSelected.State) == 0)
             throw new Exception("Minecraft 存在问题：" + McInstanceSelected.Info);
         string result = ""; host.DispatchWait(() => result = McLoginAble(McLoginInput()));
         if (!string.IsNullOrEmpty(result)) throw new ArgumentException(result);
@@ -164,5 +196,6 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
                 }
             }
         }
+        return managed;
     }
 }

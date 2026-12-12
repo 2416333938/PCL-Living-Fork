@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Newtonsoft.Json.Linq;
 using PCL;
 using PCLCS;
@@ -40,6 +41,11 @@ internal static partial class ModFavoriteChecks {
                 if (position >= page.Scroll.ScrollableHeight - 1) break;
             }
             Native.Check(projects.All(project => realized.Contains(project.Id!)), "Scrolling the favorites page left saved projects as placeholders.");
+            int RealizedRows() => rows.Children.OfType<Grid>().Count(slot => slot.Children[0] is GlassResourceProjectRow);
+            var icons = rows.Children.OfType<Grid>().Select(slot => slot.Children[0]).OfType<GlassResourceProjectRow>()
+                .Select(row => ((Image)Native.Get(row, "_image")!).Source).ToArray();
+            Native.Check(icons.Length == projects.Length && icons[0] is { IsFrozen: true } &&
+                icons.All(icon => ReferenceEquals(icon, icons[0])), "Resource placeholders decoded a separate bitmap for each row.");
 
             var filterButton = (Button)Native.Get(page, "_filter")!;
             var filters = (FrameworkElement)Native.Get(page, "_filterPlate")!;
@@ -51,8 +57,12 @@ internal static partial class ModFavoriteChecks {
             Wait(() => Math.Abs(page.Scroll.VerticalOffset - savedOffset) < 1);
             var beforeDetail = Native.Get(page, "_favorites");
             page.Leave();
+            Native.Check(RealizedRows() == icons.Length, "Leaving removed the rows before the outgoing page was detached.");
             window.Content = new Border(); // Show another route before returning to the cached list.
             Drain();
+            Native.Check(rows.Children.Count == icons.Length && RealizedRows() == 0,
+                "An inactive browser retained the realized row controls and their thumbnails.");
+            Console.WriteLine($"PASS browser releases all {icons.Length} realized rows after detach and shares one frozen placeholder.");
             page.Open(null, null);
             window.Content = page;
             Wait(() => page.IsLoaded && Native.Get(page, "_readingFavorites") is false &&
@@ -61,6 +71,7 @@ internal static partial class ModFavoriteChecks {
             window.UpdateLayout();
             Native.Check(Math.Abs(page.Scroll.VerticalOffset - savedOffset) < 1,
                 $"Returning from a detail must keep the favorites scroll position. Expected {savedOffset:0.0}, got {page.Scroll.VerticalOffset:0.0}.");
+            Wait(() => RealizedRows() > 0);
             Native.Check(filters.Visibility == Visibility.Visible && filters.Opacity == 1,
                 "Returning must respect a manually expanded filter panel.");
 

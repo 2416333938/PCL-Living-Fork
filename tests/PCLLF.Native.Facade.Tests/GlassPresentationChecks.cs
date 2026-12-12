@@ -212,7 +212,11 @@ internal static class GlassPresentationChecks
             Type type = Native.Type("PCL.GlassModalEffects");
             effects = Activator.CreateInstance(type, Native.Flags, null, [root, background, scrim, dialog], null)!;
             Native.Call(type, "SetMessage", effects, new object());
-            VisualAssetChecks.Pump(() => (double)Native.Property(type, "Progress").GetValue(effects)! > .999, "modal blur open endpoint");
+            // With Windows animations off the spring snaps synchronously, before the deferred
+            // standalone backdrop is ready. Wait for both without relaxing the visual assertions.
+            VisualAssetChecks.Pump(() => (double)Native.Property(type, "Progress").GetValue(effects)! > .999 &&
+                PCLLF.Wpf.Glass.GlassMaterial.GetWallpaperSource(dialog) is BitmapSource { IsFrozen: true },
+                "modal blur open endpoint and frozen backdrop");
             Native.Check(background.Effect is System.Windows.Media.Effects.BlurEffect { Radius: > 5.9 } && dialog.Effect is null &&
                 PCLLF.Wpf.Glass.GlassMaterial.GetWallpaperSource(dialog) is BitmapSource { IsFrozen: true } && !background.IsHitTestVisible && dialog.IsHitTestVisible,
                 "Modal focus did not blur its background, retain sharp foreground or supply an owned backdrop snapshot.");

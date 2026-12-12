@@ -83,19 +83,22 @@ public sealed partial class LegacyJavaService<TInstance> where TInstance : class
                     return chosenJava;
 
                 default:
-                    // The legacy implementation intentionally evaluates the requirement twice.
-                    ValueRange<Version> range = target.Is<TInstance>() ? GetJavaRequirement(instance!).Range : target.As<ValueRange<Version>>();
-                    string? recommendedComponent = target.Is<TInstance>() ? GetJavaRequirement(instance!).RecommendedComponent : null;
+                    var (range, recommendedComponent) = instance is not null
+                        ? GetJavaRequirement(instance)
+                        : (target.As<ValueRange<Version>>(), (string?)null);
                     Logger.Info($"自动选择以下范围的 Java：{range} {recommendedComponent}");
                     if (range.IsEmpty()) throw new Exception("Java 版本需求存在冲突，导致没有任何可能适配的 Java，请查看 PCL 的日志了解详细信息！");
                     int gcOverride = instance is null ? 0 : host.ReadInteger("VersionAdvanceGC", instance);
                     bool preferHotSpot = instance is not null &&
                         (gcOverride > 0 ? gcOverride != 4 : host.ReadInteger("LaunchAdvanceGC", instance) != 3);
                     Java? SelectJavaFromJavaList() {
-                        // Preserve the original un-tokened worker wait. Each candidate check receives the caller's token.
-                        host.RefreshWorker().WaitIfRunning();
+                        host.RefreshWorker().WaitIfRunning(cancellationToken: instance is null ? default : c);
                         Java? openJ9Fallback = null, x86Fallback = null, x86OpenJ9Fallback = null;
                         foreach (Java candidate in Configs.JavaList.Get()!) {
+                            if (instance is not null) {
+                                c.ThrowIfCancellationRequested();
+                                if (candidate.Version is { } known && !range.Contains(known) && candidate.MatchesDiscoveredVersion(known)) continue;
+                            }
                             if (!candidate.CheckAsync(c).Run()) {
                                 Logger.Warn($"Java 检查失败，将尝试列表中的下一个 Java：{candidate}");
                                 continue;

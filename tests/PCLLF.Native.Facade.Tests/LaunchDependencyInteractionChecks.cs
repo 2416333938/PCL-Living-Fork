@@ -49,6 +49,7 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
             HasInstance = true, InstanceName = "1.21.1", CanLaunch = true, ReduceMotion = true,
             DependencyCheckEnabled = Settings.Get<bool>("LaunchModDependencyCheck"),
             AutoFillEnabled = Settings.Get<bool>("LaunchModDependencyAutoFill"),
+            ShowLaunchLog = Settings.Get<bool>("LaunchShowLog"),
             RecentWorldAvailable = recentWorld, RecentWorldName = "新的世界", RecentWorldDetail = "1.21.1 · 测试版本"
         });
 
@@ -56,6 +57,8 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
     {
         var checkEntry = Settings.Entries["LaunchModDependencyCheck"];
         var autoEntry = Settings.Entries["LaunchModDependencyAutoFill"];
+        var logEntry = Settings.Entries["LaunchShowLog"];
+        object previousLog = logEntry.ValueCache[""];
         object previousCheck = checkEntry.ValueCache[""], previousAuto = autoEntry.ValueCache[""];
         var owner = FileTaskShell.Install();
         using var view = new GlassLauncherView();
@@ -90,6 +93,12 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
                 if (value) TD(36, auto.TranslatePoint(new Point(), card).Y >= master.TranslatePoint(new Point(), card).Y + master.ActualHeight);
             }
             Native.Check(refreshRequests == 4, "Live dependency toggles were not forwarded to the launcher runtime.");
+            var live = LaunchPart<CheckBox>(view, "LaunchLogCheckBox");
+            Native.Check(logEntry.DefaultValue is false && live.IsVisible && live.IsChecked == false,
+                "The launch log should start disabled in the pre-launch card.");
+            Native.Cache("LaunchShowLog", true);
+            live.IsChecked = true;
+            Native.Check(refreshRequests == 5, "The launch log toggle was not forwarded to the runtime.");
             Native.Cache("LaunchModDependencyAutoFill", false); auto.IsChecked = false;
             ShowDependencyOptions(view);
             TD(40, auto.IsChecked == false && master.IsChecked == true && auto.Visibility == Visibility.Visible);
@@ -98,6 +107,8 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
             TD(43, master.IsChecked == false && auto.Visibility == Visibility.Collapsed);
             using var reopened = new GlassLauncherView();
             ShowDependencyOptions(reopened); LaunchDrainUi();
+            Native.Check(LaunchPart<CheckBox>(reopened, "LaunchLogCheckBox") is { IsChecked: true, Visibility: Visibility.Visible },
+                "Disabling mod checks hid or reset the independent log option.");
             TD(46, LaunchPart<CheckBox>(reopened, "DependencyCheckBox").IsChecked == false &&
                 LaunchPart<CheckBox>(reopened, "AutoFillCheckBox") is { IsChecked: false, Visibility: Visibility.Collapsed });
             TD(47, checkEntry.DefaultValue is true && autoEntry.DefaultValue is true);
@@ -107,6 +118,7 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
             window.Content = null;
             window.Close();
             Native.Cache("LaunchModDependencyCheck", previousCheck); Native.Cache("LaunchModDependencyAutoFill", previousAuto);
+            Native.Cache("LaunchShowLog", previousLog);
             LaunchDrainUi();
         }
         Console.WriteLine("PASS toggles original 20..47: actual loaded startup options, recent-world clearance and current settings through the launcher runtime.");

@@ -24,7 +24,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
 
  public static partial class Index {
 
-        public const global::System.Int32 Schema = 6;
+        public const global::System.Int32 Schema = 8;
         public const global::System.Int64 MaxBytes = (((32L) * 1024L) * 1024L);
         public static string CacheDirectory { get; set; } = global::System.IO.Path.Combine(global::System.Environment.GetFolderPath(global::System.Environment.SpecialFolder.LocalApplicationData), "PCLLivingFork", "Cache", "ModDependencyIndex");
         private static readonly global::System.Collections.Concurrent.ConcurrentDictionary<global::System.String, global::System.Threading.SemaphoreSlim> Gates = new global::System.Collections.Concurrent.ConcurrentDictionary<global::System.String, global::System.Threading.SemaphoreSlim>(global::System.StringComparer.Ordinal);
@@ -48,6 +48,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             public global::System.String Scope;
             public global::System.String Fingerprint;
             public global::System.String Generation;
+            public string FabricOverridesFingerprint;
             public TReport Tree;
             // Optional for older indexes: they remain readable and gain snapshots on the next scan.
             public List<ArchiveSnapshot> Archives;
@@ -78,8 +79,14 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
         }
         private static global::System.String ParseScope(TContext Context)
         {
-            return ((((((((Context.LoaderKnown + "|") + Context.MinecraftVersion) + "|") + Context.LegacyForgeVersionFolder) + "|") + IsLegacyForge(Context)) + "|") + global::System.String.Join(";", Context.LoaderVersions.Keys.OrderBy(Id => Id, global::System.StringComparer.Ordinal)));
+            // FML can substitute the selected Forge/NeoForge version when reading archive metadata.
+            string loaderScope = string.Join(";", Context.LoaderVersions.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Key is "forge" or "neoforge" ? pair.Key + "=" + pair.Value : pair.Key));
+            return $"{Context.LoaderKnown}|{Context.MinecraftVersion}|{Context.LegacyForgeVersionFolder}|{IsLegacyForge(Context)}|{loaderScope}";
         }
+
+        private static string FabricOverridesFingerprint(TContext context) =>
+            context.FabricDependencyOverridesContents is { } contents ? Digest(contents) : null;
         public static global::System.String IndexPath(global::System.String Root, TContext Context)
         {
             return global::System.IO.Path.Combine(Index.CacheDirectory, Index.Digest((Index.RootKey(Root).ToUpperInvariant() + "|") + Index.ParseScope(Context)) + ".json");
@@ -349,6 +356,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
 
         private static TReport InspectCore(string Root, TContext Context, CancellationToken Token, bool Force, string FileName, bool ForImpact)
         {
+            string overridesFingerprint = FabricOverridesFingerprint(Context);
             for (global::System.Int32 Attempt = 0; Attempt <= 1; Attempt++)
             {
                 Token.ThrowIfCancellationRequested();
@@ -374,12 +382,15 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     var Result = Saved.Tree;
                     Result.IndexHit = true;
                     Result.IndexArchivesReused = Before.Stamps.Count;
-                    if (!(global::Newtonsoft.Json.Linq.JToken.DeepEquals(global::Newtonsoft.Json.Linq.JObject.FromObject(Context), global::Newtonsoft.Json.Linq.JObject.FromObject(Result.Context))))
+                    if (Saved.FabricOverridesFingerprint != overridesFingerprint ||
+                        !JToken.DeepEquals(JObject.FromObject(Context), JObject.FromObject(Result.Context)))
                     {
                         Reevaluate(Result, Context, Token);
                         Result.IndexReevaluated = true;
+                        Saved.FabricOverridesFingerprint = overridesFingerprint;
                         Commit(FileName, Saved, Token, ForImpact, ObservedStamp);
                     }
+                    else Result.Context = Context;
                     if (((Index.Capture(Root, Context, Token).Signature ?? "") != (Before.Signature ?? "")))
                         continue;
                     Index.Bind(Result, Saved, FileName);
@@ -399,6 +410,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     Scope = Index.ParseScope(Context),
                     Fingerprint = Before.Signature,
                     Generation = global::System.Guid.NewGuid().ToString("N"),
+                    FabricOverridesFingerprint = overridesFingerprint,
                     Tree = Tree,
                     Archives = Archives
                 };
@@ -423,7 +435,9 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 {
                     var Files = Index.Capture(Root, Tree.Context, Token);
                     var Current = Index.ReadDocument(Tree.IndexFile);
-                    if ((((!(Index.Valid(Current, Root, Index.ParseScope(Tree.Context), Files))) || ((Current.Generation ?? "") != (Tree.IndexGeneration ?? ""))) || ((Files.Signature ?? "") != (Tree.IndexFingerprint ?? ""))))
+                    if (!Index.Valid(Current, Root, Index.ParseScope(Tree.Context), Files) ||
+                        Current.Generation != Tree.IndexGeneration || Files.Signature != Tree.IndexFingerprint ||
+                        Current.FabricOverridesFingerprint != FabricOverridesFingerprint(Tree.Context))
                         return;
                     RelinkArchives(Current, Tree);
                     Current.Tree = Tree;

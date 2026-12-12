@@ -40,6 +40,7 @@ internal static class LaunchProcessChecks
             scope.CheckTracked();
             ModLaunch.McLaunchWatcher.Kill();
             scope.WaitStopped();
+            scope.Wait(() => scope.LiveLog.ExitedGameDirectory == scope.ExpectedGameDirectory, "log directory after forced exit");
             Native.Check(scope.Child.HasExited && !ModWatcher.HasRunningMinecraft &&
                 scope.ProcessStopped == 1 && scope.PersonalFinished == 1 && scope.QuickFinished == 1 && scope.HealthyCalls == 1 && !scope.LastHealthy && !scope.HasSessionFiles(),
                 "Forced-stop real Watcher skipped exactly-once exit/session cleanup after the last log was drained.");
@@ -108,6 +109,7 @@ internal static class LaunchProcessChecks
         using LaunchProcessChecksScope scope = new(environment, code == 0 ? "normal" : "abnormal", code);
         try
         {
+            if (code == 0) scope.CheckOrdinaryArguments();
             scope.Prepare();
             scope.Start();
             scope.Wait(() => ModLaunch.McLaunchWatcher is not null, "real Main watcher construction");
@@ -119,6 +121,11 @@ internal static class LaunchProcessChecks
             scope.Wait(() => scope.Plan.State == ModBase.LoadState.Finished && ModLaunch.McLaunchWatcher.State == ModWatcher.Watcher.MinecraftState.Running && scope.Hidden == 1 &&
                 ModLaunch.McLaunchWatcher.LatestLog.Contains(scope.OutputMarker) && ModLaunch.McLaunchWatcher.LatestLog.Contains(scope.ErrorMarker),
                 "real log-progress Running state and launch completion");
+            string streamed = scope.LiveLog.ReadBatch();
+            Native.Check(streamed.Contains(scope.OutputMarker) && streamed.Contains(scope.ErrorMarker),
+                "The launch log did not receive both watcher pipes.");
+            Native.Check(scope.LiveLog.ExitedGameDirectory is null, "Running game exposed an exit-only log directory.");
+            if (code != 0) scope.LiveLog.Close();
             Native.Check(ModWatcher.HasRunningMinecraft && scope.Hidden == 1 && scope.Restored == 0,
                 "Actual launch End/group visibility behavior changed before process exit.");
             Native.Check(Settings.Get<int>("SystemLaunchCount") == scope.InitialLaunchCount + 1, "Actual End did not persist exactly one launch-count increment.");
@@ -128,6 +135,10 @@ internal static class LaunchProcessChecks
             child.StandardInput.WriteLine("finish"); child.StandardInput.Flush(); child.StandardInput.Close();
             scope.WaitStopped();
             Native.Check(child.HasExited && child.ExitCode == code, "Owned process did not return its required real exit code.");
+            if (code == 0) {
+                scope.Wait(() => scope.LiveLog.ExitedGameDirectory == scope.ExpectedGameDirectory, "log directory after normal exit");
+                scope.LiveLog.Close();
+            }
             Native.Check(ModLaunch.McLaunchWatcher.State == (code == 0 ? ModWatcher.Watcher.MinecraftState.Ended : ModWatcher.Watcher.MinecraftState.Crashed),
                 "Actual Watcher exit classification changed.");
             Native.Check(!ModWatcher.HasRunningMinecraft && scope.Restored == 1 && scope.ProcessStopped == 1 &&

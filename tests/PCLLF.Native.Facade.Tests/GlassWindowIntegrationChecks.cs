@@ -31,7 +31,7 @@ namespace PCLLF.Native.Facade.Tests;
 // Genuine FormMain constructor, BAML and GlassShellIntegration. Only pre-existing platform ports
 // and explicit presentation inputs are fixture-owned; original startup/termination never run.
 internal static class GlassWindowIntegrationChecks {
-    internal static void Run(FixtureEnvironment environment, bool onboardingOnly = false) {
+    internal static void Run(FixtureEnvironment environment, bool onboardingOnly = false, bool sidebarRefreshOnly = false) {
         VisualAssetChecks.VerifyChild(environment);
         using var scope = new VisualAssetChecks.Scope(environment, "glass-window");
         var small = ((Size MinSize, double RailAllowance))Native.Static("PCL.GlassShellIntegration", "FitWorkArea",
@@ -154,8 +154,40 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(window.IsLoaded && window.AllowsTransparency && window.Opacity == 1,
                 "Actual glass FormMain lost its alpha-enabled HWND or opaque foreground content.");
             var home = (ContentControl)view.PageContentHost.Content;
+            Native.Cache("UiSkipWindowAnimations", true);
+            try {
+                var windowView = (PCLLF.Presentation.Windowing.LegacyMainWindowView)Native.Call(typeof(FormMain), "CreateWindowView", window)!;
+                Native.Check(!windowView.PlayClose!(() => throw new InvalidOperationException("Unexpected asynchronous close.")) && !view.IsClosing,
+                    "Modern skip-close started a farewell instead of returning to the immediate exit path.");
+            } finally { Native.Cache("UiSkipWindowAnimations", false); }
             Native.Check(home.GetType().Name == "GlassHomePage" && ReferenceEquals(home, window.PageRight),
                 "The actual window should host the new homepage.");
+            if (Environment.GetEnvironmentVariable("PCLLF_SHELL_PROBE") == "1") {
+                previewMotion = true;
+                Native.Cache("UiGlassWallpaperPath", wallpaper);
+                Refresh(window);
+                VisualAssetChecks.Pump(() => Part<Image>(view, "WallpaperImage").Source is not null, "probe wallpaper");
+                MeasureWorkspace(window, view, page => previewPage = (int)page);
+                environment.AssertNoForbiddenIo();
+                return;
+            }
+            if (Environment.GetEnvironmentVariable("PCLLF_MODAL_PROBE") == "1") {
+                previewMotion = true;
+                previewPage = (int)FormMain.PageType.Other;
+                Native.Cache("UiGlassWallpaperPath", wallpaper);
+                window.PageChange(FormMain.PageType.Other, FormMain.PageSubType.OtherTest);
+                Refresh(window);
+                VisualAssetChecks.Pump(() => Part<Image>(view, "WallpaperImage").Source is not null, "probe wallpaper");
+                VisualAssetChecks.Observe(700);
+                MeasureDialogs(window, integration);
+                environment.AssertNoForbiddenIo();
+                return;
+            }
+            if (sidebarRefreshOnly) {
+                CheckStaticSidebarRefresh(window, view, integration);
+                environment.AssertNoForbiddenIo();
+                return;
+            }
             if (onboardingOnly) {
                 CheckClassicSwitchGuide(window, view, integration);
                 Native.Check(unexpectedPorts.Count == 0, "The onboarding tour entered guarded startup services.");
@@ -233,6 +265,18 @@ internal static class GlassWindowIntegrationChecks {
                 "The workspace did not display its configured launcher wallpaper.");
             Native.Check(CountDesktopBackdropWindows() == initialBackdropWindows,
                 "Wallpaper mode created a native desktop-blur companion.");
+            if (!interactive) {
+                ShellSwitchMemoryChecks.CheckLaunchLogWindow(window);
+                if (Environment.GetEnvironmentVariable("PCLLF_LOG_PREVIEW") is { Length: > 0 }) {
+                    bool originalInk = previewDarkText;
+                    try {
+                        previewDarkText = !originalInk;
+                        Refresh(window);
+                        VisualAssetChecks.Observe(450);
+                        ShellSwitchMemoryChecks.CheckLaunchLogWindow(window);
+                    } finally { previewDarkText = originalInk; Refresh(window); }
+                }
+            }
             if (!interactive) source = CheckWallpaperFileRecovery(window, view, wallpaper);
             CheckWallpaperToolTip(window, view, source);
             if (!interactive) {
@@ -495,6 +539,98 @@ internal static class GlassWindowIntegrationChecks {
         VisualAssetChecks.Pump(() => ReferenceEquals(view.PageContentHost.Content, home), "restore the home workspace");
     }
 
+    private static void MeasureWorkspace(FormMain window, GlassLauncherView view, Action<FormMain.PageType> preview) {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        void Measure(string stage, Action action) {
+            process.Refresh();
+            var cpu = process.TotalProcessorTime;
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            process.Refresh();
+            Console.WriteLine($"{stage} {watch.ElapsedMilliseconds} ms UI={bytes} CPU={(process.TotalProcessorTime-cpu).TotalMilliseconds:F0} ms " +
+                $"WS={process.WorkingSet64/1048576d:F1} private={process.PrivateMemorySize64/1048576d:F1} heap={GC.GetTotalMemory(false)/1048576d:F1} MiB");
+        }
+        void Visit(FormMain.PageType page, FormMain.PageSubType sub = default) {
+            preview(page);
+            window.PageChange(page, sub);
+            Refresh(window);
+            VisualAssetChecks.Observe(580);
+        }
+        void WaitIdle() {
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+            timer.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+        void Round() {
+            Visit(FormMain.PageType.Setup, FormMain.PageSubType.SetupUI);
+            var scroll = Descendants<ScrollViewer>(view.PageContentHost).First(x => x.IsVisible && x.ScrollableHeight > 0);
+            for (int i = 0; i < 36; i++) {
+                scroll.ScrollToVerticalOffset(scroll.ScrollableHeight * Math.Min(i, 35 - i) / 17);
+                VisualAssetChecks.Observe(18);
+            }
+            Visit(FormMain.PageType.Other, FormMain.PageSubType.OtherTest);
+            Visit(FormMain.PageType.Launch);
+        }
+        WaitIdle();
+        Measure("Home", WaitIdle);
+        for (int i=0; i<4; i++) Measure("Round " + i, Round);
+        Measure("Post", WaitIdle);
+        Measure("Rest", WaitIdle);
+    }
+
+    private static void MeasureDialogs(FormMain window, object integration) {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void Idle() {
+            process.Refresh();
+            var cpu = process.TotalProcessorTime;
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+            timer.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            process.Refresh();
+            Console.WriteLine($"IDLE 4s UI bytes={bytes} CPU ms={(process.TotalProcessorTime - cpu).TotalMilliseconds:F1} private MiB={process.PrivateMemorySize64/1048576d:F1}");
+        }
+        Idle();
+        for (int i = 0; i < 7; i++) {
+            var message = new ModMain.MyMsgBoxConverter { Title = "清理游戏垃圾", Button1 = "清理", Button2 = "取消",
+                IsWarn = true, Text = "清理已添加游戏目录中的日志、崩溃报告和可重建临时文件。存档、模组、配置、截图及自定义缓存目录将保留。" };
+            double start = clock.Elapsed.TotalMilliseconds, previous = start, worst = 0, first = 0;
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            var cpu = process.TotalProcessorTime;
+            void Frame(object? sender, EventArgs args) {
+                double now = clock.Elapsed.TotalMilliseconds;
+                if (first == 0) first = now - start;
+                worst = Math.Max(worst, now - previous);
+                previous = now;
+            }
+            CompositionTarget.Rendering += Frame;
+            try {
+                ModMain.WaitingMyMsgBox.Enqueue(message);
+                ModMain.MyMsgBoxTick();
+                double present = clock.Elapsed.TotalMilliseconds - start;
+                Native.Check(Native.Get(integration, "_directMessage") is not null, "No modal appeared.");
+                VisualAssetChecks.Observe(520);
+                Console.WriteLine($"OPEN {i} present={present:F2} first={first:F2} worst={worst:F2} UI bytes={GC.GetAllocatedBytesForCurrentThread()-bytes} CPU ms={(process.TotalProcessorTime-cpu).TotalMilliseconds:F1}");
+                var effects = Native.Get(integration, "_modalEffects")!;
+                Native.Check(Native.Get(effects, "_ownedSnapshot") is null, "Ordinary message captured the entire workspace.");
+            } finally {
+                CompositionTarget.Rendering -= Frame;
+                Native.Call(integration.GetType(), "HandleDirectMessageKey", integration, Key.Escape);
+            }
+            VisualAssetChecks.Pump(() => Native.Get(integration, "_directMessage") is null, "probe close");
+            VisualAssetChecks.Observe(260);
+        }
+        Idle();
+    }
+
     private static void CheckNativeContentDialog(FormMain window, object integration) {
         var body = (FrameworkElement)Activator.CreateInstance(Native.Type("PCL.ReleaseNotesPromptView"), Native.Flags, null,
             ["# 测试说明", false, (Func<bool, bool>)(_ => true), (Action<string>)(_ => { })], null)!;
@@ -512,6 +648,15 @@ internal static class GlassWindowIntegrationChecks {
                 "The message queue did not mount the actual native content once.");
             Native.Check(window.FindName("PanMsg") is null,
                 "A native custom dialog initialized the old overlay.");
+            if (!SystemParameters.HighContrast) {
+                window.UpdateLayout();
+                var check = (CheckBox)Native.Get(body, "Suppress")!;
+                var well = (Border)check.Template.FindName("CheckWell", check);
+                var secondary = ((Button[])Native.Get(dialog, "_buttons")!)[1];
+                Native.Check(well.Background is SolidColorBrush { Color.A: > 0 and < 255 } &&
+                    secondary.Background is SolidColorBrush { Color.A: > 0 and < 255 },
+                    "Release notice controls obscured the shared frosted dialog surface.");
+            }
             Native.Call(integration.GetType(), "HandleDirectMessageKey", integration, Key.Escape);
             VisualAssetChecks.Pump(() => Native.Get(integration, "_directMessage") is null, "native content dialog closes");
             Native.Check(message.IsExited && message.Result is null && !message.WaitFrame.Continue && body.Parent is null,
@@ -608,6 +753,9 @@ internal static class GlassWindowIntegrationChecks {
             window.UpdateLayout();
             Native.Check(ReferenceEquals(window.PageRight, view.PageContentHost.Content) && Descendants<TrackDragSlider>((FrameworkElement)view.PageContentHost.Content).Any(),
                 "Launch options constructed an old page or lost its memory editor.");
+            Native.Check(Descendants<CheckBox>((FrameworkElement)view.PageContentHost.Content)
+                .Count(control => SettingService.GetKey(control) == "LaunchShowLog") == 1,
+                "The global launch settings need one shared game log switch.");
 
             var sidebar = GlassSettingsSidebar.Build(window);
             Native.Check(sidebar.Where(item => item.IsHeader).Select(item => item.Label).SequenceEqual(["游戏", "资源与存档", "启动器"]),
@@ -974,17 +1122,11 @@ internal static class GlassWindowIntegrationChecks {
                     Native.Check(text.ActualHeight > unwrapped.DesiredSize.Height && tooltip.ActualWidth <= tooltip.MaxWidth,
                         "The workbench tooltip did not grow vertically to fit long paragraphs within its width.");
                     FrameworkElement? host = GlassMaterial.GetWallpaperHost(frost);
-                    Rect ScreenBounds(FrameworkElement element) => new(element.PointToScreen(new Point()),
-                        element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight)));
-                    bool onWallpaper = ScreenBounds(Part<FrameworkElement>(view, "WallpaperViewport")).Contains(ScreenBounds(frost));
-                    Native.Check(frost.BlurRadius == 24 && !frost.ExtendWallpaper && GlassPopupBackdrop.GetEnable(pane),
+                    Native.Check(frost.BlurRadius == 24 && frost.ExtendWallpaper && GlassPopupBackdrop.GetEnable(pane),
                         "The tooltip did not use the popup's window-aware frost.");
-                    Native.Check(onWallpaper
-                        ? ReferenceEquals(frost.WallpaperSource, wallpaper) && host is not null &&
-                          ReferenceEquals(PresentationSource.FromVisual(host), PresentationSource.FromVisual(tooltip))
-                        : frost.WallpaperSource is null && host is null &&
-                          (GlassMaterial.GetDesktopBackdropEnabled(frost) || !GlassMaterial.GetIsEnabled(frost)),
-                        "The tooltip's material did not match its position relative to the wallpaper.");
+                    Native.Check(ReferenceEquals(frost.WallpaperSource, wallpaper) && host is not null &&
+                        ReferenceEquals(PresentationSource.FromVisual(host), PresentationSource.FromVisual(tooltip)),
+                        "The tooltip lost its wallpaper sample at the launcher edge.");
                     if (!SystemParameters.HighContrast) {
                         var foreground = ((SolidColorBrush)tooltip.Foreground).Color;
                         Native.Check((foreground.R + foreground.G + foreground.B > 450) == (mode == 1), "Tooltip text did not follow the current appearance.");
@@ -1024,6 +1166,12 @@ internal static class GlassWindowIntegrationChecks {
         ToolTipService.SetInitialShowDelay(nextOwner, 0);
         Native.Static("PCL.GlassCommandChrome", "SetToolTipScrollTracking", scroll, true);
         void Hover(Button target) => Native.Call(popupServiceType, "BeginShowToolTip", popupService, target, mouse);
+        object PointerTracker(ToolTip tip) {
+            var tracking = (DependencyProperty)Native.Field(Native.Type("PCL.GlassCommandChrome"), "ToolTipPointerProperty").GetValue(null)!;
+            return tip.GetValue(tracking) ?? throw new InvalidOperationException("The Tooltip did not start pointer tracking.");
+        }
+        static void MovePointer(object tracker, Point pointer, bool overOwner) =>
+            Native.Call(tracker.GetType(), "Move", tracker, pointer, overOwner);
         int opened = 0;
         tooltip.Opened += (_, _) => opened++;
         int nextOpened = 0;
@@ -1046,6 +1194,12 @@ internal static class GlassWindowIntegrationChecks {
             Native.Static("PCL.GlassCommandChrome", "PositionToolTipAtPointer", tooltip, new Point(240, 16));
             Native.Check(tooltip.IsOpen && tooltip.PlacementRectangle.X - firstAnchor.X == 216 && tooltip.PlacementRectangle.Y == firstAnchor.Y,
                 "Moving across the same tooltip owner kept the original pointer anchor.");
+            object tracker = PointerTracker(tooltip);
+            Rect priorAnchor = tooltip.PlacementRectangle;
+            for (int position = 32; position <= 63; position++) MovePointer(tracker, new Point(position, 17), overOwner: true);
+            Native.Check(tooltip.PlacementRectangle == priorAnchor, "The tooltip repositioned during each mouse input event.");
+            VisualAssetChecks.Pump(() => tooltip.PlacementRectangle == new Rect(75, 35, 0, 0),
+                "The queued tooltip move did not use the latest mouse position.");
             scrollContent.Height += 100;
             VisualAssetChecks.Drain();
             Native.Check(tooltip.IsOpen, "An extent change closed a tooltip without scrolling.");
@@ -1067,6 +1221,14 @@ internal static class GlassWindowIntegrationChecks {
             scroll.ScrollToHorizontalOffset(8);
             VisualAssetChecks.Pump(() => scroll.HorizontalOffset >= 8, "The tooltip test did not scroll horizontally.");
             Native.Check(!nextTooltip.IsOpen, "The workbench tooltip stayed open as the page scrolled horizontally.");
+            VisualAssetChecks.Observe(180);
+            Hover(owner);
+            VisualAssetChecks.Pump(() => tooltip.IsOpen, "The tooltip did not reopen after scrolling.");
+            tracker = PointerTracker(tooltip);
+            MovePointer(tracker, new Point(40, 15), overOwner: true);
+            MovePointer(tracker, new Point(40, 15), overOwner: false);
+            VisualAssetChecks.Pump(() => !tooltip.IsOpen && tooltip.PlacementRectangle.IsEmpty,
+                "A tooltip stayed open after the pointer moved onto empty space inside the old popup area.");
         }
         finally {
             Native.Static("PCL.GlassCommandChrome", "SetToolTipScrollTracking", scroll, false);
@@ -1282,6 +1444,33 @@ internal static class GlassWindowIntegrationChecks {
             var secondary = Part<GlassSurface>(view, "SecondarySurface");
             var contentCard = Descendants<GlassSurface>(page).First(surface => surface.IsAncestorOf(row));
             static Color Fill(GlassSurface surface) => ((SolidColorBrush)surface.Background).Color;
+            if (!SystemParameters.HighContrast) {
+                int oldOpacity = Settings.Get<int>("UiPanelOpacity");
+                bool oldMode = Settings.Get<bool>("UiPerformanceMode");
+                try {
+                    setDarkInk(true);
+                    Native.Cache("UiPanelOpacity", 405);
+                    Native.Cache("UiPerformanceMode", true);
+                    Refresh(window);
+                    double opacity = Fill(contentCard).A / 255d * contentCard.TintOpacity * GlassMaterial.GetOpacityMultiplier(contentCard);
+                    Native.Check(view.PerformanceMode && opacity is > .50 and < 1,
+                        $"The existing light settings panel did not gain contrast in performance mode ({opacity:P1}).");
+                    Console.WriteLine($"PASS live light performance-mode settings card opacity {opacity:P1} at 40.5%.");
+                    setDarkInk(false);
+                    Refresh(window);
+                    VisualAssetChecks.Observe(350);
+                    var darkFill = Fill(contentCard);
+                    double darkOpacity = darkFill.A / 255d * contentCard.TintOpacity * GlassMaterial.GetOpacityMultiplier(contentCard);
+                    Native.Check(darkFill.R < 80 && darkOpacity is > .7 and < 1 && Part<Border>(view, "PerformanceTitleBacking").IsVisible,
+                        $"Performance-mode dark panel opacity {darkOpacity:P1} or unprotected title.");
+                    Console.WriteLine($"PASS live dark performance-mode settings card opacity {darkOpacity:P1} at 40.5%.");
+                    setDarkInk(true);
+                } finally {
+                    Native.Cache("UiPanelOpacity", oldOpacity);
+                    Native.Cache("UiPerformanceMode", oldMode);
+                    Refresh(window);
+                }
+            }
             slider.Value = 0;
             Refresh(window);
             Color neutral = Rail();
@@ -1404,6 +1593,57 @@ internal static class GlassWindowIntegrationChecks {
         {
             Native.Cache("UiGlassWallpaperPath", previous);
             Refresh(window);
+        }
+    }
+
+    private static void CheckStaticSidebarRefresh(FormMain window, GlassLauncherView view, object integration)
+    {
+        var refresh = Native.Method(integration.GetType(), "RefreshNavigation").CreateDelegate<Action>(integration);
+        var sidebar = Part<StackPanel>(view, "SidebarPanel");
+        bool HasRow(string label) => Descendants<Button>(sidebar).Any(button => AutomationProperties.GetName(button) == label);
+        var selection = Native.Property(typeof(FormMain), "GlassSettingsSubPage");
+        bool previousPack = Settings.Get<bool>(ModModpackMode.SettingKey);
+        bool previousExport = Settings.Get<bool>(ModModpackMode.ExportMarkerKey);
+        try {
+            Native.Cache(ModModpackMode.ExportMarkerKey, true);
+            Native.Cache(ModModpackMode.SettingKey, false);
+            window.PageCurrent = FormMain.PageType.Setup;
+            selection.SetValue(window, FormMain.PageSubType.SetupLaunch);
+            refresh();
+            Native.Check(HasRow("个性化"), "The regular settings sidebar did not mount.");
+            int selected = (int)Native.Get(view, "_sidebarSelectedIndex")!;
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 300; i++) refresh();
+            long steadyBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            start = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 300; i++) GC.KeepAlive(GlassSettingsSidebar.Build(window));
+            long buildBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            Native.Check(steadyBytes < buildBytes / 2,
+                $"Steady sidebar refresh allocated {steadyBytes} bytes vs {buildBytes} for the row builder alone.");
+            Console.WriteLine($"300 static settings sidebar refreshes: {steadyBytes} B; 300 uncached row builds alone: {buildBytes} B.");
+
+            selection.SetValue(window, FormMain.PageSubType.SetupJava);
+            refresh();
+            Native.Check((int)Native.Get(view, "_sidebarSelectedIndex")! != selected, "Subpage selection was cached across settings pages.");
+            Native.Cache(ModModpackMode.SettingKey, true);
+            refresh();
+            Native.Check(!HasRow("个性化") && HasRow("启动器"), "Pack mode did not rebuild settings commands.");
+            Native.Cache(ModModpackMode.SettingKey, false);
+            window.PageCurrent = FormMain.PageType.Download;
+            refresh();
+            Native.Check(HasRow("原版游戏"), "The downloads sidebar was not rebuilt.");
+            window.PageCurrent = FormMain.PageType.Favorites;
+            refresh();
+            Native.Check(HasRow("Mod") && !HasRow("原版游戏"), "Favorites reused the downloads commands.");
+            window.PageCurrent = FormMain.PageType.Launch;
+            refresh();
+            Native.Check(!HasRow("Mod"), "Leaving a static sidebar retained its rows.");
+            window.PageCurrent = FormMain.PageType.Favorites;
+            refresh();
+            Native.Check(HasRow("Mod") && !HasRow("原版游戏"), "Returning from another route failed to restore favorites.");
+        } finally {
+            Native.Cache(ModModpackMode.SettingKey, previousPack);
+            Native.Cache(ModModpackMode.ExportMarkerKey, previousExport);
         }
     }
 
@@ -1552,7 +1792,7 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(actual, "Actual native resize handler was not registered on " + name);
         }
         var regions = view.GetSurfaceRegions();
-        Native.Check(regions.Count == 3, "Expected three surfaces for resize grip placement.");
+        Native.Check(regions.Count == 4, "Expected four surfaces (rail, body, controls, account card) for resize grip placement.");
         Rect rail = regions[0].Bounds, body = regions[1].Bounds, controls = regions[2].Bounds;
         Point right = view.TranslatePoint(new Point(body.Right - 7, (controls.Bottom + body.Bottom) / 2), window);
         Point left = view.TranslatePoint(new Point(rail.Left + 2, rail.Top + rail.Height / 2), window);
@@ -1574,7 +1814,7 @@ internal static class GlassWindowIntegrationChecks {
     private static void CheckSurfaces(GlassLauncherView view) {
         GlassShellChecks.CheckChromeTargets(view, includeWindowOverlays: true);
         var regions = view.GetSurfaceRegions();
-        Native.Check(regions.Count == 3 && regions.All(region => region.CornerRadius == 12) &&
+        Native.Check(regions.Count == 4 && regions.All(region => region.CornerRadius == 12) &&
             Math.Abs(regions[1].Bounds.Left - regions[0].Bounds.Right - 12) < .2,
             "The native window must match the separated rounded rail/body/controls geometry.");
         var window = (FormMain)System.Windows.Window.GetWindow(view);

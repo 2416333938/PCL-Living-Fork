@@ -37,7 +37,11 @@ internal static class ModDownloadDependencies {
     internal static Func<ModDownloadDependencyPlan<ResourceVersion>, ModDependencyDownloadChoice> Select = null;
 
     internal static ModDownloadDependencyPlan<ResourceVersion> Prepare(ResourceProjectModelData project, ResourceVersion version,
-        string target, ModMinecraft.McInstance owner, CancellationToken token) {
+        string target, ModMinecraft.McInstance owner, CancellationToken token) =>
+        PrepareWithHashes(project, version, owner, new InstalledHashes(Path.GetDirectoryName(Path.GetFullPath(target))), token);
+
+    internal static ModDownloadDependencyPlan<ResourceVersion> PrepareWithHashes(ResourceProjectModelData project, ResourceVersion version,
+        ModMinecraft.McInstance owner, InstalledHashes installed, CancellationToken token) {
         string minecraft = "";
         ModLoaders loader = ModLoaders.None;
         if (owner is not null) {
@@ -53,15 +57,16 @@ internal static class ModDownloadDependencies {
             if (versions.Length == 1) minecraft = versions[0];
             loader = version.ModLoaders;
         }
-        var installed = new InstalledHashes(Path.GetDirectoryName(Path.GetFullPath(target)));
         return new ModDownloadDependencyResolver<ResourceVersion> {
             Project = ReadProject, Versions = ReadVersions, ExactVersion = ReadVersion, Installed = installed.Contains
         }.Resolve(project, version, minecraft, loader, token);
     }
 
     internal static ModDependencyDownloadChoice Confirm(ModDownloadDependencyPlan<ResourceVersion> plan) {
-        if (Select is not null) return Select(plan);
         bool installable = plan.CanInstall;
+        if (installable && Settings.Get<bool>("ToolDownloadModDependenciesSkipConfirmation"))
+            return ModDependencyDownloadChoice.WithDependencies;
+        if (Select is not null) return Select(plan);
         bool missing = plan.Dependencies.Any(item => !item.Installed);
         int result = ModMain.MyMsgBoxConfirmContent(
             Summary(plan), "下载 Mod 与必需前置", !installable ? "仅下载此模组" : missing ? "安装并补全" : "下载此模组", () => CreateView(plan),
@@ -90,7 +95,7 @@ internal static class ModDownloadDependencies {
         panel.Children.Add(prompt);
         return panel;
     }
-    private static Border Card(ResourceProjectModelData project, string title, string version, string status, bool warning) {
+    internal static Border Card(ResourceProjectModelData project, string title, string version, string status, bool warning) {
         var content = new Grid();
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
         content.ColumnDefinitions.Add(new ColumnDefinition());

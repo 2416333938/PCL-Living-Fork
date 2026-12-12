@@ -360,9 +360,14 @@ internal static class GlassSkinSites
         if (GlassSkinHead.LastGood("Auth", request) is { } known) return Task.FromResult<BitmapSource?>(known);
         if (cancellationToken.CanBeCanceled) return LoadHead(request, cancellationToken);
         string key = server + "|" + uuid;
-        if (Heads.TryGetValue(key, out var previous) && previous.IsValueCreated && previous.Value.IsCompleted)
-            Heads.TryRemove(new KeyValuePair<string, Lazy<Task<BitmapSource?>>>(key, previous));
-        return Heads.GetOrAdd(key, _ => new Lazy<Task<BitmapSource?>>(() => LoadHead(request, default))).Value;
+        return ReadSharedHead(key, request);
+    }
+
+    private static async Task<BitmapSource?> ReadSharedHead(string key, LegacySkinRequest request)
+    {
+        var pending = Heads.GetOrAdd(key, _ => new Lazy<Task<BitmapSource?>>(() => LoadHead(request, default)));
+        try { return await pending.Value.ConfigureAwait(false); }
+        finally { Heads.TryRemove(new KeyValuePair<string, Lazy<Task<BitmapSource?>>>(key, pending)); }
     }
 
     private static async Task<BitmapSource?> LoadHead(LegacySkinRequest request, CancellationToken cancellationToken)

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MPL-2.0
+﻿// SPDX-License-Identifier: MPL-2.0
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -201,6 +201,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
                 var viewer = new SchematicViewer3D(textures, MotionPreferences.AllowsAnimation);
                 await viewer.InitializeAsync(staged.Data, token);
                 token.ThrowIfCancellationRequested();
+                if (viewer.IsLargePreview) staged.ReleaseBlockPositions();
                 _viewport.Children.Clear();
                 if (staged.BlockCounts.All(count => count.IsMissing)) {
                     // Nothing left to draw: say why instead of showing an empty stage.

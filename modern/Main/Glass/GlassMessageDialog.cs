@@ -26,6 +26,19 @@ internal interface IGlassDialogConfirmation {
     event EventHandler? ConfirmationChanged;
 }
 
+/// <summary>
+/// Content that walks through several steps inside one dialog. The primary button shows <see cref="ConfirmText"/>
+/// and calls <see cref="Advance"/>; the third button becomes "back" while <see cref="CanGoBack"/> is true.
+/// Raise <see cref="IGlassDialogConfirmation.ConfirmationChanged"/> whenever any of these change.
+/// </summary>
+internal interface IGlassDialogFlow : IGlassDialogConfirmation {
+    string ConfirmText { get; }
+    bool CanGoBack { get; }
+    /// <summary>Returns true to finish the dialog with the primary result, false after moving to a later step.</summary>
+    bool Advance();
+    void GoBack();
+}
+
 /// <summary>Shows requests from the launcher message queue with native glass controls.</summary>
 internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTone, IDisposable {
     private readonly ModMain.MyMsgBoxConverter _request;
@@ -41,6 +54,7 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
     private readonly TextBlock? _validation;
     private readonly DialogContentHost? _nativeContentHost;
     private readonly IGlassDialogConfirmation? _confirmation;
+    private readonly IGlassDialogFlow? _flow;
     private readonly LegacyDeviceLoginDialog<ModMain.MyMsgBoxConverter>? _deviceLogin;
     private int? _selection;
     private bool _deviceLoginStarted, _removalQueued, _disposed;
@@ -101,6 +115,7 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
                 throw new InvalidOperationException("弹窗内容未提供新版布局信息。");
             width = dialogContent.PreferredWidth;
             _confirmation = customContent as IGlassDialogConfirmation;
+            _flow = customContent as IGlassDialogFlow;
             _nativeContentHost = new DialogContentHost(customContent);
             _nativeContentHost.Resources[typeof(CheckBox)] = _resources.Style("GlassPresentationCheckBox");
             _nativeContentHost.Resources[typeof(ComboBox)] = _resources.Style("GlassPresentationComboBox");
@@ -166,7 +181,8 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
             _confirmation.ConfirmationChanged += OnConfirmationChanged;
             OnConfirmationChanged(this, EventArgs.Empty);
         }
-        foreach (Button button in _buttons) actions.Children.Add(button);
+        // A stepped flow keeps "back" next to the primary action and leaves cancel at the end.
+        foreach (Button button in _flow is null ? _buttons : [_buttons[0], _buttons[2], _buttons[1]]) actions.Children.Add(button);
         Grid.SetRow(actions, 2);
         content.Children.Add(actions);
         if (_input is not null) {
@@ -205,17 +221,19 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
 
         _cardTransform = new TransformGroup { Children = { _scale, _slide } };
         _card = new GlassSurface { Child = content, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(22), BorderThickness = new Thickness(1), BlurRadius = 30, HighlightOpacity = 0,
+            CornerRadius = new CornerRadius(22), BorderThickness = new Thickness(1), BlurRadius = 24, HighlightOpacity = 0, IsBackdropSurface = true,
             Width = width, Padding = new Thickness(30, 25, 30, 23),
             RenderTransformOrigin = new Point(.5, .5) };
         GlassMaterial.SetDesktopBackdropEnabled(_card, false);
+        GlassMaterial.SetMinimumBackdropOpacity(_card, .70);
         _card.SetResourceReference(Border.BackgroundProperty, request.IsWarn ? "GlassPresentationWarnFill" : "GlassPresentationDialogFill");
         _card.SetResourceReference(Border.BorderBrushProperty, request.IsWarn ? "GlassPresentationWarnEdge" : "GlassPresentationDialogEdge");
         _card.MaterialEffect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 36, ShadowDepth = 10,
             Direction = 270, Opacity = .22, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance,
             Color = request.IsWarn ? Color.FromRgb(90, 10, 10) : Colors.Black };
         Children.Add(_card);
-        _motion = new SpringMotion(_card, 0, ApplyMotion, new SpringParameters(.44, .76));
+        // The first frames lay out the whole dialog; cap each frame's advance so a stall delays the entrance instead of skipping it.
+        _motion = new SpringMotion(_card, 0, ApplyMotion, new SpringParameters(.44, .76)) { MaxFrameSeconds = 1 / 30d };
         SizeChanged += (_, args) => {
             _card.MaxWidth = Math.Max(0, args.NewSize.Width - 48);
             _card.MaxHeight = Math.Max(0, args.NewSize.Height - 40);
@@ -262,8 +280,12 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
         return scroll;
     }
 
-    private void OnConfirmationChanged(object? sender, EventArgs args) =>
+    private void OnConfirmationChanged(object? sender, EventArgs args) {
         _buttons[0].IsEnabled = _confirmation?.CanConfirm != false;
+        if (_flow is null) return;
+        _buttons[0].Content = _flow.ConfirmText;
+        _buttons[2].Visibility = _flow.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private Button CreateButton(string? text, int index) {
         bool warning = _request.IsWarn && _request.WarningButton == index;
@@ -301,6 +323,10 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
 
     private void Invoke(int index) {
         if (_request.IsExited || _disposed || index == 1 && (!Validate() || !_buttons[0].IsEnabled || _confirmation?.CanConfirm == false)) return;
+        if (_flow is not null) {
+            if (index == 3 && _flow.CanGoBack) { _flow.GoBack(); return; }
+            if (index == 1 && !_flow.Advance()) return;
+        }
         Action? action = index switch { 1 => _request.Button1Action, 2 => _request.Button2Action, _ => _request.Button3Action };
         if (action is not null) { action(); return; }
         _request.Result = _request.Type switch {

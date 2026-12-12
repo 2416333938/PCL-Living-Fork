@@ -2,7 +2,6 @@
 <UserControl x:Class="PCLLF.Wpf.Glass.GlassLauncherView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:motion="clr-namespace:PCLLF.Wpf.Motion;assembly=PCLLF.WPF.Core" xmlns:glass="clr-namespace:PCLLF.Wpf.Glass;assembly=PCLLF.WPF.Core" xmlns:music="clr-namespace:PCL" xmlns:sys="clr-namespace:System;assembly=System.Runtime" FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI" FontSize="13" Foreground="{DynamicResource GlassTextBrush}" Background="Transparent" UseLayoutRounding="True" SnapsToDevicePixels="True" Focusable="False">
     <UserControl.Resources>
         <sys:Double x:Key="WorkspaceNavRowHeight">52</sys:Double>
-        <TranslateTransform x:Key="RailLabelTranslation" />
         <FontFamily x:Key="GlassDisplayFont">Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI</FontFamily>
         <FontFamily x:Key="GlassBrandFont">Rubik, MiSans, HarmonyOS Sans SC, Segoe UI Variable Display, Bahnschrift, Segoe UI</FontFamily>
         <SolidColorBrush x:Key="GlassListSelectedBrush" Color="#B8B9BBBD" />
@@ -147,6 +146,15 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Background" Value="Transparent" />
         </Style>
+        <!-- The account card's button keeps its look while a dialog disables the window behind it, like the rail's own
+             buttons: a style trigger outranks the template's dimming of disabled buttons. -->
+        <Style x:Key="GlassAccountButton" TargetType="Button" BasedOn="{StaticResource GlassCircleButton}">
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="1" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="GlassNavButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
             <Setter Property="Height" Value="60" />
             <Setter Property="Padding" Value="4" />
@@ -289,24 +297,14 @@
                     <ColumnDefinition Width="12" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Grid x:Name="RailPresentation" HorizontalAlignment="Right">
+                    <Grid.RenderTransform><TranslateTransform x:Name="RailPresentationOffset" /></Grid.RenderTransform>
                 <glass:GlassSurface x:Name="NavigationSurface" Width="64" HorizontalAlignment="Right" CornerRadius="12" Background="{DynamicResource GlassChromeBrush}" BorderBrush="{DynamicResource GlassOutlineBrush}" BorderThickness="1" BlurRadius="0" TintOpacity="0.48" HighlightOpacity="0" PaintsWallpaper="False" IsBackdropSurface="True" MouseLeftButtonDown="Chrome_MouseLeftButtonDown">
                     <Grid x:Name="NavigationRailContent" ClipToBounds="True">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="62" />
                             <RowDefinition Height="*" />
-                            <RowDefinition Height="62" />
                         </Grid.RowDefinitions>
-                        <Border x:Name="AccountSurface" Grid.Row="2" Height="62" Panel.ZIndex="1">
-                            <Button x:Name="AccountButton" Style="{StaticResource GlassCircleButton}" Width="{x:Static sys:Double.NaN}" Height="40" HorizontalAlignment="Stretch" VerticalAlignment="Center" HorizontalContentAlignment="Stretch" Margin="11,0,11,0" Padding="0" Click="AccountButton_Click" AutomationProperties.Name="当前账户">
-                                <Grid>
-                                    <Grid Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0" UseLayoutRounding="True" SnapsToDevicePixels="True">
-                                        <TextBlock x:Name="AccountFallbackGlyph" Text="?" Foreground="{DynamicResource GlassSecondaryTextBrush}" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Image x:Name="AccountAvatarImage" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="NearestNeighbor" UseLayoutRounding="True" SnapsToDevicePixels="True" />
-                                    </Grid>
-                                    <TextBlock x:Name="AccountNameText" Style="{StaticResource GlassText}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" Margin="46,0,8,0" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
-                                </Grid>
-                            </Button>
-                        </Border>
                         <Grid x:Name="NavigationButtons" Grid.Row="1" VerticalAlignment="Top" Margin="8,12,8,0">
                             <Grid.RenderTransform>
                                 <TranslateTransform x:Name="NavigationButtonsTranslation" />
@@ -319,12 +317,13 @@
                                 <RowDefinition Height="52" />
                                 <RowDefinition Height="52" />
                             </Grid.RowDefinitions>
-                            <!-- Same-tone selection overlay; it slides between items on a spring. -->
-                            <Border x:Name="NavSelection" Grid.RowSpan="6" Height="42" HorizontalAlignment="Stretch" VerticalAlignment="Top" CornerRadius="8" Background="{DynamicResource GlassSelectedBrush}" IsHitTestVisible="False">
-                                <Border.RenderTransform>
+                            <!-- The rail reveals the host while navigation controls the highlight inside it. -->
+                            <Grid x:Name="NavSelectionPresentation" Grid.RowSpan="6" Height="42" HorizontalAlignment="Stretch" VerticalAlignment="Top" IsHitTestVisible="False">
+                                <Grid.RenderTransform>
                                     <TranslateTransform x:Name="NavigationTranslation" />
-                                </Border.RenderTransform>
-                            </Border>
+                                </Grid.RenderTransform>
+                                <Border x:Name="NavSelection" CornerRadius="8" Background="{DynamicResource GlassSelectedBrush}" IsHitTestVisible="False" />
+                            </Grid>
                             <Button x:Name="NavLaunch" Grid.Row="0" Style="{StaticResource GlassNavButton}" Height="42" Padding="0" HorizontalContentAlignment="Stretch" Tag="0" Click="NavigationButton_Click" ToolTip="启动" AutomationProperties.Name="启动">
                                 <Grid>
                                     <Viewbox Width="22" Height="22" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0">
@@ -332,7 +331,7 @@
                                             <Path Style="{StaticResource GlassRailPath}" Data="{StaticResource IconPlay}" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="NavLaunchText" Text="启动" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                    <TextBlock x:Name="NavLaunchText" Text="启动" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                             <Button x:Name="NavDownload" Grid.Row="1" Style="{StaticResource GlassNavButton}" Height="42" Padding="0" HorizontalContentAlignment="Stretch" Tag="1" Click="NavigationButton_Click" ToolTip="下载" AutomationProperties.Name="下载">
@@ -342,7 +341,7 @@
                                             <Path Style="{StaticResource GlassRailPath}" Data="{StaticResource IconDownload}" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="NavDownloadText" Text="下载" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                    <TextBlock x:Name="NavDownloadText" Text="下载" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                             <Button x:Name="NavFavorites" Grid.Row="2" Style="{StaticResource GlassNavButton}" Height="42" Padding="0" HorizontalContentAlignment="Stretch" Tag="10" Click="NavigationButton_Click" ToolTip="收藏" AutomationProperties.Name="收藏">
@@ -352,7 +351,7 @@
                                             <Path Style="{StaticResource GlassRailPath}" Data="{StaticResource IconHeart}" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="NavFavoritesText" Text="收藏" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                    <TextBlock x:Name="NavFavoritesText" Text="收藏" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                             <Button x:Name="NavLink" Grid.Row="3" Style="{StaticResource GlassNavButton}" Height="42" Padding="0" HorizontalContentAlignment="Stretch" Tag="2" Click="NavigationButton_Click" ToolTip="联机" AutomationProperties.Name="联机">
@@ -362,7 +361,7 @@
                                             <Path Style="{StaticResource GlassRailPath}" Data="M10,13 L14,9 M8,16 L7,17 C5.5,18.5 3,18.5 1.5,17 C0,15.5 0,13 1.5,11.5 L6.5,6.5 C8,5 10.5,5 12,6.5 M12,15.5 C13.5,17 16,17 17.5,15.5 L22.5,10.5 C24,9 24,6.5 22.5,5 C21,3.5 18.5,3.5 17,5 L16,6" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="NavLinkText" Text="联机" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                    <TextBlock x:Name="NavLinkText" Text="联机" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                             <Button x:Name="NavSettings" Grid.Row="4" Style="{StaticResource GlassNavButton}" Height="42" Padding="0" HorizontalContentAlignment="Stretch" Tag="3" Click="NavigationButton_Click" ToolTip="设置" AutomationProperties.Name="设置">
@@ -372,7 +371,7 @@
                                             <Path Style="{StaticResource GlassRailPath}" Data="{StaticResource IconSettings}" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="NavSettingsText" Text="设置" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                    <TextBlock x:Name="NavSettingsText" Text="设置" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                             <Button x:Name="NavOther" Grid.Row="5" Style="{StaticResource GlassNavButton}" Height="42" Padding="0" HorizontalContentAlignment="Stretch" Tag="4" Click="NavigationButton_Click" ToolTip="更多" AutomationProperties.Name="更多">
@@ -382,13 +381,14 @@
                                             <Path Style="{StaticResource GlassRailPath}" Data="{StaticResource IconMore}" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="NavOtherText" Text="更多" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                    <TextBlock x:Name="NavOtherText" Text="更多" FontSize="13.5" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                         </Grid>
-                        <Button x:Name="RailToggleButton" Grid.Row="1" Style="{StaticResource GlassNavButton}" Height="40" Padding="0" Margin="8,0,8,4" VerticalAlignment="Bottom" HorizontalContentAlignment="Stretch" Click="RailToggleButton_Click" ToolTip="展开导航栏" AutomationProperties.Name="展开导航栏">
-                            <Grid>
-                                <Viewbox Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0" RenderTransformOrigin="0.5,0.5">
+                        <!-- The rail toggle stays at the foot of the rail, above the separate account card. -->
+                        <Button x:Name="RailToggleButton" Grid.Row="1" Panel.ZIndex="2" Style="{StaticResource GlassNavButton}" Height="40" Padding="0" Margin="8,0,8,4" VerticalAlignment="Bottom" HorizontalContentAlignment="Stretch" Click="RailToggleButton_Click" ToolTip="展开导航栏" AutomationProperties.Name="展开导航栏">
+                            <Grid x:Name="RailToggleContent">
+                                <Viewbox x:Name="RailToggleGlyph" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0" RenderTransformOrigin="0.5,0.5">
                                     <Viewbox.RenderTransform>
                                         <RotateTransform x:Name="RailToggleRotation" />
                                     </Viewbox.RenderTransform>
@@ -396,14 +396,67 @@
                                         <Path Style="{StaticResource GlassRailPath}" Data="{StaticResource IconBack}" />
                                     </Canvas>
                                 </Viewbox>
-                                <TextBlock x:Name="RailToggleText" Text="收起侧栏" FontSize="13" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{DynamicResource GlassSecondaryTextBrush}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" RenderTransform="{StaticResource RailLabelTranslation}" />
+                                <TextBlock x:Name="RailToggleText" Text="收起侧栏" FontSize="13" VerticalAlignment="Center" Margin="49,0,10,0" Foreground="{DynamicResource GlassSecondaryTextBrush}" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
                             </Grid>
                         </Button>
                         <Grid x:Name="NavigationHeaderEndcap" Grid.Row="0" Height="62">
                             <Image x:Name="AppLogoImage" Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="15,0,0,0" Stretch="Uniform" IsHitTestVisible="False" />
-                            <TextBlock x:Name="RailBrandText" Style="{StaticResource GlassText}" FontFamily="{StaticResource GlassBrandFont}" Text="PCL-LF" FontSize="15.5" FontWeight="SemiBold" TextOptions.TextFormattingMode="Ideal" VerticalAlignment="Center" Margin="57,0,12,0" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" RenderTransform="{StaticResource RailLabelTranslation}" />
+                            <TextBlock x:Name="RailBrandText" Style="{StaticResource GlassText}" FontFamily="{StaticResource GlassBrandFont}" Text="PCL-LF" FontSize="15.5" FontWeight="SemiBold" TextOptions.TextFormattingMode="Ideal" VerticalAlignment="Center" Margin="57,0,12,0" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" />
                         </Grid>
                     </Grid>
+                </glass:GlassSurface>
+                </Grid>
+                <!-- The account is its own surface under the rail, as wide as the rail and separated from it by a gap.
+                     Collapsed it is a small frosted square with the avatar; expanded it opens into a card with the avatar, the
+                     name and how the player signed in, over the glass or over a custom picture that covers the whole card. -->
+                <glass:GlassSurface x:Name="AccountCardSurface" Grid.Column="0" Width="64" Height="64" HorizontalAlignment="Right" VerticalAlignment="Bottom" CornerRadius="12"
+                                    Background="{DynamicResource GlassChromeBrush}" BorderBrush="{DynamicResource GlassOutlineBrush}" BorderThickness="1" BlurRadius="0" TintOpacity="0.48" HighlightOpacity="0"
+                                    PaintsWallpaper="False" IsBackdropSurface="True" MouseLeftButtonDown="Chrome_MouseLeftButtonDown">
+                    <!-- Right-click the open card to pick or clear the picture bound to the account in use. -->
+                    <Border x:Name="AccountSurface">
+                        <Grid x:Name="AccountCardContent" SizeChanged="AccountCardContent_SizeChanged">
+                            <!-- A custom picture covers the whole card, shaded towards its foot for the words. Without one, and whenever
+                                 the card is folded into the small square, the card is the plain frosted glass of the rail. -->
+                            <Grid x:Name="AccountCardBackdrop" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
+                                <!-- A light frost over the picture; it extends past the card so the blur never thins at the rounded edge. -->
+                                <Image x:Name="AccountCardImage" Margin="-16" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
+                                    <Image.Effect><BlurEffect Radius="5" KernelType="Gaussian" RenderingBias="Quality" /></Image.Effect>
+                                    <Image.CacheMode><BitmapCache /></Image.CacheMode>
+                                </Image>
+                                <Border>
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#14000000" Offset="0" />
+                                            <GradientStop Color="#33000000" Offset="0.45" />
+                                            <GradientStop Color="#B8000000" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                            </Grid>
+                            <Button x:Name="AccountButton" Style="{StaticResource GlassAccountButton}" Width="{x:Static sys:Double.NaN}" Height="{x:Static sys:Double.NaN}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Margin="10" Padding="0" Click="AccountButton_Click" MouseRightButtonUp="AccountButton_MouseRightButtonUp" AutomationProperties.Name="当前账户">
+                                <Grid>
+                                    <!-- Folded, the avatar is centred in the square; open, it sits at the top left with the name and sign-in below. -->
+                                    <Grid x:Name="AccountAvatarHost" Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5,5,0,0" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                                        <Grid x:Name="AccountAvatarContent">
+                                            <TextBlock x:Name="AccountFallbackGlyph" Text="?" Foreground="{DynamicResource GlassSecondaryTextBrush}" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Image x:Name="AccountAvatarImage" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="NearestNeighbor" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                                                <Image.Clip><RectangleGeometry x:Name="AccountAvatarClip" Rect="0,0,32,32" RadiusX="5" RadiusY="5" /></Image.Clip>
+                                            </Image>
+                                        </Grid>
+                                        <glass:BlockCurveLoader x:Name="SplashAccountLoader" IsStartupLoader="True" Width="26" Height="26" Foreground="{DynamicResource GlassTextBrush}"
+                                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" Opacity="0" />
+                                    </Grid>
+                                    <TextBlock x:Name="AccountNameText" Style="{StaticResource GlassText}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Top" Margin="8,62,20,0" TextTrimming="CharacterEllipsis" Opacity="0" Visibility="Collapsed" />
+                                </Grid>
+                            </Button>
+                            <!-- The profile UUID, shortened, runs down the right edge of the open card. -->
+                            <TextBlock x:Name="AccountUuidText" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"
+                                       Foreground="{DynamicResource GlassSecondaryTextBrush}" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
+                                <TextBlock.LayoutTransform><RotateTransform Angle="90" /></TextBlock.LayoutTransform>
+                            </TextBlock>
+                        </Grid>
+                    </Border>
                 </glass:GlassSurface>
                 <Grid x:Name="BodyPresentation" Grid.Column="2">
                 <Border x:Name="BodyFrame" CornerRadius="12" Background="Transparent" BorderBrush="{DynamicResource GlassOutlineBrush}" BorderThickness="1">
@@ -439,7 +492,7 @@
                                     <TextBlock x:Name="SplashTitle" Text="PCL Living Fork" FontFamily="{StaticResource GlassDisplayFont}" FontSize="26" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,22,0,0" Opacity="0" Foreground="{DynamicResource GlassTextBrush}">
                                         <TextBlock.RenderTransform><TranslateTransform x:Name="SplashTitleShift" Y="14" /></TextBlock.RenderTransform>
                                     </TextBlock>
-                                    <glass:BlockCurveLoader x:Name="SplashLoader" Width="40" Height="40" Margin="0,30,0,0" Opacity="0" IsActive="False" Foreground="{DynamicResource GlassTextBrush}" />
+                                    <glass:BlockCurveLoader x:Name="SplashLoader" IsStartupLoader="True" Width="40" Height="40" Margin="0,30,0,0" Opacity="0" IsActive="False" Foreground="{DynamicResource GlassTextBrush}" />
                                     <TextBlock x:Name="SplashStage" FontSize="13" Margin="0,14,0,0" HorizontalAlignment="Center" Opacity="0" Foreground="{DynamicResource GlassSecondaryTextBrush}" />
                                 </StackPanel>
                             </StackPanel>
@@ -527,38 +580,71 @@
                                             </Button>
                                             <TextBlock x:Name="LaunchStatusText" Style="{StaticResource GlassText}" FontSize="11" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,8,0,0" Visibility="Collapsed" />
                                             <ProgressBar x:Name="LaunchProgressBar" Style="{StaticResource GlassProgress}" MaxWidth="210" HorizontalAlignment="Stretch" Height="4" Maximum="1" Foreground="{DynamicResource GlassAccentBrush}" Background="{DynamicResource GlassControlBrush}" Margin="0,8,0,0" Visibility="Collapsed" />
-                                            <!-- Recent world lives under the launch button permanently: a compact glass row with the world thumbnail, its name
-                                                 and a play affordance, styled as a secondary companion of the primary launch action. -->
+                                            <!-- Recent world lives under the launch button permanently. The card is painted with the world's own image
+                                                 (the icon Minecraft writes when the world is saved on exit): enlarged and blurred into a backdrop, darkened
+                                                 towards the text, with the crisp thumbnail, the name, when it was played and a round play button on top. -->
                                             <Border x:Name="RecentWorldCard" MaxWidth="252" HorizontalAlignment="Stretch" Margin="0,18,0,0">
                                                 <Grid>
-                                                    <Button x:Name="RecentWorldButton" Cursor="Hand" Click="RecentWorldButton_Click" AutomationProperties.Name="继续上次游玩的世界" ToolTip="继续游玩">
+                                                    <Button x:Name="RecentWorldButton" Cursor="Hand" Click="RecentWorldButton_Click" MouseEnter="RecentWorldButton_MouseEnter" MouseLeave="RecentWorldButton_MouseLeave"
+                                                            HorizontalContentAlignment="Stretch" AutomationProperties.Name="继续上次游玩的世界" ToolTip="继续游玩">
                                                         <Button.Template>
                                                             <ControlTemplate TargetType="Button">
-                                                                <Border x:Name="Chrome" CornerRadius="12" Background="{DynamicResource GlassSelectedBrush}" BorderBrush="{DynamicResource GlassOutlineBrush}" BorderThickness="1" Padding="8,7,12,7" RenderTransformOrigin="0.5,0.5">
-                                                                    <Border.RenderTransform><ScaleTransform x:Name="Press" /></Border.RenderTransform>
-                                                                    <ContentPresenter />
+                                                                <Border x:Name="Chrome" Background="Transparent" RenderTransformOrigin="0.5,0.5">
+                                                                    <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                                                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
                                                                 </Border>
                                                                 <ControlTemplate.Triggers>
-                                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource GlassListSelectedBrush}" /></Trigger>
-                                                                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.97" ScaleY="0.97" /></Setter.Value></Setter></Trigger>
-                                                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.45" /></Trigger>
+                                                                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.975" ScaleY="0.975" /></Setter.Value></Setter></Trigger>
+                                                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.5" /></Trigger>
                                                                 </ControlTemplate.Triggers>
                                                             </ControlTemplate>
                                                         </Button.Template>
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="36" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                            <Border Width="36" Height="36" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource GlassOutlineBrush}">
-                                                                <Grid>
-                                                                    <Path x:Name="WorldFallbackGlyph" Data="{StaticResource IconWorld}" Stroke="{DynamicResource GlassSecondaryTextBrush}" StrokeThickness="1.4" Stretch="Uniform" Margin="8" />
-                                                                    <Image x:Name="RecentWorldImage" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,36,36" RadiusX="8" RadiusY="8" /></Image.Clip></Image>
-                                                                </Grid>
+                                                        <Grid x:Name="RecentWorldSurface" Height="64" SizeChanged="RecentWorldSurface_SizeChanged">
+                                                            <!-- Base for worlds without an image; the world image covers it otherwise. -->
+                                                            <Border>
+                                                                <Border.Background>
+                                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                        <GradientStop Color="#FF3B4A58" Offset="0" />
+                                                                        <GradientStop Color="#FF1C232B" Offset="1" />
+                                                                    </LinearGradientBrush>
+                                                                </Border.Background>
                                                             </Border>
-                                                            <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
-                                                                <TextBlock Style="{StaticResource GlassText}" Text="继续游玩" FontSize="11" Foreground="{DynamicResource GlassSecondaryTextBrush}" />
-                                                                <TextBlock x:Name="RecentWorldNameText" Style="{StaticResource GlassText}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
-                                                                <TextBlock x:Name="RecentWorldDetailText" Style="{StaticResource GlassText}" FontSize="11" Foreground="{DynamicResource GlassSecondaryTextBrush}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                                                            </StackPanel>
-                                                            <Path Grid.Column="2" Data="{StaticResource IconPlay}" Fill="{DynamicResource GlassSecondaryTextBrush}" Width="9" Height="10" Stretch="Uniform" VerticalAlignment="Center" />
+                                                            <Path x:Name="WorldFallbackGlyph" Data="{StaticResource IconWorld}" Stroke="#33FFFFFF" StrokeThickness="1.2" Stretch="Uniform" Width="58" Height="58" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,60,0" IsHitTestVisible="False" />
+                                                            <!-- The world image is the card. It extends 24px past every edge so the softening blur fades out beyond the
+                                                                 rounded clip instead of leaving translucent edges; the 64px save icon is softened just enough to hide its pixels. -->
+                                                            <Image x:Name="RecentWorldImage" Margin="-24" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                                                                <Image.RenderTransform><ScaleTransform x:Name="RecentWorldImageScale" /></Image.RenderTransform>
+                                                                <Image.Effect><BlurEffect Radius="6" KernelType="Gaussian" RenderingBias="Quality" /></Image.Effect>
+                                                                <Image.CacheMode><BitmapCache /></Image.CacheMode>
+                                                            </Image>
+                                                            <!-- Shade only where the words are; the right side keeps the world bright. -->
+                                                            <Border x:Name="RecentWorldScrim" IsHitTestVisible="False">
+                                                                <Border.Background>
+                                                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                                        <GradientStop Color="#B3080B0E" Offset="0" />
+                                                                        <GradientStop Color="#66080B0E" Offset="0.5" />
+                                                                        <GradientStop Color="#14080B0E" Offset="1" />
+                                                                    </LinearGradientBrush>
+                                                                </Border.Background>
+                                                            </Border>
+                                                            <Border CornerRadius="14" BorderThickness="1" BorderBrush="#33FFFFFF" IsHitTestVisible="False" />
+                                                            <Grid Margin="15,0,12,0">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                                                    <StackPanel.Effect><DropShadowEffect BlurRadius="8" ShadowDepth="0" Opacity="0.55" Color="Black" RenderingBias="Performance" /></StackPanel.Effect>
+                                                                    <TextBlock x:Name="RecentWorldDetailText" Style="{StaticResource GlassText}" Text="继续游玩" FontSize="11.5" Foreground="#D9FFFFFF" TextTrimming="CharacterEllipsis" />
+                                                                    <TextBlock x:Name="RecentWorldNameText" Style="{StaticResource GlassText}" FontSize="16" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                                                </StackPanel>
+                                                                <!-- A small companion of the launch pill above: light, rounded, play glyph and a verb. -->
+                                                                <Border x:Name="RecentWorldPlay" Grid.Column="1" Height="30" CornerRadius="15" Padding="12,0,14,0" Background="#F2FFFFFF" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                                                    <Border.RenderTransform><ScaleTransform x:Name="RecentWorldPlayScale" /></Border.RenderTransform>
+                                                                    <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Direction="270" Opacity="0.3" Color="Black" RenderingBias="Performance" /></Border.Effect>
+                                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                        <Path Data="{StaticResource IconPlay}" Fill="#FF15191D" Width="8" Height="9" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                                        <TextBlock Text="进入" FontSize="12.5" FontWeight="SemiBold" Foreground="#FF15191D" VerticalAlignment="Center" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </Grid>
                                                         </Grid>
                                                     </Button>
                                                     <TextBlock x:Name="NoRecentWorldText" Style="{StaticResource GlassText}" Text="暂无最近游玩的世界" FontSize="12" HorizontalAlignment="Center" Foreground="{DynamicResource GlassSecondaryTextBrush}" Visibility="Collapsed" />
@@ -571,9 +657,9 @@
                                         <Grid.RenderTransform>
                                             <TranslateTransform x:Name="AuxiliaryTranslation" />
                                         </Grid.RenderTransform>
-                                        <Border x:Name="DependencyCard" CornerRadius="12" Background="{DynamicResource GlassSelectedBrush}" BorderBrush="{DynamicResource GlassOutlineBrush}" BorderThickness="1" Padding="14,10">
+                                        <Border x:Name="DependencyCard" CornerRadius="12" Background="{DynamicResource GlassSelectedBrush}" BorderBrush="{DynamicResource GlassOutlineBrush}" BorderThickness="1" Padding="14,10" AutomationProperties.Name="启动前检查">
                                             <StackPanel>
-                                                <TextBlock Style="{StaticResource GlassText}" Text="启动前检查" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" />
+                                                <TextBlock x:Name="LaunchOptionsHeading" Style="{StaticResource GlassText}" Text="启动前检查" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" />
                                                 <CheckBox x:Name="DependencyCheckBox" Style="{StaticResource GlassCheckBox}" Content="检查模组依赖" Checked="DependencyCheckBox_Changed" Unchecked="DependencyCheckBox_Changed" AutomationProperties.Name="启动时检查模组依赖" />
                                                 <CheckBox x:Name="AutoFillCheckBox" Content="自动补全依赖" Checked="AutoFillCheckBox_Changed" Unchecked="AutoFillCheckBox_Changed" AutomationProperties.Name="自动补全模组依赖">
                                                     <CheckBox.Style>
@@ -586,6 +672,8 @@
                                                         </Style>
                                                     </CheckBox.Style>
                                                 </CheckBox>
+                                                <CheckBox x:Name="LaunchLogCheckBox" Style="{StaticResource GlassCheckBox}" Content="显示启动日志"
+                                                          Checked="LaunchLogCheckBox_Changed" Unchecked="LaunchLogCheckBox_Changed" AutomationProperties.Name="显示启动日志" />
                                             </StackPanel>
                                         </Border>
                                     </Grid>
@@ -620,6 +708,8 @@
                                                 <glass:GlassSurface Margin="-8" CornerRadius="26" BorderThickness="0" BlurRadius="24" TintOpacity="1" HighlightOpacity="0" Background="Transparent" IsHitTestVisible="False" Visibility="{Binding Visibility, ElementName=PageTitleBacking}">
                                                     <glass:GlassSurface.Effect><BlurEffect Radius="10" RenderingBias="Performance" /></glass:GlassSurface.Effect>
                                                 </glass:GlassSurface>
+                                                <Border CornerRadius="18" Background="{DynamicResource GlassCardBrush}" IsHitTestVisible="False"
+                                                        Visibility="{Binding Visibility, ElementName=PerformanceTitleBacking}" />
                                                 <Button Style="{StaticResource GlassCircleButton}" Click="BackButton_Click" AutomationProperties.Name="返回上一页">
                                                     <Path Style="{StaticResource GlassPath}" Data="{StaticResource IconBack}" />
                                                 </Button>
@@ -627,6 +717,8 @@
                                             <Grid Grid.Column="1" HorizontalAlignment="Left">
                                                 <!-- Over a launcher wallpaper the title gets a feathered frosted backing so it stays readable. -->
                                                 <glass:GlassSurface x:Name="PageTitleBacking" Style="{StaticResource GlassPageTitleFrost}" Visibility="Collapsed" Opacity="{Binding Opacity, ElementName=PageTitleText}" />
+                                                <Border x:Name="PerformanceTitleBacking" CornerRadius="9" Margin="-7,0,-7,0"
+                                                        Background="{DynamicResource GlassCardBrush}" Opacity=".85" IsHitTestVisible="False" Visibility="Collapsed" />
                                                 <TextBlock x:Name="PageTitleText" Style="{StaticResource GlassText}" FontFamily="{StaticResource GlassDisplayFont}" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             </Grid>
                                         </Grid>

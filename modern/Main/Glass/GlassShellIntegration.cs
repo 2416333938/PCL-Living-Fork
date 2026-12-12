@@ -36,7 +36,8 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     private (string Path, Task<BitmapSource> Decode, long RetryAfter)? _wallpaperImage;
     private readonly GlassSidebarPalette _sidebarPalette = new();
     private int _wallpaperChoice;
-    private readonly GlassSystemWallpaper _systemWallpaper = new();
+    private GlassSystemWallpaper? _systemWallpaper;
+    private GlassSystemWallpaper.PollSchedule _systemWallpaperPoll;
     private (GlassSystemWallpaper.Snapshot Snapshot, GlassSystemWallpaper.WallpaperImage Image, Rect Viewport)? _systemWallpaperFrame;
     private bool _systemWallpaperReadPending;
     private GlassShellRuntime? _runtime;
@@ -44,6 +45,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     private long _nextWallpaperRefresh;
     private string _wallpaperOptions = "";
     private string _navigationSignature = "";
+    private (FormMain.PageType Route, FormMain.PageSubType Selection, int Options)? _staticSidebar;
     private ModMinecraft.McInstance? _sidebarInstance;
     private bool _attached, _disposed, _refreshing;
     private GlassAccountWorkspace? _accountWorkspace;
@@ -86,6 +88,16 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             page == FormMain.PageType.Setup && subPage is FormMain.PageSubType.SetupUpdate or FormMain.PageSubType.SetupUI;
     }
     internal void RequestPageRefresh() => QueuePageRefresh();
+    private int _launchProgressQueued;
+    internal void RequestLaunchProgress() {
+        if (System.Threading.Interlocked.Exchange(ref _launchProgressQueued, 1) != 0) return;
+        _owner.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => {
+            System.Threading.Interlocked.Exchange(ref _launchProgressQueued, 0);
+            if (_disposed || !CanRenderWindow || _windowResizing || View.IsClosing || View.IsSwitchingShell) return;
+            try { _runtime?.RefreshLaunchProgress(); }
+            catch (Exception error) { Logger.Warn(error, "刷新启动进度失败"); }
+        }));
+    }
     internal void CloseMultiplayer() => _terracottaPage?.Dispose();
     internal void CheckLauncherUpdates() => UpdatePage.CheckNow();
     internal void ResetPersonalization() => PersonalizationPage.Reset();
@@ -174,9 +186,18 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 () => _owner.PageCurrent.Page != FormMain.PageType.TaskManager && ModNet.HasDownloadingTask(),
                 () => _owner.PageChange(FormMain.PageType.TaskManager));
             _taskButton.TotalProgress = () => {
-                var tasks = ModLoader.LoaderTaskbar.ToList().Where(task => task.Show).ToList();
-                return tasks.Count == 0 ? null : Math.Clamp(tasks.Average(task => task.Progress), 0, 1);
+                if (ModLoader.LoaderTaskbar.Count == 0) return null;
+                double total = 0;
+                int count = 0;
+                foreach (var task in ModLoader.LoaderTaskbar.ToList()) {
+                    if (!task.Show) continue;
+                    total += task.Progress;
+                    count++;
+                }
+                return count == 0 ? null : Math.Clamp(total / count, 0, 1);
             };
+            Add("DeferredUpdateButton", "查看可用更新", ModBase.Logo.IconButtonRefresh,
+                () => !string.IsNullOrEmpty(ModLauncherUpdate.DeferredUpdateTag()), ModLauncherUpdate.ReopenDeferredUpdate);
             _giveUpButton = Add("GiveUpButton", "投降", "M3,2 H5 V23 H3 Z M7,3 L21,5 V16 L7,13 Z",
                 _owner.BtnExtraApril_ShowCheck, _owner.AprilGiveup);
             _shutdownButton = Add("ShutdownGameButton", "关闭 Minecraft", "M10.6,0 H13.4 V12 H10.6 Z M6,3 A11,11 0 1 0 18,3 L16.5,5.5 A8,8 0 1 1 7.5,5.5 Z",
@@ -241,7 +262,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             GlassStartupPreload.Begin();
             // The first-run guide (when it has something to show) holds the splash for its pages.
             _onboarding = GlassOnboardingFlow.Create(_owner, View);
-            View.BeginSplash();
+            View.BeginSplash(skipIntro: Settings.Get<bool>("UiSkipWindowAnimations"));
         }
         _owner.Loaded += OnLoaded;
         _owner.SizeChanged += OnSizeChanged;
@@ -253,16 +274,25 @@ internal sealed partial class GlassShellIntegration : IDisposable {
 
     private void InitializeModalLayer() {
         var layer = _modalLayer = new Grid();
+        SyncModalTint();
         _modalView = layer;
         Panel.SetZIndex(layer, 30);
         _root.Children.Add(layer);
         _modalEffects = new GlassModalEffects(_root, _contentLayer, View.FindName("BodyFrame") as FrameworkElement ?? _contentLayer,
-            _modalScrim, layer, View.FindName("ModalVideoFrost") as Border, View.FindName("CrashBodySnapshot") as Image);
+            _modalScrim, layer, View.FindName("ModalVideoFrost") as Border, View.FindName("CrashBodySnapshot") as Image) { UseWorkspaceMaterial = true };
         _modalEffects.Companion = (progress, blurRadius) => {
             View.SetMusicDockVeil(progress, blurRadius);
             if (progress > .01) _music?.CloseCard();
         };
         layer.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(OnModalAction), true);
+    }
+
+    // The overlay is a sibling of the workspace, so it cannot inherit resources defined on the view.
+    private void SyncModalTint() {
+        if (_modalLayer is null) return;
+        if (View.TryFindResource("GlassPanelTintBrush") is SolidColorBrush tint)
+            _modalLayer.Resources["GlassPanelTintBrush"] = tint;
+        else _modalLayer.Resources.Remove("GlassPanelTintBrush");
     }
     internal static void EnsureContentPortal(UIElement content, ContentControl target) {
         if (ReferenceEquals(target.Content, content)) return;
@@ -344,12 +374,23 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             if (!_disposed) GlassStartupPreload.MarkInterfaceShown();
         }));
     }
-    private void OnRefreshTick(object? sender, EventArgs args) => Refresh();
+    private void OnRefreshTick(object? sender, EventArgs args) {
+        if (View.IsSwitchingShell || View.IsClosing) return;
+        Refresh();
+        // Navigation, settings and launch notifications still refresh immediately. Only slow idle polling.
+        bool active = View.IsSplashing || View.HoldsBackdrop || View.IsTransitioning || View.IsAccountWorkspaceOpen ||
+            _directPage?.Page is FormMain.PageType.Link or FormMain.PageType.TaskManager ||
+            _runtime is not null && LauncherApplicationServices.IsLaunchActive() || ModLoader.LoaderTaskbar.Count != 0 ||
+            ModMusic.MusicState == ModMusic.MusicStates.Play;
+        var interval = TimeSpan.FromMilliseconds(active ? 200 : _owner.IsActive ? 500 : 1000);
+        if (_refreshTimer.Interval != interval) _refreshTimer.Interval = interval;
+    }
     internal void Refresh(bool forcePreferences = false) {
         if (_disposed || !_attached || !_owner.IsLoaded || _refreshing || ((!CanRenderWindow || _windowResizing) && !forcePreferences)) return;
         _refreshing = true;
         try {
             _owner.Opacity = 1;
+            bool previousPerformance = _performance;
             ApplyPerformanceMode(Settings.Get<bool>(PerformanceModeKey));
             double opacityMultiplier = Math.Clamp(Settings.Get<int>("UiPanelOpacity") / 1000d, 0, 1);
             if (_lastOpacityMultiplier != opacityMultiplier) {
@@ -357,7 +398,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 GlassMaterial.SetOpacityMultiplier(_root, opacityMultiplier);
             }
             bool darkTheme = ModTheme.IsDarkTheme;
-            bool paletteChanged = _lastDarkTheme.HasValue && _lastDarkTheme != darkTheme;
+            bool paletteChanged = previousPerformance != _performance || _lastDarkTheme.HasValue && _lastDarkTheme != darkTheme;
             if (_lastDarkTheme != darkTheme) {
                 _lastDarkTheme = darkTheme;
                 _backdrop?.SetDarkTheme(darkTheme);
@@ -385,6 +426,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             // theme change.
             if (View.PanelTintRevision != _panelTintRevision) {
                 _panelTintRevision = View.PanelTintRevision;
+                SyncModalTint();
                 paletteChanged = true;
             }
             RefreshNavigation();
@@ -624,6 +666,19 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         bool taskPage = _owner.PageCurrent.Page == FormMain.PageType.TaskManager;
         View.SetSidebarCustom(taskPage ? TaskManager.Sidebar : null);
         if (!taskPage) View.SetSidebarProgress(null);
+        (FormMain.PageType, FormMain.PageSubType, int)? staticSidebar = route switch {
+            FormMain.PageType.Launch => (route, default, 0),
+            FormMain.PageType.Setup => (route, _owner.GlassSettingsSubPage, ModModpackMode.Enabled ? 1 : 0),
+            FormMain.PageType.Download => (route, _owner.GlassDownloadsSubPage, 0),
+            FormMain.PageType.Favorites => (route, _owner.GlassFavoritesSubPage, 0),
+            FormMain.PageType.Other => (route, _owner.GlassMoreSubPage,
+                (FormMain.ShowMorePage(FormMain.PageSubType.OtherHelp) ? 1 : 0) |
+                (FormMain.ShowMorePage(FormMain.PageSubType.OtherAbout) ? 2 : 0) |
+                (FormMain.ShowMorePage(FormMain.PageSubType.OtherTest) ? 4 : 0)),
+            _ => null
+        };
+        // Static menus only change with navigation, pack mode or hidden-page settings.
+        if (staticSidebar.HasValue && staticSidebar == _staticSidebar) return;
         IReadOnlyList<GlassSidebarItem> items = settings ? GlassSettingsSidebar.Build(_owner) :
             resources ? ResourceSidebar(route) :
             folders ? GameFolderSidebar() :
@@ -634,19 +689,30 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         var sidebarInstance = instance ? LauncherInstanceContext.Instance : null;
         string signature = route + ":" + string.Join("|", items.Select(item =>
             item.Label + ":" + item.ToolTip + ":" + item.IsSelected + ":" + item.IsEnabled + ":" + item.IsHeader + ":" + item.Actions.Count));
-        if (ReferenceEquals(_sidebarInstance, sidebarInstance) && signature == _navigationSignature) return;
-        _sidebarInstance = sidebarInstance;
-        _navigationSignature = signature;
-        View.SetSidebar(items);
+        if (!ReferenceEquals(_sidebarInstance, sidebarInstance) || signature != _navigationSignature) {
+            View.SetSidebar(items);
+            _sidebarInstance = sidebarInstance;
+            _navigationSignature = signature;
+        }
+        _staticSidebar = staticSidebar;
     }
 
-    private void RefreshHeaderVisibility() {
-        foreach (var (name, route) in new[] {
+    private static readonly (string Name, FormMain.PageType Route)[] HeaderRoutes = [
             ("NavDownload", FormMain.PageType.Download), ("NavFavorites", FormMain.PageType.Favorites),
             ("NavSettings", FormMain.PageType.Setup), ("NavOther", FormMain.PageType.Other), ("NavLink", FormMain.PageType.Link)
-        }) if (View.FindName(name) is FrameworkElement button)
-            button.Visibility = ModModpackMode.BlocksPage(route) ? Visibility.Collapsed : Visibility.Visible;
-        View.UpdateNavigationRows();
+    ];
+    private bool _headerRowsInitialized;
+    private void RefreshHeaderVisibility() {
+        bool changed = !_headerRowsInitialized;
+        foreach (var (name, route) in HeaderRoutes) {
+            if (View.FindName(name) is not FrameworkElement button) continue;
+            var visibility = ModModpackMode.BlocksPage(route) ? Visibility.Collapsed : Visibility.Visible;
+            if (button.Visibility == visibility) continue;
+            button.Visibility = visibility;
+            changed = true;
+        }
+        if (changed) View.UpdateNavigationRows();
+        _headerRowsInitialized = true;
     }
     private void OnAccountRequested(object? sender, EventArgs args) {
         if (_accountWorkspace is null) {
@@ -655,6 +721,14 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         }
         if (View.IsAccountWorkspaceOpen) return;
         _accountWorkspace.Open();
+    }
+    internal void OpenExternalLogin(string address) {
+        OnAccountRequested(this, EventArgs.Empty);
+        if (!_accountWorkspace!.TryOpenDraggedSite(address)) {
+            ModMain.Hint("请等当前外置登录操作结束后再添加验证服务器。", ModMain.HintType.Red);
+            return;
+        }
+        View.SetAccountWorkspaceOpen(true);
     }
     internal void StartFromHome() {
         if (_owner.GlassInitialSelectionComplete) _runtime?.StartFromHome();
@@ -790,7 +864,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         if (_disposed || !_attached || !_owner.IsLoaded) return;
         if (!force && Environment.TickCount64 < _nextWallpaperRefresh) return;
         _nextWallpaperRefresh = Environment.TickCount64 + 1000;
-        RefreshSystemWallpaper();
+        RefreshSystemWallpaper(force);
         string path = ReadSelectedWallpaper();
         bool hasSelection = !string.IsNullOrWhiteSpace(path);
         bool exists = File.Exists(path);
@@ -878,24 +952,40 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     private bool WantsSystemWallpaper => !_performance && _backdrop is { } backdrop && (ShouldUseSystemWallpaperFallback(IsWindows10, backdrop.Status) ||
         IsWindows10 && backdrop.Status == GlassBackdropStatus.Recovering && _systemWallpaperFrame is not null);
 
-    private void RefreshSystemWallpaper() {
-        if (!WantsSystemWallpaper) { ClearSystemWallpaper(); return; }
-        if (_systemWallpaperReadPending || !CanRenderWindow || _windowResizing || View.ActualWidth <= 0 || View.ActualHeight <= 0) return;
+    private Rect SystemWallpaperViewport() => new(View.PointToScreen(new Point()), View.PointToScreen(new Point(View.ActualWidth, View.ActualHeight)));
+
+    private void RefreshSystemWallpaper(bool force = false) {
+        if (!WantsSystemWallpaper) {
+            _systemWallpaper = null;
+            _systemWallpaperPoll = default;
+            ClearSystemWallpaper();
+            return;
+        }
+        if (_systemWallpaperReadPending || !CanRenderWindow || _windowResizing || View.ActualWidth <= 0 || View.ActualHeight <= 0 ||
+            PresentationSource.FromVisual(View) is null) return;
+        if (!_systemWallpaperPoll.TryStart(SystemWallpaperViewport(), Environment.TickCount64, force)) return;
         nint handle = new WindowInteropHelper(_owner).Handle;
-        if (GlassSystemWallpaper.Read(handle) is not { Path.Length: > 0 } snapshot) { ClearSystemWallpaper(); return; }
+        if (GlassSystemWallpaper.GetMonitor(handle) is not { } monitor) { ClearSystemWallpaper(); return; }
         _systemWallpaperReadPending = true;
-        _ = ReadSystemWallpaperAsync(handle, snapshot);
+        _ = ReadSystemWallpaperAsync(_systemWallpaper ??= new(), handle, monitor);
     }
 
-    private async Task ReadSystemWallpaperAsync(nint handle, GlassSystemWallpaper.Snapshot snapshot) {
-        var image = await Task.Run(() => _systemWallpaper.GetImage(snapshot)).ConfigureAwait(false);
+    private async Task ReadSystemWallpaperAsync(GlassSystemWallpaper reader, nint handle, GlassSystemWallpaper.Monitor monitor) {
+        var result = await Task.Run(() => {
+            var snapshot = GlassSystemWallpaper.Read(monitor);
+            return (Snapshot: snapshot, Image: snapshot is { Path.Length: > 0 } value ? reader.GetImage(value) : null);
+        }).ConfigureAwait(false);
         if (_owner.Dispatcher.HasShutdownStarted) return;
         await _owner.Dispatcher.InvokeAsync(() => {
             _systemWallpaperReadPending = false;
-            if (_disposed || !WantsSystemWallpaper || !CanRenderWindow || _windowResizing ||
-                PresentationSource.FromVisual(View) is null || !GlassSystemWallpaper.IsCurrentMonitor(handle, snapshot)) return;
-            if (image is null) { ClearSystemWallpaper(); return; }
-            var viewport = new Rect(View.PointToScreen(new Point()), View.PointToScreen(new Point(View.ActualWidth, View.ActualHeight)));
+            if (_disposed || !ReferenceEquals(reader, _systemWallpaper) || !WantsSystemWallpaper || !CanRenderWindow || _windowResizing ||
+                PresentationSource.FromVisual(View) is null || GlassSystemWallpaper.GetMonitor(handle) != monitor) return;
+            if (result.Snapshot is not { } snapshot || result.Image is not { } image) {
+                _systemWallpaper = null;
+                ClearSystemWallpaper();
+                return;
+            }
+            var viewport = SystemWallpaperViewport();
             if (viewport.IsEmpty || _systemWallpaperFrame == (snapshot, image, viewport)) return;
             if (GlassSystemWallpaper.Compose(snapshot, image, viewport) is not { } wallpaper) { ClearSystemWallpaper(); return; }
             if (_systemWallpaperFrame is null) Logger.Info("桌面磨砂不可用，已使用系统壁纸磨砂。");
@@ -936,7 +1026,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     }
     private void OnRegionsChanged(object? sender, EventArgs args) {
         RefreshRegions();
-        UpdateToastPlacement();
+        if (!View.IsClosing) UpdateToastPlacement();
     }
 
     private void UpdateVideoWallpaperActivity() {
@@ -965,8 +1055,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     private bool _performance, _performanceApplied;
 
     /// <summary>
-    /// Performance mode: opaque surfaces (no frosted glass, no native blur, no transparency), no motion anywhere in the
-    /// workbench, a still video wallpaper and no audio spectrum. Switching it takes effect at once.
+    /// Performance mode keeps startup motion but suppresses routine effects, video playback and the audio spectrum.
     /// </summary>
     private void ApplyPerformanceMode(bool enabled) {
         if (_performanceApplied && _performance == enabled) return;
@@ -1091,11 +1180,15 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     }
     private void RefreshRegions() {
         if (View.ActualWidth <= 0 || View.ActualHeight <= 0) return;
+        // Sample the WPF transforms once for both hosts. Keep the composition HWND at
+        // the same left edge across rest and motion. Only the painted clips expand.
         var surfaces = View.GetSurfaceRegions();
-        // Exclude the wallpaper panel from native sampling while retaining rail Acrylic.
-        _backdrop?.SetRegions(View.GetDesktopBackdropRegions(),
-            reserveLeftInset: View.IsRailAnimating && View.LeftExpansionAllowance > 0);
-        var hitRegions = View.GetWindowHitRegions().Select(surface => surface with { CornerRadius = 0 }).ToList();
+        bool reserveRail = View.LeftExpansionAllowance > 0 && !View.IsClosing && !View.IsSplashing;
+        _backdrop?.SetRegions(View.GetDesktopBackdropRegions(View.RenderSize, surfaces), reserveLeftInset: reserveRail);
+        if (View.IsClosing) return;
+        var hitRegions = new List<GlassWindowRegion>(surfaces.Count + _resizeParts.Length);
+        foreach (var surface in View.GetWindowHitRegions(surfaces))
+            hitRegions.Add(surface with { CornerRadius = 0 });
         _resizeLayer.Visibility = surfaces.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
         if (surfaces.Count < 2) {
             _windowRegion?.SetRegions(hitRegions);
@@ -1103,6 +1196,8 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         }
         Rect rail = surfaces[0].Bounds, body = surfaces[1].Bounds;
         Rect controls = surfaces.Count > 2 ? surfaces[2].Bounds : Rect.Empty;
+        // The account card under the rail shares its left edge: the grips run along both, down to the window's foot.
+        if (surfaces.Count > GlassLauncherView.AccountRegionIndex) rail.Union(surfaces[GlassLauncherView.AccountRegionIndex].Bounds);
         UpdateResizeGrips(rail, body, controls, hitRegions);
         _windowRegion?.SetRegions(hitRegions);
     }
@@ -1113,7 +1208,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         double outerBottom = Math.Max(body.Bottom, View.ActualHeight);
         double rightEdgeTop = Math.Max(body.Top + corner, controls.IsEmpty ? body.Top : controls.Bottom);
         double topEdgeRight = controls.IsEmpty ? body.Right - corner : Math.Min(body.Right - corner, controls.Left - 4);
-        Rect[] bounds = {
+        ReadOnlySpan<Rect> bounds = [
             new(body.Left + corner, body.Bottom - edge, Math.Max(0, body.Width - 2 * corner), outerBottom - body.Bottom + edge),
             new(rail.Left, rail.Top + 36, edge, Math.Max(0, rail.Height - 72)),
             new(rail.Left, rail.Bottom - corner, corner, corner),
@@ -1124,10 +1219,15 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 ? new(controls.Right - controlsCorner, controls.Top, controlsCorner, controlsCorner)
                 : new(body.Right - corner, body.Top, corner, corner),
             new(body.Left + corner, body.Top, Math.Max(0, topEdgeRight - (body.Left + corner)), edge)
-        };
+        ];
         for (int index = 0; index < bounds.Length; index++) {
             Rect box = bounds[index]; FrameworkElement grip = _resizeParts[index];
-            Canvas.SetLeft(grip, box.Left); Canvas.SetTop(grip, box.Top); grip.Width = box.Width; grip.Height = box.Height;
+            if (Canvas.GetLeft(grip) != box.Left) Canvas.SetLeft(grip, box.Left);
+            if (Canvas.GetTop(grip) != box.Top) Canvas.SetTop(grip, box.Top);
+            if (grip.Width != box.Width) grip.Width = box.Width;
+            if (grip.Height != box.Height) grip.Height = box.Height;
+            // The three left grips are already covered by the animation envelope.
+            if (index is >= 1 and <= 3 && View.IsRailAnimating && View.LeftExpansionAllowance > 0) continue;
             if (box.Width > 0 && box.Height > 0) hitRegions.Add(new GlassWindowRegion(box, 0));
         }
     }
@@ -1194,7 +1294,13 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         _nextWallpaperRefresh = 0;
         _modalEffects?.RefreshSnapshot();
     }
-    private void OnActivated(object? sender, EventArgs args) { RefreshRegions(); }
+    private void OnActivated(object? sender, EventArgs args) {
+        if (_refreshTimer.Interval > TimeSpan.FromMilliseconds(200)) {
+            _refreshTimer.Interval = TimeSpan.FromMilliseconds(200);
+            QueuePageRefresh();
+        }
+        RefreshRegions();
+    }
     private void OnClosed(object? sender, EventArgs args) => Dispose();
     // React to the displayed page changing right away instead of waiting for the next 200 ms tick.
     private bool _pageRefreshQueued;
@@ -1405,9 +1511,9 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             controlsInBody.Offset(-bounds.Left, -bounds.Top);
             if (_lastModalClipKey is { HasControls: true } cached && SameRect(cached.Body, localBody) && SameRect(cached.Controls, controlsInBody)) return;
             _lastModalClipKey = (localBody, controlsInBody, true);
-            var cut = new CombinedGeometry(GeometryCombineMode.Exclude,
+            var cut = Geometry.Combine(
                 new RectangleGeometry(localBody, 12, 12),
-                new RectangleGeometry(controlsInBody, 12, 12));
+                new RectangleGeometry(controlsInBody, 12, 12), GeometryCombineMode.Exclude, null, .03, ToleranceType.Absolute);
             cut.Freeze();
             _modalScrim.Clip = cut;
         } else {
@@ -1437,6 +1543,8 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         _disposed = true;
         _onboarding?.Dispose();
         _wallpaperImage = null;
+        _systemWallpaper = null;
+        ClearSystemWallpaper();
         GlassCommandChrome.SetToolTipScrollTracking(_root, false);
         _visualizer?.Update(false, false, GlassAudioVisualizer.SpectrumStyle.Bars);
         _music?.CloseCard(immediate: true);

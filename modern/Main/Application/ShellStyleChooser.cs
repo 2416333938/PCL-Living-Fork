@@ -51,8 +51,6 @@ internal sealed class ShellStyleChooser : Window
             Logger.Info("未选择界面样式，关闭启动器");
             return null;
         }
-        try { Settings.Set(StyleKey, style); }
-        catch (Exception error) { Logger.Warn(error, "记录界面样式选择失败"); }
         Logger.Info($"首次启动选择界面样式：{(style == 0 ? "经典界面" : "现代工作台")}");
         return style;
     }
@@ -153,7 +151,14 @@ internal sealed class ShellStyleChooser : Window
             HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0), MinWidth = 104, Height = 36 };
         AutomationProperties.SetName(confirm, "确定");
         confirm.Click += (_, _) => Confirm();
-        void Confirm() { _choice = selected; Close(); }
+        void Confirm()
+        {
+            // The default style also needs a registry entry once it has been explicitly chosen.
+            _choice = selected;
+            try { Settings.SaveInitialShellStyle(selected); }
+            catch (Exception error) { Logger.Warn(error, "记录界面样式选择失败"); }
+            Close();
+        }
 
         var card = new Border {
             CornerRadius = new CornerRadius(14), Padding = new Thickness(26, 22, 26, 22), Margin = new Thickness(24),

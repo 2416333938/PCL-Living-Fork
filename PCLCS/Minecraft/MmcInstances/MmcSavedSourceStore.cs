@@ -16,16 +16,32 @@ public sealed record MmcSavedInstanceSources(MmcPackage Package, MmcResolvedSour
 
 /// <summary>Reconstructs only from digest-bound immutable source records; never reads the original ZIP or player files.</summary>
 public static class MmcSavedSourceStore {
+    // Only the immutable decode is reusable. Every caller still opens the file through its
+    // own checked path and hashes the bytes it actually read, even for the same generation.
+    private sealed record DecodedPrimary(string Hash, WeakReference<MmcInstanceDefinition> Model);
+    private static volatile DecodedPrimary? lastPrimary;
+    internal static MmcDefinitionReadResult DecodePrimary(byte[] bytes, out string digest) {
+        digest = Hash(bytes);
+        var cached = lastPrimary;
+        if (cached?.Hash == digest && cached.Model.TryGetTarget(out var model))
+            return new(model, MmcDefinitionReadStatus.Valid, []);
+        var result = MmcDefinitionCodec.Read(new UTF8Encoding(false, true).GetString(bytes));
+        if (result is { Status: MmcDefinitionReadStatus.Valid, Definition: { } valid })
+            lastPrimary = new(digest, new(valid));
+        return result;
+    }
+
     public static MmcStoredPrimaryDefinition ReadPrimary(MmcInstancePaths paths) => ReadPrimary(paths, CancellationToken.None);
     public static MmcStoredPrimaryDefinition ReadPrimary(MmcInstancePaths paths, CancellationToken cancellationToken) {
         byte[] bytes = ReadBounded(paths, "PCL/InstanceDefinition.json", 16 * 1024 * 1024, cancellationToken);
         MmcDefinitionReadResult result;
-        try { result = MmcDefinitionCodec.Read(new UTF8Encoding(false, true).GetString(bytes)); }
+        string digest;
+        try { result = DecodePrimary(bytes, out digest); }
         catch (DecoderFallbackException error) { throw new InvalidDataException("MMC primary definition is not UTF-8.", error); }
         if (result.Status != MmcDefinitionReadStatus.Valid || result.Definition is null)
             throw new InvalidDataException("MMC primary definition is damaged or unsupported; ordinary repair is forbidden.");
         cancellationToken.ThrowIfCancellationRequested();
-        return new(result.Definition, Hash(bytes));
+        return new(result.Definition, digest);
     }
 
     public static async Task<MmcSavedInstanceSources> LoadAsync(MmcInstancePaths paths, MmcInstanceDefinition definition,

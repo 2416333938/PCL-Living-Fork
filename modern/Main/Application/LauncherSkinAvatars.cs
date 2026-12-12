@@ -13,6 +13,8 @@ namespace PCL;
 internal static class LauncherSkinAvatars {
     private sealed record Head(LegacySkinRequest Request, BitmapSource Image, string? TextureFile);
     private static readonly ConcurrentDictionary<string, Head> heads = new(StringComparer.Ordinal);
+    private static int offlineRevision;
+    internal static int OfflineRevision => System.Threading.Volatile.Read(ref offlineRevision);
 
     internal static BitmapSource? Read(string kind, LegacySkinRequest request) =>
         heads.TryGetValue(kind, out var head) && head.Request == request ? head.Image : null;
@@ -35,6 +37,7 @@ internal static class LauncherSkinAvatars {
             }
             if (image is null || !isCurrent()) return;
             heads[kind] = new Head(request, image, hasTexture ? path : null);
+            if (kind == "Legacy") System.Threading.Interlocked.Increment(ref offlineRevision);
             if (fetched) GlassSkinHead.Remember(kind, request, image);
         } catch (Exception error) {
             Logger.Warn(error, "载入账号头像失败");

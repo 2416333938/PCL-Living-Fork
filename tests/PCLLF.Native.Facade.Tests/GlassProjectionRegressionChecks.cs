@@ -170,7 +170,10 @@ internal static class GlassProjectionRegressionChecks
         {
             using var page = new GlassResourceBrowserPage(owner, category);
             var plate = Tree(page).OfType<Grid>().Single(element => element.Name == "ResourceResultsPlate");
-            Native.Check(plate.Children.Count == 2 && plate.Children[0] is GlassSurface material &&
+            bool hasExpectedLayers = category is null
+                ? plate.Children.Count == 3 && plate.Children[2] is GlassSelectionDock dock && ReferenceEquals(dock, Native.Get(page, "_favoriteDock"))
+                : plate.Children.Count == 2;
+            Native.Check(hasExpectedLayers && plate.Children[0] is GlassSurface material &&
                 material.Child is null && !material.IsHitTestVisible && material.BorderThickness == new Thickness(0) &&
                 material.Effect is System.Windows.Media.Effects.BlurEffect { Radius: 14, KernelType: System.Windows.Media.Effects.KernelType.Gaussian } &&
                 plate.Children[1] is ScrollEdgeFade foreground && foreground.Effect is null && Tree(foreground).Contains(page.Scroll),

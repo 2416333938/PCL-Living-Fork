@@ -20,7 +20,7 @@ public static class ShellScopedSettings
 
     /// <summary>The appearance and home display preferences that each interface can control independently.</summary>
     public static readonly IReadOnlyList<string> Keys = [
-        "UiPanelOpacity", "UiLauncherTheme", "UiLauncherTransparent", "UiLauncherLogo",
+        "UiPanelOpacity", "UiLauncherTheme", "UiLauncherTransparent",
         "UiBackgroundMode", "UiBackgroundColorful", "UiBackgroundOpacity", "UiBackgroundBlur", "UiBackgroundSuit",
         "UiCustomType", "UiCustomPreset", "UiCustomNet", "LaunchRecentWorlds",
         "UiMusicVolume", "UiMusicRandom", "UiMusicAuto", "UiMusicStart", "UiMusicStop",

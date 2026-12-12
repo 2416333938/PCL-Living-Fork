@@ -36,10 +36,13 @@ namespace PCL
             this.PageID = PCL.FormMain.PageSubType.DownloadInstall;
             this.InitializeComponent();
             if (FavoritePage is not null) {
-                ItemInstall.Title = "全部收藏";
-                ItemInstall.Logo = ModBase.Logo.IconButtonLikeLine;
+                // No mixed "all favorites" list: favorites open straight into one resource type, starting with Mod.
+                ItemInstall.Visibility = Visibility.Collapsed;
                 foreach (MyListItem item in PanItem.Children.OfType<MyListItem>()) item.Buttons = Array.Empty<MyIconButton>();
                 foreach (TextBlock label in PanItem.Children.OfType<TextBlock>()) label.Text = "收藏资源";
+                PageID = FormMain.PageSubType.DownloadMod;
+                ItemMod.Checked = true;
+                FavoritePage.ChooseCategory(ResourceTypes.Mod);
                 FavoriteReady = true;
             }
         }
@@ -49,7 +52,11 @@ namespace PCL
             4 => ResourceTypes.DataPack, 5 => ResourceTypes.ResourcePack, 6 => ResourceTypes.Shader,
             _ => throw new ArgumentOutOfRangeException(nameof(Code))
         };
-        internal MyListItem NavigationItem(FormMain.PageSubType ID) => NativeItem((int)ID);
+        internal MyListItem NavigationItem(FormMain.PageSubType ID) => NativeItem((int)FavoriteRoute(ID));
+
+        // The favorites navigator has no "all" entry; any request for it (the default sub page) shows Mod instead.
+        private FormMain.PageSubType FavoriteRoute(FormMain.PageSubType ID) =>
+            FavoritePage is not null && (int)ID is 0 or 1 ? FormMain.PageSubType.DownloadMod : ID;
         private DownloadNavigationHost<PCL.MyPageRight, PCL.FormMain.PageSubType> CreateHost()
         {
             var Host = CreateFrameHost();
@@ -412,13 +419,14 @@ namespace PCL
 
         public object PageGet(PCL.FormMain.PageSubType ID = (PCL.FormMain.PageSubType)(-1))
         {
-            if (FavoritePage is not null) { if ((int)ID >= 0) PageChange(ID); return FavoritePage; }
+            if (FavoritePage is not null) { if ((int)ID >= 0) PageChange(FavoriteRoute(ID)); return FavoritePage; }
             return Service.Get(ID);
         }
 
         public void PageChange(PCL.FormMain.PageSubType ID)
         {
             if (FavoritePage is not null) {
+                ID = FavoriteRoute(ID);
                 PageID = ID;
                 NativeItem((int)ID).Checked = true;
                 FavoritePage.ChooseCategory(FavoriteCategory((int)ID));

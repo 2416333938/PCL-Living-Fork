@@ -57,6 +57,8 @@ internal static partial class MmcLaunchChecks {
         private bool expectedFailure;
         private int starts, forbidden, stoppedNotifications;
         private Guid currentSession;
+        private readonly Stopwatch toProcess = new();
+        private long allocatedAtStart;
         private const string ProbeSource = """
             package fixture;
             import java.io.*;
@@ -107,6 +109,8 @@ internal static partial class MmcLaunchChecks {
                 .GetMethod("ForOwnedFixture", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [environment.Root])!;
             Native.Property(typeof(MmcLaunch), "MutableRuntimeAuthorityFactory").SetValue(null, new Func<MmcMutableRuntimeAuthority>(() => mutableAuthority));
             Native.Property(typeof(MmcLaunch), "ProcessCreated").SetValue(null, new Action<Guid, Process>((id, process) => {
+                toProcess.Stop();
+                Console.WriteLine($"MMC operation to registered Java: {toProcess.Elapsed.TotalMilliseconds:F1} ms, allocated {(GC.GetTotalAllocatedBytes() - allocatedAtStart) / 1048576d:F1} MiB.");
                 Native.Check(children.TryAdd(id, process), "MMC executor reused a typed session identity.");
                 currentSession = id; Interlocked.Increment(ref starts);
                 Native.Check(File.Exists(Path.Combine(version, "PCL", "MmcSessions", id.ToString("N"), "Running.record")), "Process observer ran before genuine Running registration.");
@@ -122,7 +126,20 @@ internal static partial class MmcLaunchChecks {
                 ["LaunchPersonalOptionsSync"]=false, ["LaunchPersonalOptionsKeys"]=false, ["LaunchRecentWorlds"]=false,
                 ["UiMusicStop"]=false, ["UiMusicStart"]=false, ["LaunchArgumentVisible"]=1 }) Native.Cache(pair.Key, pair.Value);
             InstallWatcherBoundaries(); GuardOrdinaryLaunch();
-            byte[] jar = CompileProbe(); byte[] assets = Encoding.UTF8.GetBytes("{\"objects\":{}}"); server.Add("/index", assets);
+            byte[] jar = CompileProbe();
+            var objects = new Dictionary<string, object>();
+            if (Environment.GetEnvironmentVariable("PCLLF_MMC_REPLAY_ASSETS") == "1") {
+                for (int index = 0; index < 96; index++) {
+                    byte[] data = Encoding.UTF8.GetBytes($"owned asset {index:D4}");
+                    string hash = Convert.ToHexStringLower(SHA1.HashData(data));
+                    string folder = Path.Combine(game, "assets", "objects", hash[..2]);
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllBytes(Path.Combine(folder, hash), data);
+                    objects.Add($"fixture/asset-{index}.bin", new { hash, size = data.Length });
+                }
+            }
+            byte[] assets = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { objects });
+            server.Add("/index", assets);
             string archive = Path.Combine(root, "owned-mmc.zip");
             using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create)) {
                 Add(zip, "pack/mmc-pack.json", Encoding.UTF8.GetBytes("""{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.7.10"}]}"""));
@@ -191,7 +208,10 @@ internal static partial class MmcLaunchChecks {
             var steps = MmcLaunch.CreateSteps(instance, options, java => ModLaunch.McLaunchJavaSelected=java);
             var operation = (LegacyLaunchOperation)Native.Static("PCL.ModLaunch", "CreateLaunchCombo", "Owned MMC replay " + name, steps)!;
             int previouslyStopped = Volatile.Read(ref stoppedNotifications);
-            plan = (ModLoader.LoaderCombo<object>)operation.Source; ModLaunch.McLaunchLoaderReal = plan; ModLoader.LoaderTaskbar.Add(plan); operation.Start();
+            plan = (ModLoader.LoaderCombo<object>)operation.Source; ModLaunch.McLaunchLoaderReal = plan; ModLoader.LoaderTaskbar.Add(plan);
+            allocatedAtStart = GC.GetTotalAllocatedBytes();
+            toProcess.Restart();
+            operation.Start();
             if (expectNoProcess) {
                 Until(() => plan.State != ModBase.LoadState.Loading, "declined variant finishes without a child");
                 Native.Check(plan.State == ModBase.LoadState.Canceled && currentSession == Guid.Empty, "Declined adoption was not canceled before process creation."); return;

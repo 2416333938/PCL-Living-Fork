@@ -48,7 +48,8 @@ public partial class ModDependencyGraphController<TContext, TMod, TDependency, T
     private static bool SameText(string? first, string? second) => string.Equals(first ?? "", second ?? "", StringComparison.Ordinal);
     private static string FilePathKey(string path) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.FilePathKey(path);
     private static bool SameFilePath(string first, string second) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.SameFilePath(first, second);
-    private static ModDependencyFileProviderKind FileProviderRelation(TReport report, TEdge edge, string path) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.FileProviderRelation(report, edge, path);
+    private static ModDependencyFileProviderKind FileProviderRelation(TReport report, TEdge edge, string path, IReadOnlyDictionary<TEdge, List<TMod>> alternatives) =>
+        ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.GraphFileProviderRelation(report, edge, path, alternatives);
     private static bool FileSatisfiesDependency(TReport report, string path, TDependency requirement) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.FileSatisfiesDependency(report, path, requirement);
     private static bool Provides(TMod item, string id) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.Identities(item).ContainsKey(id);
 
@@ -81,11 +82,18 @@ public partial class ModDependencyGraphController<TContext, TMod, TDependency, T
         List<TOnlineDependency> platformRequirements = platformFiles.SelectMany(item => item.Matches).Where(item => item.IsExact)
             .SelectMany(item => item.Dependencies).Where(item => item.Kind == "required").ToList();
         HashSet<string> platformPaths = new(platformRequirements.SelectMany(item => item.EnabledPaths).Select(FilePathKey), StringComparer.OrdinalIgnoreCase);
+        var alternatives = ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.FabricGraphProviderAlternatives(report);
         var incoming = report.Edges.Where(edge => useLocal && edge.Requirement.KindValue == ModDependencyKind.Required && !exactFiles.Contains(FilePathKey(edge.Owner.RootPath)))
-            .Select(edge => new { Edge = edge, Relation = FileProviderRelation(report, edge, fullPath) })
+            .Select(edge => new { Edge = edge, Relation = FileProviderRelation(report, edge, fullPath, alternatives) })
             .Where(item => item.Relation != ModDependencyFileProviderKind.None)
             .GroupBy(item => FilePathKey(item.Edge.Owner.RootPath), StringComparer.OrdinalIgnoreCase).ToList();
-        List<TDependency> needed = focus.SelectMany(item => item.Dependencies).Where(item => item.KindValue == ModDependencyKind.Required).ToList();
+        var effectiveEdges = report.Edges.ToLookup(edge => edge.Owner);
+        var needed = focus.SelectMany(owner => (owner.Enabled && owner.FabricSchema >= 0 &&
+                report.Context.FabricDependencyOverridesContents is not null
+                ? effectiveEdges[owner].Select(edge => edge.Requirement)
+                : owner.Dependencies)
+            .Where(requirement => requirement.KindValue == ModDependencyKind.Required)
+            .Select(requirement => (Owner: owner, Requirement: requirement))).ToList();
         List<TNode> leftNodes = incoming.Select(group => {
             TMod container = ContainerMod(report, group.First().Edge.Owner);
             bool possible = !group.Any(item => item.Relation == ModDependencyFileProviderKind.Required);
@@ -103,12 +111,13 @@ public partial class ModDependencyGraphController<TContext, TMod, TDependency, T
                 FileName = file.FullPath, IconPath = owner?.IconPath, IsPlatformRequirement = true,
                 Details = string.Join("\r\n", required.Select(item => item.Platform + " 必需前置：" + (item.ProjectName ?? item.ProjectId) + "\r\n" + item.Status).Distinct()) });
         }
-        List<TNode> rightNodes = needed.Select(requirement => {
-            TMod owner = focus.First(item => item.Dependencies.Contains(requirement));
-            TEdge? edge = report.Edges.FirstOrDefault(item => ReferenceEquals(item.Owner, owner) && ReferenceEquals(item.Requirement, requirement));
+        List<TNode> rightNodes = needed.Select(pair => {
+            var (owner, requirement) = pair;
+            TEdge? edge = effectiveEdges[owner].FirstOrDefault(item => ReferenceEquals(item.Requirement, requirement));
             if (edge is not null && (!edge.Evaluated || edge.ConditionBypassed)) return null;
             if (FileSatisfiesDependency(report, fullPath, requirement)) return null;
-            List<TMod> providers = edge is null ? report.Mods.Where(item => item.Enabled && requirement.Id is not null && Provides(item, requirement.Id)).ToList() : edge.Providers;
+            List<TMod> providers = edge is null ? report.Mods.Where(item => item.Enabled && requirement.Id is not null && Provides(item, requirement.Id)).ToList()
+                : alternatives.GetValueOrDefault(edge) ?? edge.Providers;
             if (edge is null && providers.Any(item => !item.IsNested)) providers = providers.Where(item => !item.IsNested).ToList();
             List<TMod> preferred = providers.Where(item => !item.IsBuiltin && platformPaths.Contains(FilePathKey(item.RootPath))).ToList();
             if (requirement.Children.Count == 0 && preferred.Count > 0 && preferred.All(item => SameFilePath(item.RootPath, preferred[0].RootPath))) providers = preferred;
@@ -140,7 +149,9 @@ public partial class ModDependencyGraphController<TContext, TMod, TDependency, T
                 Details = string.Join("\r\n", group.Select(item => item.Details).Distinct(StringComparer.Ordinal)),
                 IsCandidate = group.First().IsCandidate, FileName = group.First().FileName, IconPath = group.First().IconPath }).ToList();
         if (!useLocal) rightNodes.Clear();
-        List<TNode> embeddedNodes = ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.EmbeddedModsForDisplay(report, fullPath).Select(item => new TNode {
+        var interchangeable = alternatives.Values.SelectMany(providers => providers).ToHashSet();
+        List<TNode> embeddedNodes = ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.EmbeddedModsForDisplay(report, fullPath)
+            .Where(item => !interchangeable.Contains(item)).Select(item => new TNode {
             Identity = "nested:" + item.Key, Title = item.Name, Condition = item.Version, IsEmbedded = true,
             Details = "随 " + (primary?.Name ?? IOPath.GetFileName(fullPath)) + " 内嵌提供。版本是否兼容仍按各模组的依赖声明检查。" }).ToList();
         foreach (TOnlineDependency requirement in platformRequirements) {

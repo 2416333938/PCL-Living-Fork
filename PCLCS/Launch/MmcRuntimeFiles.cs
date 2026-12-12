@@ -39,7 +39,7 @@ internal static class MmcRuntimeFiles {
         Hash(expectedHash);
         if (!Path.IsPathFullyQualified(path)) throw new MmcRuntimeLaunchException("MMC_RUNTIME_PATH", "Runtime inputs require an approved absolute path.");
         if (owned) MmcInstancePaths.EnsureNoLinks(path);
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan);
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
         string observed = HashStream(stream, token);
         if (!observed.Equals(expectedHash, StringComparison.OrdinalIgnoreCase) || expectedSize is not null && stream.Length != expectedSize)
             throw new MmcRuntimeLaunchException("MMC_RUNTIME_INPUT_CHANGED", "An actual runtime input differs from its adopted byte identity.");

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using MeloongCore;
 
 namespace PCLCS.Loaders;
@@ -110,11 +111,24 @@ public sealed class LegacyLoaderComboEngine<TCombo, TIn, TLoader, TState, TLoadi
         else if (owner.IsState(NewState, Host.Canceled)) Cancel();
         else if (owner.IsState(NewState, Host.Failed)) Failed(new Exception(Loader.Name + "失败", Loader.Error));
     }
+    private int activeUpdates;
+    public bool IsUpdating => Volatile.Read(ref activeUpdates) != 0;
+
     private void Update() {
-        if (owner.IsState(owner.State, Host.Finished) || owner.IsState(owner.State, Host.Failed) || owner.IsState(owner.State, Host.Canceled)) return;
+        // After cancellation, a queued scheduler callback cannot start work behind a drain.
+        lock (owner.LockState) {
+            if (owner.AtOrAfterFinished) return;
+            Interlocked.Increment(ref activeUpdates);
+        }
+        try { UpdateChildren(); }
+        finally { Interlocked.Decrement(ref activeUpdates); }
+    }
+
+    private void UpdateChildren() {
         bool isFinished = true, blocked = false;
         object? input = owner.CoreInput;
         foreach (TLoader child in owner.CoreLoaders) {
+            if (owner.AtOrAfterFinished) return;
             LegacyLoaderKind kind = Host.Kind(child);
             bool restart = false;
             if (owner.IsState(child.State, Host.Finished)) {
@@ -143,10 +157,20 @@ public sealed class LegacyLoaderComboEngine<TCombo, TIn, TLoader, TState, TLoadi
                 else if (kind == LegacyLoaderKind.Download) child.Start(Host.IsDownloadInput(input) ? input : null, owner.IsForceRestarting);
                 else throw new Exception("未知的加载器类型（" + child.GetType().Name + "）");
             } else child.Start(IsForceRestart: owner.IsForceRestarting);
+            if (owner.AtOrAfterFinished) {
+                // The cancellation sweep could have run just before this child started.
+                child.Cancel();
+                return;
+            }
             if (child.Block) blocked = true;
         }
-        if (isFinished) {
-            owner.NotifyPreviewFinish(); owner.State = Host.Finished; Host.RefreshExtraDownload();
+        if (isFinished && !owner.AtOrAfterFinished) {
+            owner.NotifyPreviewFinish();
+            lock (owner.LockState) {
+                if (owner.AtOrAfterFinished) return;
+                owner.State = Host.Finished;
+            }
+            Host.RefreshExtraDownload();
         }
     }
     public List<TLoader> GetLoaderList(bool RequireShow = true) {

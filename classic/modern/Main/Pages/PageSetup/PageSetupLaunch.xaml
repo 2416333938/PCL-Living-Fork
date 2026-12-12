@@ -105,6 +105,8 @@
                             </local:MyTextBox>
                         </Grid>
                     </Grid>
+                    <local:MyCheckBox x:Name="CheckLaunchLog" local:SettingService.Key="LaunchShowLog" Text="显示启动日志"
+                                      Height="22" Margin="0,12,0,0" ToolTip="启动游戏时，在独立窗口中查看启动过程和 Minecraft 的实时输出。" />
                 </StackPanel>
             </local:MyCard>
             <local:MyCard Margin="0,0,0,15" Title="内存分配">

@@ -48,6 +48,7 @@ public sealed class MainMessageHost<TMessage, TKind> {
     public Action DragStop = null!;
     public Func<bool> IsUiThread = null!;
     public Func<ConcurrentQueue<TMessage>> Queue = null!;
+    public Action? RequestTick;
     public Func<TMessage> Create = null!;
     public TKind Text = default!, Select = default!, Input = default!, Login = default!;
 }
@@ -77,7 +78,7 @@ public sealed class MainMessageRuntime<TMessage, TKind, TValidation>
                 host.Queue().Enqueue(converter);
                 try {
                     host.DragStop();
-                    if (host.IsUiThread()) Tick();
+                    if (host.IsUiThread()) Tick(); else host.RequestTick?.Invoke();
                     ComponentDispatcher.PushModal();
                     Dispatcher.PushFrame(converter.WaitFrame);
                 } finally { ComponentDispatcher.PopModal(); }
@@ -86,6 +87,7 @@ public sealed class MainMessageRuntime<TMessage, TKind, TValidation>
             return Conversions.ToInteger(converter.Result);
         }
         host.Queue().Enqueue(converter);
+        host.RequestTick?.Invoke();
         return 1;
     }
 
@@ -117,7 +119,7 @@ public sealed class MainMessageRuntime<TMessage, TKind, TValidation>
     private void Wait(TMessage converter) {
         try {
             if (host.Window() is not null) host.DragStop();
-            if (host.IsUiThread()) Tick();
+            if (host.IsUiThread()) Tick(); else host.RequestTick?.Invoke();
             ComponentDispatcher.PushModal();
             Dispatcher.PushFrame(converter.WaitFrame);
         } finally { ComponentDispatcher.PopModal(); }
@@ -129,6 +131,7 @@ public sealed class MainMessageRuntime<TMessage, TKind, TValidation>
         converter.ContentFactory = factory; converter.UseNativeContent = useNativeContent;
         converter.HighLight = true; converter.ForceWait = true;
         host.Queue().Enqueue(converter);
+        host.RequestTick?.Invoke();
     }
 
     public int ConfirmContent(string? caption, string? title, string? confirmText, Func<FrameworkElement>? factory,
@@ -142,7 +145,7 @@ public sealed class MainMessageRuntime<TMessage, TKind, TValidation>
         host.Queue().Enqueue(converter);
         try {
             host.DragStop();
-            if (host.IsUiThread()) Tick();
+            if (host.IsUiThread()) Tick(); else host.RequestTick?.Invoke();
             ComponentDispatcher.PushModal();
             Dispatcher.PushFrame(converter.WaitFrame);
         } finally { ComponentDispatcher.PopModal(); }
@@ -152,7 +155,7 @@ public sealed class MainMessageRuntime<TMessage, TKind, TValidation>
     public void Tick() {
         TMessage? target = null;
         try {
-            if (!host.CanPresent() || host.Window() is not { WindowState: not WindowState.Minimized } || host.IsDirectMessageActive()) return;
+            if (host.Queue().IsEmpty || !host.CanPresent() || host.Window() is not { WindowState: not WindowState.Minimized } || host.IsDirectMessageActive()) return;
             if (!host.Queue().TryDequeue(out target) || host.PresentDirectMessage(target)) return;
             Dismiss(target);
         } catch (Exception ex) {

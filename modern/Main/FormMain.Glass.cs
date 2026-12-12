@@ -123,6 +123,7 @@ public partial class FormMain {
     internal static void RefreshRecentWorldVisibility() {
         if (ModMain.FrmMain?.glassShell is { } shell) shell.RequestPageRefresh();
     }
+    internal static void RefreshLaunchProgress() => ModMain.FrmMain?.glassShell?.RequestLaunchProgress();
     internal static void RefreshLaunchDependencyOptions() {
         if (ModMain.FrmMain?.glassShell is { } shell) shell.RequestPageRefresh();
     }

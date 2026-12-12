@@ -105,6 +105,7 @@ public static class MmcProfileCompiler {
                         ?? throw new MmcInputException("MMC_MAIN_JAR", component.Patch.Source, "Final main JAR does not apply to this runtime.");
                 }
                 if (fields.TryGetValue("logging", out var log)) {
+                    if (log.TryGetProperty("client", out var client)) log = client;
                     var file = log.GetProperty("file");
                     string id = MmcArtifactRules.Text(file, "id")!;
                     MmcArtifactRules.Relative(id, component.Patch.Source);

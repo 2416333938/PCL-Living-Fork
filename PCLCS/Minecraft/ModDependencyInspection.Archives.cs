@@ -71,13 +71,20 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             return result;
         }
         internal static TReport ReadArchiveBytes(byte[] bytes, TContext context, CancellationToken token) {
+            using var stream = new MemoryStream(bytes, false);
+            var result = ReadArchiveDeclarations(stream, Path.Combine(Path.GetTempPath(), "PCL-platform-metadata.jar"), context, token);
+            BuildReport(result, token);
+            return result;
+        }
+
+        /// <summary>Parse loader declarations from a seekable local or remote JAR for a combined dependency check.</summary>
+        public static TReport ReadArchiveDeclarations(Stream stream, string target, TContext context, CancellationToken token = default) {
+            token.ThrowIfCancellationRequested();
             var result = new TReport { Context = context };
             result.Builtins = CreateBuiltins(context);
-            using var stream = new MemoryStream(bytes, false);
-            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, false);
-            ReadArchive(archive, Path.Combine(Path.GetTempPath(), "PCL-platform-metadata.jar"), "", true, false, 0, result,
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, true);
+            ReadArchive(archive, Path.GetFullPath(target), "", true, false, 0, result,
                 new ReadBudget { ForceFresh = true, NoCache = true }, token);
-            BuildReport(result, token);
             return result;
         }
         public static TReport ScanRaw(global::System.String ModsFolder, TContext Context, global::System.Threading.CancellationToken Token, global::System.Boolean ForceFresh = false)
@@ -312,8 +319,8 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             if (IsLegacyForge(Report.Context))
             {
                 global::System.Int32 Before = Report.Mods.Count;
-                ReadLegacyArchive(Archive, RootPath, NestedPath, Enabled, Nested, Depth, Report, Budget, Token);
-                if (((Report.Mods.Skip(Before).Any(Value => !(Value.IsMetadataOnly))) || (!(new[] { "fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml" }.Any(Name => Archive.GetEntry(Name) is not null)))))
+                bool launchWrapper = ReadLegacyArchive(Archive, RootPath, NestedPath, Enabled, Nested, Depth, Report, Budget, Token);
+                if (launchWrapper || ((Report.Mods.Skip(Before).Any(Value => !(Value.IsMetadataOnly))) || (!(new[] { "fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml" }.Any(Name => Archive.GetEntry(Name) is not null)))))
                     return;
                 // A modern-only mod in a legacy instance still needs a loader mismatch warning.
                 Report.Mods.RemoveRange(Before, (Report.Mods.Count) - (Before));
@@ -330,11 +337,27 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 Choices.Add("META-INF/mods.toml");
             Choices.AddRange(new[] { "quilt.mod.json", "fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml", "mcmod.info", "litemod.json" });
             var Metadata = Choices.Distinct(global::System.StringComparer.Ordinal).Select(Name => Archive.GetEntry(Name)).FirstOrDefault(Entry => Entry is not null);
+            // Forge can discover a top-level ModLauncher service before it reads mod metadata.
+            // A foreign descriptor does not describe that service's runtime dependencies or mod IDs.
+            if (!Nested && IsModLauncherJar(RootPath) &&
+                (Metadata is null || Metadata.FullName == "mcmod.info" || !LoaderAccepts(Metadata.FullName, Report.Context)) &&
+                SupportsModLauncherService(Report.Context) && HasModLauncherService(Archive))
+            {
+                Report.Mods.Add(StartupService(RootPath, ModLauncherServicePath, LoaderDisplay(Report.Context), Enabled));
+                return;
+            }
             if (Metadata is null)
             {
                 if (!IsLegacyForge(Report.Context) && (Loaders.ContainsKey("forge") || Loaders.ContainsKey("neoforge")) &&
                     IsModernFmlLibrary(Archive, fromFmlJarJar)) {
-                    ReadNestedArchives(Archive, ReadJarJarPaths(Archive), RootPath, NestedPath, Enabled, Depth, Report, Budget, Token, fromFmlJarJar: true);
+                    var carrier = new TMod {
+                        Id = Path.GetFileNameWithoutExtension(RootPath), RootPath = RootPath,
+                        MetadataPath = NestedPath + "META-INF/jarjar/metadata.json", JarJarArchive = NestedPath,
+                        Enabled = Enabled, IsNested = Nested, IsMetadataOnly = true
+                    };
+                    var paths = ReadJarJarPaths(Archive, carrier);
+                    if (carrier.JarJarDeclarations is { Count: > 0 }) Report.Mods.Add(carrier);
+                    ReadNestedArchives(Archive, paths, RootPath, NestedPath, Enabled, Depth, Report, Budget, Token, fromFmlJarJar: true);
                     return;
                 }
                 global::System.Int32 Before = Report.Mods.Count;
@@ -363,6 +386,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                                 Incomplete(Report, ((global::System.IO.Path.GetFileName(RootPath) + "：无法完整读取 ") + Name) + " 声明。");
                         }
                         var Item = NewMod(Json["id"], Json["name"], Json["version"], RootPath, NestedPath + Metadata.FullName, "Fabric", Enabled, Nested);
+                        if (Supported) Item.FabricSchema = Schema == "0" ? 0 : 1;
                         Item.Side = ReadSide(Json[(Schema == "0") ? ("side") : ("environment")]);
                         if (((Schema == "0") && (Item.Side == "universal")))
                             Item.Side = "*";
@@ -433,7 +457,11 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     {
                         // NeoForge 1.20.4 also uses mods.toml; distinguish it using actual platform dependencies.
                         List<TomlSection> sections = ReadForgeToml(Content);
-                        var Platforms = sections.Where(Section => Section.IsArray && (((Section.Name.StartsWith("dependencies.", global::System.StringComparison.Ordinal)) && (Scalar(Section, "mandatory") != "false")) && (new[] { "", "required" }.Contains(Scalar(Section, "type"))))).Select(Section => Scalar(Section, "modId")).ToList();
+                        var Platforms = sections.Where(section => section.IsArray && section.Name.StartsWith("dependencies.", StringComparison.Ordinal))
+                            .Select(section => (Section: section, Id: FmlString(section, "modId")))
+                            .Where(entry => entry.Id is ("forge" or "neoforge") &&
+                                ReadFmlDependencyKind(entry.Section, GetFmlDialect(Report.Context, entry.Id == "neoforge")) == ModDependencyKind.Required)
+                            .Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
                         if (((Metadata.FullName.Contains("neoforge")) || (Platforms.Contains("neoforge"))))
                         {
                             DeclaredPlatform = "neoforge";
@@ -445,7 +473,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                         global::System.Boolean IsNeo = ((DeclaredPlatform == "neoforge") || (((string.IsNullOrEmpty(DeclaredPlatform) && (Loaders.ContainsKey("neoforge"))))));
                         ReadForge(sections, Archive, RootPath, NestedPath + Metadata.FullName, Enabled, Nested, IsNeo, Items, Report);
                         fmlJarJar = true;
-                        NestedJars.AddRange(ReadJarJarPaths(Archive));
+                        NestedJars.AddRange(ReadJarJarPaths(Archive, Items.FirstOrDefault()));
                         break;
                     }
                 case "mcmod.info":
@@ -471,6 +499,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 throw new global::System.FormatException("声明中未找到模组 ID");
             foreach (var Item in Items)
             {
+                if (fmlJarJar || fromFmlJarJar) Item.JarJarArchive = NestedPath;
                 Item.IncompatibleLoader = !(LoaderAccepts(Metadata.FullName, Report.Context, DeclaredPlatform));
                 var NeoGeneration = NeoModernMetadata(Report.Context);
                 if (((((Item.IncompatibleLoader) && (Loaders.ContainsKey("neoforge"))) && (NeoGeneration.HasValue)) && (new[] { "META-INF/mods.toml", "META-INF/neoforge.mods.toml" }.Contains(Metadata.FullName))))
@@ -479,14 +508,32 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 }
             }
             Report.Mods.AddRange((global::System.Collections.Generic.IEnumerable<TMod>)Items);
+            int nestedStart = Report.Mods.Count;
             ReadNestedArchives(Archive, NestedJars, RootPath, NestedPath, Enabled, Depth, Report, Budget, Token, fmlJarJar);
+            if (Items.FirstOrDefault(item => item.FabricSchema >= 0) is { } fabricParent)
+                foreach (var child in Report.Mods.Skip(nestedStart).Where(item => item.FabricSchema >= 0 && item.FabricParentKey is null))
+                    child.FabricParentKey = fabricParent.Key;
         }
 
-        private static IEnumerable<string> ReadJarJarPaths(ZipArchive archive) {
+        private static IEnumerable<string> ReadJarJarPaths(ZipArchive archive, TMod owner) {
             var metadata = archive.GetEntry("META-INF/jarjar/metadata.json");
-            if (metadata is null) return Enumerable.Empty<string>();
-            return ArrayValues(JObject.Parse(ReadText(metadata))["jars"])
-                .Select(value => Text(value["path"])).Where(path => !string.IsNullOrEmpty(path)).ToArray();
+            if (metadata is null) return [];
+            var paths = new List<string>();
+            foreach (var value in ArrayValues(JObject.Parse(ReadText(metadata))["jars"]).OfType<JObject>()) {
+                string path = Text(value["path"]);
+                if (string.IsNullOrEmpty(path)) continue;
+                paths.Add(path);
+                string group = Text(value["identifier"]?["group"]);
+                string artifact = Text(value["identifier"]?["artifact"]);
+                string range = Text(value["version"]?["range"]);
+                string version = Text(value["version"]?["artifactVersion"]);
+                if (owner is null || string.IsNullOrWhiteSpace(group) || string.IsNullOrWhiteSpace(artifact) ||
+                    string.IsNullOrWhiteSpace(range) || string.IsNullOrWhiteSpace(version)) continue;
+                (owner.JarJarDeclarations ??= []).Add(new(group, artifact, range, version, path,
+                    value["isObfuscated"]?.Type == JTokenType.Boolean && value["isObfuscated"]!.Value<bool>(),
+                    archive.GetEntry(path) is not null));
+            }
+            return paths;
         }
 
         private static bool IsModernFmlLibrary(ZipArchive archive, bool fromJarJar) {
@@ -499,6 +546,54 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 ? type is "LIBRARY" or "GAMELIBRARY" or "LANGPROVIDER"
                 : fromJarJar;
         }
+
+        private const string ModLauncherServicePath = "META-INF/services/cpw.mods.modlauncher.api.ITransformationService";
+
+        private static bool IsModLauncherJar(string path) => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jar.old", StringComparison.OrdinalIgnoreCase);
+
+        private static bool SupportsModLauncherService(TContext context) {
+            if (context.LoaderVersions.ContainsKey("forge") && !IsLegacyForge(context)) return true;
+            if (!context.LoaderVersions.TryGetValue("neoforge", out string loader)) return false;
+            // NeoForge 21.9 switched to a different early service discovery mechanism.
+            return Version.TryParse(context.MinecraftVersion, out var minecraft)
+                ? minecraft < new Version(1, 21, 9)
+                : Version.TryParse(loader?.Split('-')[0], out var neo) && neo.Major is 20 or 21 && neo < new Version(21, 9);
+        }
+
+        private static bool HasModLauncherService(ZipArchive archive) {
+            var entry = archive.GetEntry(ModLauncherServicePath);
+            if (entry is null || entry.Length > 16 * 1024) return false;
+            // A named module declares services in its module descriptor, ahead of a classpath service file.
+            if (archive.GetEntry("module-info.class") is not null ||
+                ReadManifestHeaders(archive).TryGetValue("Multi-Release", out string multiRelease) &&
+                multiRelease.Equals("true", StringComparison.OrdinalIgnoreCase) && archive.Entries.Any(candidate =>
+                    candidate.FullName.StartsWith("META-INF/versions/", StringComparison.Ordinal) &&
+                    candidate.FullName.EndsWith("/module-info.class", StringComparison.Ordinal))) return false;
+            using var lines = new StringReader(ReadText(entry));
+            for (int count = 0; count < 128 && lines.ReadLine() is { } line; count++) {
+                int comment = line.IndexOf('#');
+                string provider = (comment < 0 ? line : line[..comment]).Trim();
+                if (HasEntrypointClass(archive, provider)) return true;
+            }
+            return false;
+        }
+
+        private static bool HasEntrypointClass(ZipArchive archive, string className) {
+            if (className.Length == 0 || className.Length > 512 ||
+                !Regex.IsMatch(className, @"\A[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*\z")) return false;
+            if (archive.GetEntry(className.Replace('.', '/') + ".class") is not { Length: >= 10 } entry) return false;
+            using Stream stream = entry.Open();
+            Span<byte> header = stackalloc byte[4];
+            ReadOnlySpan<byte> classMagic = [0xCA, 0xFE, 0xBA, 0xBE];
+            return stream.ReadAtLeast(header, header.Length, false) == header.Length &&
+                header.SequenceEqual(classMagic);
+        }
+
+        private static TMod StartupService(string rootPath, string metadataPath, string loader, bool enabled) => new() {
+            Id = Path.GetFileNameWithoutExtension(rootPath), RootPath = rootPath, MetadataPath = metadataPath,
+            Format = loader, Enabled = enabled, IsMetadataOnly = true
+        };
 
         private static void ReadNestedArchives(global::System.IO.Compression.ZipArchive Archive, global::System.Collections.Generic.IEnumerable<global::System.String> NestedJars, global::System.String RootPath, global::System.String NestedPath, global::System.Boolean Enabled, global::System.Int32 Depth, TReport Report, ReadBudget Budget, global::System.Threading.CancellationToken Token, bool fromFmlJarJar = false)
         {
@@ -890,25 +985,37 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 (section.Name.StartsWith("dependencies.", StringComparison.Ordinal) && !section.IsArray) ||
                 (section.Name == "properties" && section.IsArray)))
                 Incomplete(Report, Path.GetFileName(RootPath) + "：TOML 表类型、表名或赋值不受支持，部分声明未解析。");
-            global::System.String ManifestVersion = "";
-            var Manifest = Archive.GetEntry("META-INF/MANIFEST.MF");
-            if (Manifest is not null)
-            {
-                global::System.String ManifestText = global::System.Text.RegularExpressions.Regex.Replace(ReadText(Manifest), @"\r?\n ", "");
-                var Match = global::System.Text.RegularExpressions.Regex.Match(ManifestText, @"(?m)^Implementation-Version:\s*([^\r\n]+)");
-                if (Match.Success)
-                    ManifestVersion = Match.Groups[1].Value.Trim();
-            }
+            var context = Report.Context;
+            bool neoRuntime = context.LoaderKnown ? context.LoaderVersions.ContainsKey("neoforge") : Neo;
+            bool usesNeoForgeVersionKey = neoRuntime && context.MinecraftVersion != "1.20.1";
+            var dialect = GetFmlDialect(context, neoRuntime);
+            string manifestVersion = ReadManifestHeaders(Archive).GetValueOrDefault("Implementation-Version", FmlNoManifestVersion);
+            string language = FmlString(GlobalSection, "modLoader");
+            string languageRange = FmlString(GlobalSection, "loaderVersion");
+            if (Enabled && (string.IsNullOrWhiteSpace(language) || languageRange is null))
+                Incomplete(Report, Path.GetFileName(RootPath) + "：缺少有效的 modLoader 或 loaderVersion 声明。");
             foreach (var Section in Sections.Where(Entry => Entry.IsArray && Entry.Name == "mods"))
             {
-                global::System.String Version = global::System.Text.RegularExpressions.Regex.Replace(Scalar(Section, "version"), @"\$\{file\.([A-Za-z0-9_.-]+)\}", Match =>
-                    {
-                        global::System.String Value = (Match.Groups[1].Value == "jarVersion") ? (ManifestVersion) : ((FileProperties is null ? ("") : (Scalar(FileProperties, Match.Groups[1].Value))));
-                        return string.IsNullOrEmpty(Value) ? (Match.Value) : (Value);
-                    });
+                string versionText = FmlString(Section, "version", "1") ?? "";
+                string Version = Regex.Replace(versionText, @"\$\{(file|global)\.([A-Za-z0-9_.-]+)\}", match => {
+                    string key = match.Groups[2].Value;
+                    if (match.Groups[1].Value == "file") {
+                        if (key == "jarVersion") return manifestVersion;
+                        return FileProperties is null ? match.Value : Scalar(FileProperties, key, match.Value);
+                    }
+                    string value = key switch {
+                        "mcVersion" => context.MinecraftVersion,
+                        "neoForgeVersion" when usesNeoForgeVersionKey => context.LoaderVersions.GetValueOrDefault("neoforge"),
+                        "forgeVersion" when !usesNeoForgeVersionKey => context.LoaderVersions.GetValueOrDefault(neoRuntime ? "neoforge" : "forge"),
+                        _ => null
+                    };
+                    return string.IsNullOrWhiteSpace(value) ? match.Value : value;
+                });
+                if (Enabled && (Version.Length == 0 || !char.IsAsciiDigit(Version[0]) || Version.Contains("${", StringComparison.Ordinal)))
+                    Incomplete(Report, Path.GetFileName(RootPath) + "：无法确认模组 " + Scalar(Section, "modId") + " 的 FML 版本声明。");
                 var Item = NewMod(new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "modId")), new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "displayName")), new global::Newtonsoft.Json.Linq.JValue(Version), RootPath, MetadataPath, (Neo) ? ("NeoForge") : ("Forge"), Enabled, Nested);
                 Item.IconPath = ReadIconPath(new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "logoFile", Scalar(GlobalSection, "logoFile"))));
-                if ((Scalar(GlobalSection, "clientSideOnly") == "true"))
+                if (!neoRuntime && GlobalSection.Values.GetValueOrDefault("clientSideOnly") == "true")
                     Item.Side = "client";
                 Items.Add(Item);
             }
@@ -922,82 +1029,82 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                         Incomplete(Report, (global::System.IO.Path.GetFileName(RootPath) + "：依赖声明所属 ID 不存在：") + OwnerId);
                     continue;
                 }
-                global::System.String Mandatory = Scalar(Section, "mandatory");
-                global::System.String KindText = Scalar(Section, "type", ((Neo) && string.IsNullOrEmpty(Mandatory)) ? ("required") : (""));
-                ModDependencyKind Kind;
-                global::System.Boolean Unknown = false;
-                switch ((KindText ?? ""))
-                {
-                    case "required":
-                        {
-                            Kind = ModDependencyKind.Required;
-                            break;
-                        }
-                    case "optional":
-                        {
-                            Kind = ModDependencyKind.Optional;
-                            break;
-                        }
-                    case "incompatible":
-                        {
-                            Kind = ModDependencyKind.Incompatible;
-                            break;
-                        }
-                    case "discouraged":
-                        {
-                            Kind = ModDependencyKind.Conflict;
-                            break;
-                        }
-
-                    default:
-                        {
-                            if ((Mandatory == "true"))
-                            {
-                                Kind = ModDependencyKind.Required;
-                            }
-                            else if ((Mandatory == "false"))
-                            {
-                                Kind = ModDependencyKind.Optional;
-                            }
-                            else
-                            {
-                                Kind = ModDependencyKind.Required;
-                                Unknown = true;
-                            }
-
-                            break;
-                        }
-                }
-                global::System.String Id = Scalar(Section, "modId");
+                ModDependencyKind? declaredKind = ReadFmlDependencyKind(Section, dialect);
+                string Id = FmlString(Section, "modId") ?? "";
+                string range = FmlString(Section, "versionRange", "*");
+                string side = FmlString(Section, "side", "BOTH");
+                string ordering = FmlString(Section, "ordering", "NONE");
+                bool invalid = declaredKind is null || string.IsNullOrEmpty(Id) || range is null ||
+                    side is not ("CLIENT" or "SERVER" or "BOTH") || ordering is not ("BEFORE" or "AFTER" or "NONE");
+                if (Enabled && invalid)
+                    Incomplete(Report, Path.GetFileName(RootPath) + "：无法读取 " + OwnerId + " 对 " + Id + " 的 FML 依赖声明。");
                 Item.Dependencies.Add(new TDependency()
                 {
                     Id = CanonicalId(Id),
-                    Versions = new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "versionRange", "*")),
+                    Versions = new global::Newtonsoft.Json.Linq.JValue(range),
                     Syntax = "maven",
-                    KindValue = Kind,
-                    Side = ReadSide(new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "side", "*"))),
+                    KindValue = declaredKind ?? ModDependencyKind.Required,
+                    Side = side is "CLIENT" or "SERVER" ? side.ToLowerInvariant() : "*",
+                    Ordering = !invalid && ordering is ("BEFORE" or "AFTER") ? ordering : null,
                     Reason = Scalar(Section, "reason"),
-                    EnforceWhenPresent = (Kind == ModDependencyKind.Optional),
-                    IsUnknown = ((Unknown) || string.IsNullOrEmpty(Id))
+                    EnforceWhenPresent = declaredKind == ModDependencyKind.Optional,
+                    IsUnknown = invalid
                 });
             }
             foreach (var Item in Items)
             {
                 var Features = Sections.FirstOrDefault(Entry => ((Entry.Name ?? "") == (("features." + Item.Id) ?? "")));
-                bool neoRuntime = Report.Context.LoaderKnown ? Report.Context.LoaderVersions.ContainsKey("neoforge") : Neo;
                 string javaFeature = neoRuntime ? "javaVersion" : "java_version";
                 if ((Features is not null && (Features.Values.ContainsKey(javaFeature))))
                 {
                     Item.Dependencies.Add(new TDependency() { Id = "java", Versions = new global::Newtonsoft.Json.Linq.JValue(Scalar(Features, javaFeature)), Syntax = "maven", KindValue = ModDependencyKind.Required });
                 }
                 // Forge FML uses the Forge major version; NeoForge's language loader version is a separate numbering scheme.
-                global::System.String Language = Scalar(GlobalSection, "modLoader", (Neo) ? ("javafml") : (""));
-                global::System.String Range = Scalar(GlobalSection, "loaderVersion");
-                if (((new[] { "javafml", "lowcodefml" }.Contains(Language)) && !string.IsNullOrEmpty(Range)))
+                if (language is ("javafml" or "lowcodefml") && languageRange is not null)
                 {
-                    Item.Dependencies.Add(new TDependency() { Id = Language, Versions = new global::Newtonsoft.Json.Linq.JValue(Range), Syntax = "maven", KindValue = ModDependencyKind.Required, Reason = "FML 语言加载器版本" });
+                    Item.Dependencies.Add(new TDependency() { Id = language, Versions = new global::Newtonsoft.Json.Linq.JValue(languageRange), Syntax = "maven", KindValue = ModDependencyKind.Required, Reason = "FML 语言加载器版本" });
                 }
             }
+        }
+
+        private static string FmlString(TomlSection section, string key, string absent = null)
+        {
+            if (!section.Values.TryGetValue(key, out string raw)) return absent;
+            return raw.Length >= 2 && raw[0] is ('\'' or '"') && raw[^1] == raw[0] ? Scalar(section, key, null) : null;
+        }
+
+        private const string FmlNoManifestVersion = "0.0NONE";
+
+        private enum FmlDependencyDialect { Mandatory, TypeWithMandatoryFallback, Type }
+
+        private static FmlDependencyDialect GetFmlDialect(TContext context, bool neoRuntime)
+        {
+            if (!neoRuntime) return FmlDependencyDialect.Mandatory;
+            if (!System.Version.TryParse(context.MinecraftVersion, out var gameVersion)) return FmlDependencyDialect.Type;
+            // NeoForge 20.2/20.3 ship FML 1.0.16; the 20.4/20.5 generation accepts
+            // type with a fallback to mandatory. The 20.6 generation drops the fallback.
+            if (gameVersion < new System.Version(1, 20, 4)) return FmlDependencyDialect.Mandatory;
+            return gameVersion < new System.Version(1, 20, 6)
+                ? FmlDependencyDialect.TypeWithMandatoryFallback : FmlDependencyDialect.Type;
+        }
+
+        private static ModDependencyKind? ReadFmlDependencyKind(TomlSection section, FmlDependencyDialect dialect)
+        {
+            if (dialect == FmlDependencyDialect.Mandatory ||
+                (dialect == FmlDependencyDialect.TypeWithMandatoryFallback &&
+                 !section.Values.ContainsKey("type") && section.Values.ContainsKey("mandatory")))
+                return section.Values.GetValueOrDefault("mandatory") switch {
+                    "true" => ModDependencyKind.Required,
+                    "false" => ModDependencyKind.Optional,
+                    _ => null
+                };
+            return FmlString(section, "type", "required")?.ToLowerInvariant() switch {
+                "required" => ModDependencyKind.Required,
+                "optional" => ModDependencyKind.Optional,
+                "incompatible" => ModDependencyKind.Incompatible,
+                "discouraged" => ModDependencyKind.Conflict,
+                _ => null
+            };
         }
         public static global::System.Boolean IsLegacyForge(TContext Context)
         {
@@ -1157,6 +1264,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
         {
             public global::System.Collections.Generic.List<TMod> Mods;
             public global::System.Collections.Generic.List<global::System.String> Notices;
+            public bool LaunchWrapper;
         }
         private static readonly global::System.Collections.Concurrent.ConcurrentDictionary<global::System.String, LegacyCacheEntry> LegacyCache = new global::System.Collections.Concurrent.ConcurrentDictionary<global::System.String, LegacyCacheEntry>(global::System.StringComparer.OrdinalIgnoreCase);
 
@@ -1172,7 +1280,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             return headers;
         }
 
-        private static void ReadLegacyArchive(global::System.IO.Compression.ZipArchive Archive, global::System.String RootPath, global::System.String NestedPath, global::System.Boolean Enabled, global::System.Boolean Nested, global::System.Int32 Depth, TReport Report, ReadBudget Budget, global::System.Threading.CancellationToken Token)
+        private static bool ReadLegacyArchive(global::System.IO.Compression.ZipArchive Archive, global::System.String RootPath, global::System.String NestedPath, global::System.Boolean Enabled, global::System.Boolean Nested, global::System.Int32 Depth, TReport Report, ReadBudget Budget, global::System.Threading.CancellationToken Token)
         {
             // Forge 1.12 discovers class-level @Mod annotations, not modern TOML or every mcmod.info entry.
             // Rules: https://github.com/MinecraftForge/MinecraftForge/blob/1.12.x/src/main/java/net/minecraftforge/fml/common/FMLModContainer.java
@@ -1190,7 +1298,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     Report.Mods.AddRange(Saved.Mods.Select(Item => Item.CopyWithEnabled(Enabled)));
                     foreach (var Notice in Saved.Notices)
                         Incomplete(Report, Notice);
-                    return;
+                    return Saved.LaunchWrapper;
                 }
             }
             var Descriptions = new global::System.Collections.Generic.List<global::Newtonsoft.Json.Linq.JObject>();
@@ -1342,6 +1450,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                         Incomplete(Report, global::System.IO.Path.GetFileName(RootPath) + "：部分旧版类声明无法读取。");
                 }
             }
+            bool launchWrapper = false;
             if (((Items.Count) == (0)))
             {
                 // Core plugins may construct containers at runtime. Keep descriptions for detail UI only, never as duplicate IDs.
@@ -1359,7 +1468,12 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                         // Unexpanded templates do not establish a loader ID.
                     }
                 }
-                if (Enabled)
+                launchWrapper = !Nested && IsLegacyForge(Report.Context) && Version.TryParse(Report.Context.MinecraftVersion, out var minecraft) &&
+                    minecraft >= new Version(1, 6, 1) && Headers.TryGetValue("TweakClass", out string tweaker) &&
+                    HasEntrypointClass(Archive, tweaker);
+                if (launchWrapper)
+                    Items.Add(StartupService(RootPath, "META-INF/MANIFEST.MF", "Forge (旧版)", Enabled));
+                else if (Enabled)
                     Incomplete(Report, global::System.IO.Path.GetFileName(RootPath) + "：未找到静态 @Mod 声明，可能通过核心插件在运行时注册。");
             }
             Report.Mods.AddRange((global::System.Collections.Generic.IEnumerable<TMod>)Items);
@@ -1376,9 +1490,11 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                 LegacyCache[CacheKey] = new LegacyCacheEntry()
                 {
                     Mods = Report.Mods.Skip(BeforeMods).Select(Item => Item.CopyWithEnabled(Enabled)).ToList(),
-                    Notices = Report.Notices.Skip(BeforeNotices).ToList()
+                    Notices = Report.Notices.Skip(BeforeNotices).ToList(),
+                    LaunchWrapper = launchWrapper
                 };
             }
+            return launchWrapper;
         }
 
         private static void AddLegacyDependency(TMod Item, global::System.String Raw, ModDependencyKind Kind, global::System.String Side = "*")

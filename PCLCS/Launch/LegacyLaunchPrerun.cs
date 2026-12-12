@@ -20,7 +20,9 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
     where TState : struct, Enum where TCard : struct, Enum where TOptions : class, ILegacyLaunchOptions<TInstance>, new()
     where TData : class, ILegacyLaunchLoginData where TServer : TData, ILegacyLaunchServerData
     where TMicrosoft : TData, ILegacyLaunchMicrosoftData where TOffline : TData, ILegacyLaunchOfflineData where TWatcher : class {
-public void McLaunchNatives(LegacyLaunchTask<int, int> Loader)
+    public void McLaunchNatives(LegacyLaunchTask<int, int> Loader) => ExtractNatives(Loader, SelectedJavaLibraries(true));
+
+    private void ExtractNatives(LegacyLaunchTask<int, int> loader, IEnumerable<LegacyMinecraftLibrary> libraries)
     {
 
         // 创建文件夹
@@ -29,9 +31,10 @@ public void McLaunchNatives(LegacyLaunchTask<int, int> Loader)
 
         // 解压文件
         McLaunchLog("正在解压 Natives 文件");
-        var ExistFiles = new List<string>();
-        foreach (LegacyMinecraftLibrary Native in SelectedJavaLibraries(true))
+        var ExistFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (LegacyMinecraftLibrary Native in libraries)
         {
+            if (loader.IsCanceled) throw new OperationCanceledException();
             if (!Native.IsNatives)
                 continue;
             ZipArchive Zip;
@@ -45,8 +48,10 @@ public void McLaunchNatives(LegacyLaunchTask<int, int> Loader)
                 FileUtils.Delete(Native.LocalPath);
                 throw new Exception("无法打开 Natives 文件（" + Native.LocalPath + "），该文件可能已损坏，请重新尝试启动游戏");
             }
-            foreach (var Entry in Zip.Entries)
+            using var archive = Zip;
+            foreach (var Entry in archive.Entries)
             {
+                if (loader.IsCanceled) throw new OperationCanceledException();
                 string FileName = Entry.FullName;
                 if (PathUtils.GetExtension(FileName) == "dll")
                 {
@@ -75,17 +80,17 @@ public void McLaunchNatives(LegacyLaunchTask<int, int> Loader)
                         }
                     }
                     // 解压新文件
-                    FileUtils.Write(FilePath, Entry.Open());
+                    using var data = Entry.Open();
+                    FileUtils.Write(FilePath, data);
                     McLaunchLog("已解压：" + FilePath);
                 }
             }
-            if (Zip is not null)
-                Zip.Dispose();
         }
 
         // 删除多余文件
         foreach (string FileName in DirectoryUtils.EnumerateFiles(Target))
         {
+            if (loader.IsCanceled) throw new OperationCanceledException();
             if (ExistFiles.Contains(FileName))
                 continue;
             try
@@ -207,10 +212,10 @@ public void McLaunchPrerun()
         while (false);
 
         // 更新 options.txt
-        string SetupFileAddress = McInstanceSelected.PathIndie + "options.txt";
+        string gameRoot = McInstanceSelected.PathIndie;
         try
         {
-            SetupFileAddress = PersonalOptionsFiles.ApplyDefaultLanguage(McInstanceSelected.PathIndie, Setting<bool>("ToolHelpChinese"),
+            string SetupFileAddress = PersonalOptionsFiles.ApplyDefaultLanguage(gameRoot, Setting<bool>("ToolHelpChinese"),
                 McInstanceSelected.Version, host.ClearIniCache,
                 () => (int?)McInstanceSelected.JsonVersion?["world_version"]);
             // 窗口

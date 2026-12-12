@@ -861,8 +861,20 @@ internal static class MmcCommandExecutionTests {
     }
 
     private static int WaitChildPid(string readyPath, int timeoutMs) {
+        // The child publishes a complete file by renaming it. On Windows the name may already
+        // be visible while the rename handle still requires delete sharing.
+        var timer = Stopwatch.StartNew();
         WaitFileReady(readyPath, timeoutMs);
-        return int.Parse(File.ReadAllText(readyPath).Trim(), CultureInfo.InvariantCulture);
+        while (true) {
+            try {
+                using var stream = new FileStream(readyPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return int.Parse(reader.ReadToEnd().Trim(), CultureInfo.InvariantCulture);
+            } catch (IOException error) when (OperatingSystem.IsWindows() &&
+                (error.HResult & 0xffff) is 32 or 33 && timer.ElapsedMilliseconds < timeoutMs) {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     private static bool IsProcessGone(int pid, int timeoutMs) {

@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 using System;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -18,6 +19,8 @@ namespace PCL;
 /// <summary>Skin texture helpers: normalised 64×64 pixels and a flat full-body front view.</summary>
 internal static class GlassSkinTexture
 {
+    private static readonly ConditionalWeakTable<BitmapSource, BitmapSource> CapeTextures = new();
+
     /// <summary>The skin as 64×64 BGRA pixels; a legacy 64×32 skin gets its left limbs mirrored from the right ones.</summary>
     internal static uint[] Normalise(BitmapSource texture)
     {
@@ -190,19 +193,26 @@ internal static class GlassSkinTexture
     }
 
     /// <summary>Any texture (a cape) upscaled by nearest neighbour to about 512 px wide, so its 3D faces stay crisp.</summary>
-    internal static BitmapSource UpscaledTexture(BitmapSource texture)
+    internal static BitmapSource UpscaledTexture(BitmapSource texture) => texture.IsFrozen
+        ? CapeTextures.GetValue(texture, CopyCapeTexture) : CopyCapeTexture(texture);
+
+    private static BitmapSource CopyCapeTexture(BitmapSource texture)
     {
-        var source = new FormatConvertedBitmap(texture, PixelFormats.Bgra32, null, 0);
-        int width = source.PixelWidth, height = source.PixelHeight;
+        int width = texture.PixelWidth, height = texture.PixelHeight;
         int factor = Math.Max(1, 512 / Math.Max(1, width));
-        if (factor == 1) return source;
+        // Freezing a material can revisit the decoder even when the original frame is frozen.
+        var source = texture.Format == PixelFormats.Bgra32 ? texture : new FormatConvertedBitmap(texture, PixelFormats.Bgra32, null, 0);
         var raw = new uint[width * height];
         source.CopyPixels(raw, width * 4, 0);
         int bigWidth = width * factor, bigHeight = height * factor;
-        var big = new uint[bigWidth * bigHeight];
-        for (int y = 0; y < bigHeight; y++)
-            for (int x = 0; x < bigWidth; x++)
-                big[y * bigWidth + x] = raw[(y / factor) * width + x / factor];
+        var big = raw;
+        if (factor > 1)
+        {
+            big = new uint[bigWidth * bigHeight];
+            for (int y = 0; y < bigHeight; y++)
+                for (int x = 0; x < bigWidth; x++)
+                    big[y * bigWidth + x] = raw[(y / factor) * width + x / factor];
+        }
         var bitmap = BitmapSource.Create(bigWidth, bigHeight, 96, 96, PixelFormats.Bgra32, null, big, bigWidth * 4);
         bitmap.Freeze();
         return bitmap;

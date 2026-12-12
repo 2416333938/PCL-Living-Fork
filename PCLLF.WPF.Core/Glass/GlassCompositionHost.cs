@@ -27,6 +27,8 @@ internal sealed class GlassCompositionHost : IDisposable {
     private static readonly WindowProcedure Procedure = BackdropWindowProcedure;
     private static bool _classRegistered;
     private readonly nint _owner;
+    private readonly Action _queueSync, _requestDesktopRebuild;
+    private readonly GlassWindowCloakWatch _cloakWatch;
     private readonly GlassDesktopComposition _composition;
     private readonly bool _optionalAccentAccepted;
     private GlassWindowRegion[] _regions = [];
@@ -34,21 +36,26 @@ internal sealed class GlassCompositionHost : IDisposable {
     private Matrix _appliedTransform;
     private bool _regionsDirty;
     private bool _disposed;
+    private bool _desktopInterrupted = true, _desktopRebuildQueued;
     private NativeRect _lastClientBounds;
 
     internal nint Handle { get; private set; }
 
     internal static bool IsSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
 
-    internal GlassCompositionHost(nint owner) {
+    internal GlassCompositionHost(nint owner, Action queueSync, Action requestDesktopRebuild) {
         _owner = owner;
+        _queueSync = queueSync;
+        _requestDesktopRebuild = requestDesktopRebuild;
         RegisterWindowClass();
         // TOOLWINDOW | TRANSPARENT | NOACTIVATE | NOREDIRECTIONBITMAP. This is decoration,
         // not a second application window: leave its accessible/title text empty as well.
         Handle = CreateWindowEx(0x082000A0, ClassName, string.Empty, 0x80000000,
             0, 0, 1, 1, 0, 0, GetModuleHandle(null), 0);
         if (Handle == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+        GlassWindowCloakWatch? watch = null;
         try {
+            watch = _cloakWatch = new GlassWindowCloakWatch(owner, OnOwnerCloakChanged);
             var yes = 1;
             int result = DwmSetWindowAttribute(Handle, 17, ref yes, sizeof(int)); // USE_HOSTBACKDROPBRUSH.
             if (result < 0) throw new COMException("Windows rejected the host-backdrop brush attribute.", result);
@@ -58,6 +65,7 @@ internal sealed class GlassCompositionHost : IDisposable {
             _optionalAccentAccepted = TryEnableHostBackdropAccent(Handle);
             _composition = new GlassDesktopComposition(Handle);
         } catch {
+            watch?.Dispose();
             DestroyWindow(Handle);
             Handle = 0;
             throw;
@@ -76,18 +84,20 @@ internal sealed class GlassCompositionHost : IDisposable {
 
     internal void SyncBounds(Func<bool> shouldBeVisible, Action<Size>? updateRegions = null, bool reserveLeftInset = false) {
         if (_disposed || Handle == 0) return;
-        if (!shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner)) {
+        if (!shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner) || !DesktopAllowsBackdrop()) {
             // Reconcile the actual native state even after a reentrant show/hide sequence.
-            ShowWindow(Handle, 0);
+            HideBackdrop();
             return;
         }
         var origin = new NativePoint();
-        if (!ClientToScreen(_owner, ref origin) || !GetClientRect(_owner, out var client)) return;
-        if (client.Right <= 0 || client.Bottom <= 0) { ShowWindow(Handle, 0); return; }
+        if (!ClientToScreen(_owner, ref origin) || !GetClientRect(_owner, out var client) || client.Right <= 0 || client.Bottom <= 0) {
+            HideBackdrop();
+            return;
+        }
         var clientPixels = new Size(client.Right, client.Bottom);
         updateRegions?.Invoke(clientPixels);
         Rect visible = VisiblePixelBounds(_regions, _transform, clientPixels);
-        if (visible.IsEmpty) { ShowWindow(Handle, 0); return; }
+        if (visible.IsEmpty) { HideBackdrop(); return; }
 
         // Keep the HWND fixed while the rail travels into the left inset. Resizing the HWND
         // on every frame can leave newly exposed pixels without host backdrop sampling.
@@ -125,11 +135,44 @@ internal sealed class GlassCompositionHost : IDisposable {
             if (!SetWindowPos(Handle, _owner, bounds.Left, bounds.Top, width, height, flags))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        if (!shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner)) {
-            ShowWindow(Handle, 0);
+        if (!shouldBeVisible() || !IsWindowVisible(_owner) || IsIconic(_owner) || !DesktopAllowsBackdrop()) {
+            HideBackdrop();
             return;
         }
         _lastClientBounds = bounds;
+    }
+
+    private void OnOwnerCloakChanged(bool cloaked) {
+        if (_disposed) return;
+        if (cloaked) {
+            _desktopInterrupted = true;
+            HideBackdrop();
+        } else {
+            _queueSync();
+        }
+    }
+
+    private bool DesktopAllowsBackdrop() {
+        if (!_cloakWatch.IsUncloaked) {
+            _desktopInterrupted = true;
+            return false;
+        }
+        if (!_desktopInterrupted) return true;
+        // When the user moves the launcher to another virtual desktop, its previous
+        // companion can still belong to the original desktop even after the owner returns.
+        if (!GlassWindowCloakWatch.IsWindowUncloaked(Handle)) {
+            if (!_desktopRebuildQueued) {
+                _desktopRebuildQueued = true;
+                _requestDesktopRebuild();
+            }
+            return false;
+        }
+        _desktopInterrupted = false;
+        return true;
+    }
+
+    private void HideBackdrop() {
+        if (Handle != 0 && IsWindowVisible(Handle)) ShowWindow(Handle, 0);
     }
 
     internal static Rect VisiblePixelBounds(IReadOnlyList<GlassWindowRegion> regions, Matrix toDevice, Size clientPixels) {
@@ -145,8 +188,9 @@ internal sealed class GlassCompositionHost : IDisposable {
         }
         bounds.Intersect(new Rect(clientPixels));
         if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) return Rect.Empty;
-        return new Rect(new Point(Math.Floor(bounds.Left), Math.Floor(bounds.Top)),
-            new Point(Math.Ceiling(bounds.Right), Math.Ceiling(bounds.Bottom)));
+        double left = GlassWindowRegion.FloorPixel(bounds.Left), top = GlassWindowRegion.FloorPixel(bounds.Top);
+        double right = GlassWindowRegion.CeilingPixel(bounds.Right), bottom = GlassWindowRegion.CeilingPixel(bounds.Bottom);
+        return right > left && bottom > top ? new Rect(left, top, right - left, bottom - top) : Rect.Empty;
     }
 
     private static unsafe bool TryEnableHostBackdropAccent(nint hwnd) {
@@ -165,9 +209,12 @@ internal sealed class GlassCompositionHost : IDisposable {
     public void Dispose() {
         if (_disposed) return;
         _disposed = true;
-        if (Handle != 0) ShowWindow(Handle, 0);
-        _composition.Dispose();
-        if (Handle != 0) { DestroyWindow(Handle); Handle = 0; }
+        _cloakWatch.Dispose();
+        HideBackdrop();
+        try { _composition.Dispose(); }
+        finally {
+            if (Handle != 0) { DestroyWindow(Handle); Handle = 0; }
+        }
     }
 
     private static void RegisterWindowClass() {

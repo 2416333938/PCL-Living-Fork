@@ -42,6 +42,7 @@ internal static class LaunchOptionsResetChecks
         var instance = new ModMinecraft.McInstance(versionRoot) { IsLoaded = true, Version = new McVersion("1.21.1") };
         const string range = "[17, 22)";
         Settings.Set("LaunchArgumentTitle", "Global fixture title");
+        Settings.Set("LaunchShowLog", true);
         Settings.Set("LaunchArgumentIndieV2", 0);
         Settings.Set("VersionArgumentTitle", "Instance fixture title", instance);
         Settings.Set("VersionArgumentIndieV2", true, instance);
@@ -64,8 +65,10 @@ internal static class LaunchOptionsResetChecks
                 !Settings.Get<bool>("VersionArgumentIndieV2", instance) && !Settings.HasSaved("VersionAdvanceAssets", instance) &&
                 !Settings.Get<bool>("VersionAdvanceAssetsV2", instance), "Resetting the instance page kept its launch options.");
             CheckJavaBinding("instance");
+            Native.Check(Settings.Get<bool>("LaunchShowLog"), "The instance reset changed the global log switch.");
 
             ResetGlobalLaunchOptions(main);
+            Native.Check(!Settings.Get<bool>("LaunchShowLog"), "The global launch page did not reset its log switch.");
             Native.Check(Settings.Get<string>("LaunchArgumentTitle") == "" && !Settings.HasSaved("LaunchArgumentTitle"),
                 "Resetting the global page kept its launch options.");
             Native.Check(Configs.JavaList.Get()!.SequenceEqual([first, chosen]) && Configs.JavaRemovedList.Get()!.SequenceEqual([removed]),

@@ -219,6 +219,7 @@ internal sealed class GlassLaunchOptionsPage : GlassWorkspacePage
                 "启动器可见性", "继续", "取消") != 1) visibility.SelectedItem = args.RemovedItems[0];
         };
         GlassSettingRows.Row(panel, "启动器可见性", "游戏运行期间启动器窗口如何处理。", visibility);
+        GlassSettingRows.Row(panel, "显示启动日志", "启动游戏时，在独立窗口中查看启动过程和 Minecraft 的实时输出。", GlassSettingRows.Switch("LaunchShowLog"));
         GlassSettingRows.Row(panel, "进程优先级", "游戏进程占用处理器的优先程度。",
             Choice("LaunchArgumentPriority", "高（优先保证游戏运行）", "中（平衡）", "低（优先保证其他程序运行）"));
         var size = Choice("LaunchArgumentWindowType", "全屏", "默认", "与启动器尺寸一致", "自定义尺寸", "最大化");

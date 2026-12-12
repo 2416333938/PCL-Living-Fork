@@ -114,7 +114,14 @@
             </local:MyCard>
             <local:MyCard x:Name="CardCommunity" Margin="0,0,0,15" Title="社区资源">
                 <StackPanel Margin="25,37,25,12">
-                    <local:MyCheckBox x:Name="CheckModDownloadDependencies" Text="下载 Mod 时检查并提示必需前置" local:SettingService.Key="ToolDownloadModDependencies" Margin="0,0,0,14" ToolTip="下载前显示缺失前置及兼容版本，确认后一起安装。关闭后仅下载选中的 Mod；启动前依赖检查使用独立设置。" />
+                    <local:MyCheckBox x:Name="CheckModDownloadCompatibility" Text="下载前检查 Mod 兼容性"
+                                      local:SettingService.Key="ToolDownloadModCompatibility" Margin="0,0,0,8"
+                                      ToolTip="将候选 Mod 与目标实例中已启用的 Mod 一起核对，并跳过冲突项。关闭后仍核对游戏版本和加载器。" />
+                    <local:MyCheckBox x:Name="CheckModDownloadDependencies" Text="下载 Mod 时检查必需前置" local:SettingService.Key="ToolDownloadModDependencies" Margin="0,0,0,8" ToolTip="下载前检查缺失的必需前置及兼容版本。关闭后仅下载选中的 Mod。启动前依赖检查使用独立设置。" />
+                    <local:MyCheckBox x:Name="CheckModDownloadDependenciesSkipConfirmation" Text="自动下载必需前置"
+                                      local:SettingService.Key="ToolDownloadModDependenciesSkipConfirmation" Margin="0,0,0,14"
+                                      IsEnabled="{Binding Checked, ElementName=CheckModDownloadDependencies}"
+                                      ToolTip="匹配到兼容前置后直接下载并安装。无法确认兼容性时仍会提示。" />
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" SharedSizeGroup="Name" />

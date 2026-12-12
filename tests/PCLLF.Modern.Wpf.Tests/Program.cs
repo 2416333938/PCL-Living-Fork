@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Windows;
@@ -10,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MeloongCore;
 using PCLCS;
+using PCLLF.Wpf.Glass;
 
 namespace PCLLF.Modern.Wpf.Tests;
 
@@ -65,6 +67,10 @@ internal static class Program {
         try {
             application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             CheckAssemblyGraph();
+            CheckWin10AccentPlatform();
+            BackdropCloakChecks.Run();
+            WallpaperBlurChecks.Run();
+            PopupBackdropChecks.Run();
             CheckEmbeddedResources(repositoryRoot);
             PclScreenshotControllerChecks.Run();
             Console.WriteLine("PASS shared thumbnail controller acceptance: actual WPF dispatch, concurrency, revision, viewport, unload and decoder fault behavior.");
@@ -110,6 +116,18 @@ internal static class Program {
         Require(core.GetReferencedAssemblies().Any(name => name.Name == shared.GetName().Name), "Modern PCLCS does not reference its actual LF Shared dependency.");
         Require(!shared.GetReferencedAssemblies().Any(IsLegacyWpf), "LF Shared unexpectedly references the historical WPF assembly.");
         Console.WriteLine("PASS assembly graph: WPF adapters -> PCLCS Core -> Shared; Core has no desktop/UI dependency.");
+    }
+
+    private static void CheckWin10AccentPlatform() {
+        Require(!GlassWin10AccentHost.SupportsPlatform(Architecture.X64, new Version(10, 0, 19044, 6456)),
+            "Windows 10 21H2 must use the fallback instead of creating Accent companion windows.");
+        Require(GlassWin10AccentHost.SupportsPlatform(Architecture.X64, new Version(10, 0, 19043)) &&
+                GlassWin10AccentHost.SupportsPlatform(Architecture.X64, new Version(10, 0, 19045)),
+            "Adjacent Windows 10 builds must retain their Accent eligibility.");
+        Require(!GlassWin10AccentHost.SupportsPlatform(Architecture.X64, new Version(10, 0, 22000)) &&
+                !GlassWin10AccentHost.SupportsPlatform(Architecture.Arm64, new Version(10, 0, 19045)),
+            "The Win10 Accent backend must remain unavailable on Windows 11 and ARM64.");
+        Console.WriteLine("PASS Windows 10 21H2 Accent fallback routing.");
     }
 
     private static void CheckEmbeddedResources(string repositoryRoot) {

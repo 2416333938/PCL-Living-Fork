@@ -164,7 +164,9 @@ public static global::System.String FilePathKey(global::System.String fullPath)
         }
         private static global::System.Collections.Generic.List<TMod> ActiveMods(TReport Report)
         {
-            return Report.Mods.Where(Item => ((((Item.Enabled) && (!(Item.IsMetadataOnly))) && (!(Item.IncompatibleLoader))) && (SideApplies(Item.Side, Report.Context)))).ToList();
+            var active = Report.Mods.Where(item => item.Enabled && !item.IsMetadataOnly && !item.IncompatibleLoader &&
+                !item.JarJarSuppressed && SideApplies(item.Side, Report.Context)).ToList();
+            return UsesFabricResolver(Report.Context) ? FilterFabricActiveMods(active) : active;
         }
         // Bridge platform identity to a loader ID only through an exactly matched local file.
         // The solved loader edges then decide whether a selected nested/standalone provider satisfies it.
@@ -175,7 +177,9 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             Ids.UnionWith(Requirement.VerifiedLoaderIds);
             if (((Ids.Count) == (0)))
                 return new global::System.Collections.Generic.List<TMod>();
-            var providers = ProviderMap(ActiveMods(Report).Concat(Report.Builtins));
+            var active = ActiveMods(Report);
+            var providers = ProviderMap((UsesFabricResolver(Report.Context) ? active.Where(item => !item.IsCandidate) : active)
+                .Concat(Report.Builtins));
             IEnumerable<TMod> SelectedProviders(TDependency dependency) {
                 if (dependency.IsUnknown || dependency.KindValue is ModDependencyKind.Conflict or ModDependencyKind.Incompatible)
                     return Enumerable.Empty<TMod>();
@@ -224,12 +228,20 @@ public static global::System.String FilePathKey(global::System.String fullPath)
         }
 
         public static ModDependencyFileProviderKind FileProviderRelation(TReport report, TEdge edge, global::System.String fullPath)
+            => ClassifyFileProvider(report, edge, fullPath, null);
+
+        public static ModDependencyFileProviderKind GraphFileProviderRelation(TReport report, TEdge edge, string fullPath,
+            IReadOnlyDictionary<TEdge, List<TMod>> alternatives)
+            => ClassifyFileProvider(report, edge, fullPath, alternatives.GetValueOrDefault(edge));
+
+        private static ModDependencyFileProviderKind ClassifyFileProvider(TReport report, TEdge edge, string fullPath, List<TMod> alternatives)
         {
             if ((((!(edge.Evaluated)) || (edge.ConditionBypassed)) || (SameFilePath(edge.Owner.RootPath, fullPath))))
                 return ModDependencyFileProviderKind.None;
-            var Providers = edge.Providers.Where(Item => !(Item.IsBuiltin)).ToList();
+            var Providers = (alternatives ?? edge.Providers).Where(Item => !(Item.IsBuiltin)).ToList();
             if (((!(Providers.Any(Item => SameFilePath(Item.RootPath, fullPath)))) || (FileSatisfiesDependency(report, edge.Owner.RootPath, edge.Requirement))))
                 return ModDependencyFileProviderKind.None;
+            if (alternatives is not null) return ModDependencyFileProviderKind.Possible;
             if (Providers.All(Item => SameFilePath(Item.RootPath, fullPath)))
                 return ModDependencyFileProviderKind.Required;
             var WithoutFile = ActiveMods(report).Where(Item => !(SameFilePath(Item.RootPath, fullPath))).Concat((global::System.Collections.Generic.IEnumerable<TMod>)report.Builtins);
@@ -240,7 +252,8 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             return ModDependencyFileProviderKind.Possible;
         }
 
-        private static global::System.Collections.Generic.Dictionary<global::System.String, global::System.Collections.Generic.List<TMod>> ProviderMap(global::System.Collections.Generic.IEnumerable<TMod> Mods)
+        private static global::System.Collections.Generic.Dictionary<global::System.String, global::System.Collections.Generic.List<TMod>> ProviderMap(
+            global::System.Collections.Generic.IEnumerable<TMod> Mods, bool preferStandalone = true)
         {
             var Result = new global::System.Collections.Generic.Dictionary<global::System.String, global::System.Collections.Generic.List<TMod>>(global::System.StringComparer.Ordinal);
             foreach (var Item in Mods)
@@ -252,7 +265,8 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                     Result[Id].Add(Item);
                 }
             }
-            // A top-level Fabric/Quilt mod fixes that ID's version; an embedded copy is only a selectable fallback.
+            // Fabric's solver can choose an embedded version over a standalone alternative.
+            if (!preferStandalone) return Result;
             foreach (var Id in Result.Keys.ToArray())
             {
                 var Direct = Result[Id].Where(Item => !(Item.IsNested)).ToList();
@@ -269,7 +283,13 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             public global::System.Collections.Generic.List<TMod> Providers = new global::System.Collections.Generic.List<TMod>();
         }
         private static ModDependencyMatchState MatchProviderVersion(TMod provider, TDependency dependency, TContext context) {
-            var state = MatchVersions(Identities(provider)[dependency.Id], dependency.Versions, dependency.Syntax);
+            string actual = Identities(provider)[dependency.Id];
+            // Both modern FML runtimes accept their no-manifest version marker for any valid range.
+            if (actual == FmlNoManifestVersion && provider.Format is ("Forge" or "NeoForge") && dependency.Syntax == "maven" &&
+                dependency.Versions is JValue { Value: string range } && IsMavenRangeValid(range))
+                return ModDependencyMatchState.Satisfied;
+            var state = MatchVersions(actual, dependency.Versions, dependency.Syntax,
+                fabricLoaderVersion: context.LoaderVersions.GetValueOrDefault("fabricloader"));
             if (state != ModDependencyMatchState.Unsatisfied || !provider.IsBuiltin || dependency.Syntax != "maven" ||
                 !context.LoaderKnown || !context.LoaderVersions.ContainsKey("neoforge"))
                 return state;
@@ -284,7 +304,8 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             };
             return fallback is null ? state : Combine(new[] { state, MatchVersions(fallback, dependency.Versions, dependency.Syntax) }, false);
         }
-        private static Resolution Resolve(TDependency Requirement, global::System.Collections.Generic.Dictionary<global::System.String, global::System.Collections.Generic.List<TMod>> Providers, TContext Context, global::System.Int32 Depth = 0)
+        private static Resolution Resolve(TDependency Requirement, global::System.Collections.Generic.Dictionary<global::System.String, global::System.Collections.Generic.List<TMod>> Providers,
+            TContext Context, global::System.Int32 Depth = 0, IReadOnlySet<TMod> unresolvedAlternatives = null)
         {
             if ((((Depth) > (32)) || (Requirement.IsUnknown)))
                 return new Resolution() { State = ModDependencyMatchState.Unknown };
@@ -293,7 +314,7 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             var Result = new Resolution();
             if (((Requirement.Children.Count) > (0)))
             {
-                var Children = Requirement.Children.Select(Child => Resolve(Child, Providers, Context, (Depth) + (1))).ToList();
+                var Children = Requirement.Children.Select(Child => Resolve(Child, Providers, Context, Depth + 1, unresolvedAlternatives)).ToList();
                 Result.State = Combine(Children.Select(Child => Child.State), Requirement.Join == "all");
                 Result.Missing = Children.All(Child => Child.Missing);
                 Result.Providers = Children.SelectMany(Child => Child.Providers).Distinct().ToList();
@@ -309,12 +330,17 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                 else
                 {
                     Result.Providers = Candidates.ToList();
-                    Result.State = Combine(Candidates.Select(Item => (Item.IsRuntimeCandidate) ? (ModDependencyMatchState.Unknown) : MatchProviderVersion(Item, Requirement, Context)), false);
+                    Result.State = Combine(Candidates.Select(Item => {
+                        if (Item.IsRuntimeCandidate || Item.JarJarAmbiguous) return ModDependencyMatchState.Unknown;
+                        var state = MatchProviderVersion(Item, Requirement, Context);
+                        return state == ModDependencyMatchState.Satisfied && unresolvedAlternatives?.Contains(Item) == true
+                            ? ModDependencyMatchState.Unknown : state;
+                    }), false);
                 }
             }
             if (Requirement.Unless is not null)
             {
-                var UnlessResult = Resolve(Requirement.Unless, Providers, Context, (Depth) + (1));
+                var UnlessResult = Resolve(Requirement.Unless, Providers, Context, Depth + 1, unresolvedAlternatives);
                 global::System.Boolean Negative = ((Requirement.KindValue == ModDependencyKind.Incompatible) || (Requirement.KindValue == ModDependencyKind.Conflict));
                 if ((UnlessResult.State == ModDependencyMatchState.Satisfied))
                 {
@@ -347,43 +373,53 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                     Message = ((((((((((((("文件：" + global::System.IO.Path.GetFileName(Item.RootPath)) + global::Microsoft.VisualBasic.Constants.vbCrLf) + "适用：") + Item.Format) + "；当前：") + Expected) + global::Microsoft.VisualBasic.Constants.vbCrLf) + ((global::System.String.IsNullOrEmpty(Item.LoaderMismatchDetail)) ? ("") : (Item.LoaderMismatchDetail + global::Microsoft.VisualBasic.Constants.vbCrLf))) + "处理：在 Mod 管理中禁用或移出此文件，换用支持 Minecraft ") + report.Context.MinecraftVersion) + " 与 ") + Expected) + " 的版本；若要使用此模组，请另选匹配加载器的游戏实例。")
                 });
             }
+            ApplyJarJarSelection(report, token);
             var Active = ActiveMods(report);
-            var Map = ProviderMap(Active.Concat((global::System.Collections.Generic.IEnumerable<TMod>)report.Builtins));
+            var effective = EffectiveFabricDependencies(report, Active);
+            IReadOnlyList<TDependency> GetDependencies(TMod item) =>
+                effective.TryGetValue(item, out var dependencies) ? dependencies : item.Dependencies;
+            var fabric = SelectFabricMods(report, Active, effective, token);
+            bool usesFabricResolver = UsesFabricResolver(report.Context);
+            var Map = ProviderMap(Active.Where(fabric.Includes).Concat(report.Builtins), preferStandalone: !usesFabricResolver);
+            Resolution ResolveEdge(TDependency requirement) => Resolve(requirement, Map, report.Context,
+                unresolvedAlternatives: fabric.UnresolvedAlternatives);
             foreach (var Group in Active.Where(Item => ((!(Item.IsNested)) && (!(Item.IsRuntimeCandidate)))).GroupBy(Item => Item.Id, global::System.StringComparer.Ordinal).Where(Items => ((Items.Count()) > (1))))
                 report.Issues.Add(new TIssue()
                 {
                     KindValue = ModDependencyIssueKind.DuplicateId,
                     Owner = Group.First(),
                     RelatedMods = Group.ToList(),
-                    IsError = true,
+                    IsError = !usesFabricResolver,
                     Message = ((("重复模组 ID " + Group.Key) + "：") + global::System.String.Join("、", Group.Select(Item => global::System.IO.Path.GetFileName(Item.RootPath))))
                 });
-            var RequiredKeys = new global::System.Collections.Generic.HashSet<global::System.String>(Active.Where(Item => ((!(Item.IsNested)) && (!(Item.IsRuntimeCandidate)))).Select(Item => Item.Key), global::System.StringComparer.Ordinal);
+            var RequiredKeys = Active.Where(item => !item.IsRuntimeCandidate && fabric.Requires(item))
+                .Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
             // An embedded candidate is checked as required only when a required chain uniquely selects it.
-            global::System.Boolean Changed = true;
+            global::System.Boolean Changed = Active.Any(item => !fabric.Resolved.Contains(item));
             while (Changed)
             {
                 Changed = false;
                 foreach (var Item in Active.Where(Entry => RequiredKeys.Contains(Entry.Key)))
                 {
                     token.ThrowIfCancellationRequested();
-                    foreach (var Requirement in Item.Dependencies.Where(Entry => ((Entry.KindValue == ModDependencyKind.Required) && (SideApplies(Entry.Side, report.Context)))))
+                    foreach (var Requirement in GetDependencies(Item).Where(Entry => ((Entry.KindValue == ModDependencyKind.Required) && (SideApplies(Entry.Side, report.Context)))))
                     {
-                        var Value = Resolve(Requirement, Map, report.Context);
-                        var Candidates = Value.Providers.Where(Entry => Entry.IsNested).ToList();
+                        var Value = ResolveEdge(Requirement);
+                        var Candidates = Value.Providers.Where(Entry => Entry.IsNested && !Entry.JarJarAmbiguous &&
+                            !fabric.Resolved.Contains(Entry) && !fabric.UnresolvedAlternatives.Contains(Entry)).ToList();
                         if (((((Value.Providers.Count) == (1)) && ((Candidates.Count) == (1))) && (RequiredKeys.Add(Candidates[0].Key))))
                             Changed = true;
                     }
                 }
             }
             foreach (var Item in Active)
-                Item.IsCandidate = ((Item.IsRuntimeCandidate) || ((((Item.IsNested) && (!(RequiredKeys.Contains(Item.Key)))))));
+                Item.IsCandidate = Item.IsRuntimeCandidate || !RequiredKeys.Contains(Item.Key);
             foreach (var Item in Active)
             {
                 token.ThrowIfCancellationRequested();
-                foreach (var Requirement in Item.Dependencies)
+                foreach (var Requirement in GetDependencies(Item))
                 {
-                    var Value = Resolve(Requirement, Map, report.Context);
+                    var Value = ResolveEdge(Requirement);
                     var Edge = new TEdge()
                     {
                         Owner = Item,
@@ -391,7 +427,7 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                         StateValue = Value.State,
                         Providers = Value.Providers,
                         Evaluated = ((RequiredKeys.Contains(Item.Key)) && (SideApplies(Requirement.Side, report.Context))) && !(report.Context.IgnoreJavaRequirements && Requirement.Id == "java"),
-                        ConditionBypassed = (Requirement.Unless is not null && (Resolve(Requirement.Unless, Map, report.Context).State == ModDependencyMatchState.Satisfied))
+                        ConditionBypassed = (Requirement.Unless is not null && ResolveEdge(Requirement.Unless).State == ModDependencyMatchState.Satisfied)
                     };
                     report.Edges.Add(Edge);
                     foreach (var Provider in Value.Providers)
@@ -404,8 +440,10 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                         AddIssue(report, Edge, Value);
                 }
             }
+            ApplyFmlLoadOrdering(report, Active, token);
             if (Active.Any(Item => ((Item.IsCandidate) && (Item.IsNested))))
                 report.Notices.Add("内嵌模组的候选版本由加载器选择；未把未选中的候选自身依赖判为启动错误。");
+            ReportFabricSelection(report, fabric);
         }
         private static void AddIssue(TReport Report, TEdge Edge, Resolution Value)
         {
@@ -434,7 +472,9 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                             return;
                         Kind = ModDependencyIssueKind.Incompatible;
                         IsError = ((Requirement.KindValue == ModDependencyKind.Incompatible) && (Value.Providers.All(Item => !(Item.IsCandidate))));
-                        Detail = (((((Value.Providers.Any(Item => Item.IsCandidate)) ? ("内嵌候选可能不兼容：") : ("已声明不兼容：")) + Edge.Owner.Display) + " 与 ") + Requirement.Display);
+                        string prefix = Requirement.KindValue == ModDependencyKind.Conflict ? "加载器警告：" :
+                            Value.Providers.Any(item => item.IsCandidate) ? "内嵌候选可能不兼容：" : "已声明不兼容：";
+                        Detail = prefix + Edge.Owner.Display + (Requirement.KindValue == ModDependencyKind.Conflict ? " 不建议搭配 " : " 与 ") + Requirement.Display;
                         break;
                     }
                 case ModDependencyKind.Recommended:
@@ -467,7 +507,8 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                 throw new global::System.ArgumentNullException(nameof(report));
             var Removed = new global::System.Collections.Generic.HashSet<global::System.String>(removedPaths.Select(Name => FilePathKey(Name)), global::System.StringComparer.OrdinalIgnoreCase);
             var Active = ActiveMods(report);
-            var Original = ProviderMap(Active.Concat((global::System.Collections.Generic.IEnumerable<TMod>)report.Builtins));
+            var effective = report.Edges.Where(edge => edge.Evaluated && !edge.ConditionBypassed &&
+                edge.Requirement.KindValue == ModDependencyKind.Required).ToLookup(edge => edge.Owner);
             var Unavailable = new global::System.Collections.Generic.HashSet<global::System.String>(Active.Where(Item => Removed.Contains(FilePathKey(Item.RootPath))).Select(Item => Item.Key), global::System.StringComparer.Ordinal);
             var Result = new global::System.Collections.Generic.List<TImpact>();
             global::System.Boolean Changed = true;
@@ -475,17 +516,22 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             while (Changed)
             {
                 Changed = false;
-                var Map = ProviderMap(Active.Where(Item => !(Unavailable.Contains(Item.Key))).Concat((global::System.Collections.Generic.IEnumerable<TMod>)report.Builtins));
+                var Map = ProviderMap(Active.Where(Item => !(Unavailable.Contains(Item.Key))).Concat(report.Builtins),
+                    preferStandalone: !UsesFabricResolver(report.Context));
                 var Additions = new global::System.Collections.Generic.List<TImpact>();
                 foreach (var Item in Active.Where(Entry => (((!(Removed.Contains(FilePathKey(Entry.RootPath)))) && (!(Unavailable.Contains(Entry.Key)))) && (!(Entry.IsCandidate)))))
                 {
                     var Failed = new global::System.Collections.Generic.List<TDependency>();
-                    foreach (var Requirement in Item.Dependencies.Where(Entry => ((Entry.KindValue == ModDependencyKind.Required) && (SideApplies(Entry.Side, report.Context)))))
+                    bool definite = !report.MetadataIncomplete;
+                    foreach (var edge in effective[Item])
                     {
-                        if ((Resolve(Requirement, Original, report.Context).State == ModDependencyMatchState.Unsatisfied))
+                        if (edge.StateValue == ModDependencyMatchState.Unsatisfied)
                             continue;
-                        if ((Resolve(Requirement, Map, report.Context).State == ModDependencyMatchState.Unsatisfied))
+                        var Requirement = edge.Requirement;
+                        if (Resolve(Requirement, Map, report.Context).State == ModDependencyMatchState.Unsatisfied) {
                             Failed.Add(Requirement);
+                            definite &= edge.StateValue == ModDependencyMatchState.Satisfied;
+                        }
                     }
                     if (((Failed.Count) == (0)))
                         continue;
@@ -494,7 +540,7 @@ public static global::System.String FilePathKey(global::System.String fullPath)
                         Mod = Item,
                         Requirements = Failed,
                         IsDirect = ((Round) == (0)),
-                        IsDefinite = ((!(report.MetadataIncomplete)) && (Failed.All(Requirement => (Resolve(Requirement, Original, report.Context).State == ModDependencyMatchState.Satisfied)))),
+                        IsDefinite = definite,
                         Reason = ((((Round) == (0)) ? ("将失去必需依赖：") : ("间接受影响，必需依赖将无法加载：")) + global::System.String.Join("；", Failed.Select(Requirement => Requirement.Display)))
                     });
                 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 
 namespace SchematicKit;
@@ -12,7 +13,7 @@ public sealed class SchematicBlockCount(string blockId, string name, int count, 
     public string Name { get; } = name;
     public int Count { get; } = count;
     internal BlockModel? Model { get; init; }
-    public BitmapSource Icon => _icon ??= atlas.GetBlockStatisticsIcon(blockId, Model);
+    public BitmapSource Icon => _icon ??= atlas.GetBlockStatisticsIcon(BlockId, Model);
     /// <summary>该方块没有可用资源，3D 预览里不显示它。</summary>
     public bool IsMissing { get; } = atlas.IsMissing(blockId);
     /// <summary>缺资源是因为实例没装它的模组（而不是模组本身没给它模型，如伪装方块）。</summary>
@@ -30,12 +31,18 @@ public sealed class SchematicSession(SchematicData data, SchematicMetadata metad
     public TextureAtlas? Textures { get; } = textures;
     public string Info { get; } = info;
     public IReadOnlyList<SchematicBlockCount> BlockCounts { get; } = blockCounts;
+
+    /// <summary>查看器完成独立空间索引后，释放解析时的逐块坐标，保留尺寸、详情和方块统计。</summary>
+    public void ReleaseBlockPositions() => Data.ReleaseBlockPositions();
+
     public void Dispose() => Textures?.Dispose();
 }
 
 /// <summary>Read a selected local file once and prepare the data shared by metadata and 3D preview.</summary>
 public static class SchematicService
 {
+    internal const int LargeProjectionBlockThreshold = 120_000;
+
     public static Task<SchematicSession> LoadAsync(string path, string? jarPath, CancellationToken token = default) =>
         LoadAsync(path, jarPath, null, token);
 
@@ -43,20 +50,36 @@ public static class SchematicService
         Task.Run(() => {
             SchematicFormat format = SchematicFormats.GetFormat(path);
             if (format == SchematicFormat.Unknown) throw new InvalidDataException("不支持的投影文件格式。");
-            var root = SchematicNbt.Read(path, token);
+            var root = SchematicNbt.Read(path, format, token);
             var metadata = SchematicMetadata.Read(root, format);
             var data = SchematicParser.Read(root, format, token);
             TextureAtlas? textures = null;
             try {
-                if (SchematicViewer3D.CanRender(data))
-                    textures = TextureAtlas.Build(data.Blocks.Select(block => block.Name).Distinct(), jarPath, modsDirectory, token);
-                SchematicBlockCount[] counts = textures is null ? [] : data.Blocks.GroupBy(block => block.Name, StringComparer.Ordinal)
-                    .OrderByDescending(group => group.Count()).Select(group => {
+                SchematicBlockCount[] counts = [];
+                if (!data.IsEmpty && data.Error is null)
+                {
+                    var blockTypes = new Dictionary<string, (int Count, string? Properties)>(StringComparer.Ordinal);
+                    foreach (var block in data.Blocks)
+                    {
                         token.ThrowIfCancellationRequested();
-                        return new SchematicBlockCount(group.Key, textures.GetBlockName(group.Key, jarPath), group.Count(), textures) {
-                            Model = textures.Models.Get(group.Key, group.First().Properties)
+                        ref var type = ref CollectionsMarshal.GetValueRefOrAddDefault(blockTypes, block.Name, out var exists);
+                        if (!exists) type.Properties = block.Properties;
+                        type.Count++;
+                    }
+
+                    var sortedTypes = blockTypes.OrderByDescending(entry => entry.Value.Count).ToArray();
+                    textures = TextureAtlas.Build(blockTypes.Keys, jarPath, modsDirectory, token);
+                    counts = new SchematicBlockCount[sortedTypes.Length];
+                    var countIndex = 0;
+                    foreach (var (id, type) in sortedTypes)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        counts[countIndex++] = new SchematicBlockCount(id, textures.GetBlockName(id, jarPath), type.Count, textures)
+                        {
+                            Model = textures.Models.Get(id, type.Properties)
                         };
-                    }).ToArray();
+                    }
+                }
                 token.ThrowIfCancellationRequested();
                 return new SchematicSession(data, metadata, textures, BuildInfo(path, data, metadata), counts);
             } catch {

@@ -172,10 +172,10 @@ public sealed class GlassWindowRegionClip : IDisposable {
                 Rect bounds = region.Bounds;
                 double radius = Math.Min(region.CornerRadius, Math.Min(bounds.Width, bounds.Height) / 2);
                 return new PixelRegion(
-                    checked((int)Math.Floor(bounds.Left * transform.M11) + offsetX),
-                    checked((int)Math.Floor(bounds.Top * transform.M22) + offsetY),
-                    checked((int)Math.Ceiling(bounds.Right * transform.M11) + offsetX + 1),
-                    checked((int)Math.Ceiling(bounds.Bottom * transform.M22) + offsetY + 1),
+                    checked((int)GlassWindowRegion.FloorPixel(bounds.Left * transform.M11) + offsetX),
+                    checked((int)GlassWindowRegion.FloorPixel(bounds.Top * transform.M22) + offsetY),
+                    checked((int)GlassWindowRegion.CeilingPixel(bounds.Right * transform.M11) + offsetX + 1),
+                    checked((int)GlassWindowRegion.CeilingPixel(bounds.Bottom * transform.M22) + offsetY + 1),
                     checked((int)Math.Round(radius * transform.M11 * 2)),
                     checked((int)Math.Round(radius * transform.M22 * 2)));
             }).ToArray();

@@ -57,6 +57,7 @@ internal sealed class GlassSkinLibrary : IDisposable
     private Border _emptyCard = null!;
     private readonly Dictionary<string, (uint[] Pixels, BitmapSource Texture, SkinModel Model)> _skins = new();
     private readonly Dictionary<string, BitmapSource> _capes = new();
+    private (string Source, uint[] Pixels, SkinModel Model)? _wornSkin;
     private SkinTextureKind _kind = SkinTextureKind.Skin;
     private string? _selectedSkin, _selectedCape;
     private IReadOnlyList<SkinLibraryEntry> _entries = Array.Empty<SkinLibraryEntry>();
@@ -212,6 +213,7 @@ internal sealed class GlassSkinLibrary : IDisposable
         string key = _account.Target is { } t ? t.Provider + "|" + t.Name + "|" + t.ProfileId : "";
         if (key == _accountKey) return;
         _accountKey = key;
+        _wornSkin = null;
         _microsoftCapes = null; _capesRequested = false;
         _work?.Cancel();
         if (updateContent)
@@ -242,7 +244,12 @@ internal sealed class GlassSkinLibrary : IDisposable
         _tabs.Children.Clear();
         foreach ((string label, SkinTextureKind kind) in new[] { ("皮肤", SkinTextureKind.Skin), ("披风", SkinTextureKind.Cape) })
         {
-            var tab = Pill(label, _kind == kind ? PillKind.Primary : PillKind.Plain, () => { if (_kind != kind) { _kind = kind; Reload(); } });
+            var tab = Pill(label, _kind == kind ? PillKind.Primary : PillKind.Plain, () => {
+                if (_kind == kind) return;
+                _kind = kind;
+                _viewer.TurnTo(kind == SkinTextureKind.Cape ? 156 : -24);
+                Reload();
+            });
             tab.Margin = new Thickness(0, 0, 6, 0);
             _tabs.Children.Add(tab);
         }
@@ -312,16 +319,16 @@ internal sealed class GlassSkinLibrary : IDisposable
     {
         try
         {
-            BitmapSource image = await Task.Run(() =>
+            var (image, cape) = await Task.Run<(BitmapSource Image, BitmapSource? Cape)>(() =>
             {
                 SkinLibraryPreview preview = _library.LoadPreview(entry.Id, entry.Kind);
-                if (entry.Kind == SkinTextureKind.Cape) return GlassSkinTexture.CapeFront(preview.Texture);
+                if (entry.Kind == SkinTextureKind.Cape) return (GlassSkinTexture.CapeFront(preview.Texture), preview.Texture);
                 uint[] pixels = GlassSkinTexture.Normalise(preview.Texture);
                 lock (_skins) _skins[entry.Id] = (pixels, preview.Texture, preview.Model);
-                return GlassSkinTexture.FrontViewLayered(pixels, preview.Model);
+                return (GlassSkinTexture.FrontViewLayered(pixels, preview.Model), null);
             }, token);
             if (token.IsCancellationRequested) return;
-            if (entry.Kind == SkinTextureKind.Cape) _capes[entry.Id] = (await Task.Run(() => _library.LoadPreview(entry.Id, entry.Kind).Texture, token));
+            if (cape is not null) _capes[entry.Id] = cape;
             picture.Source = image;
             if (entry.Id == _selectedSkin || entry.Id == _selectedCape) RefreshViewer();
         }
@@ -600,7 +607,27 @@ internal sealed class GlassSkinLibrary : IDisposable
                 return;
             }
         }
+        if (_kind == SkinTextureKind.Cape && ReadWornSkin() is { } worn)
+        {
+            _viewer.Show(worn.Pixels, worn.Model, ViewerCape());
+            return;
+        }
         _viewer.Show(null, SkinModel.Classic, null);
+    }
+
+    private (string Source, uint[] Pixels, SkinModel Model)? ReadWornSkin()
+    {
+        try
+        {
+            string source = _library.WornSkinSource(_account.Target);
+            if (_wornSkin?.Source != source)
+            {
+                var (pixels, model) = _library.ReadWornSkin(_account.Target, source);
+                _wornSkin = (source, pixels, model);
+            }
+            return _wornSkin;
+        }
+        catch (Exception error) { Logger.Info(error, "读取披风预览所用皮肤失败"); return null; }
     }
 
     // The cape shown on the model: the one picked in the cape tab, else the cape the account currently wears.

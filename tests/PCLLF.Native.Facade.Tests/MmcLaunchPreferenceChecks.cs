@@ -35,6 +35,9 @@ internal static class MmcLaunchPreferenceChecks {
         Native.Check(package.RuntimeSettings.UserJvmTokens.SequenceEqual(new[] { "-Dhello=a b", "", "-Dduplicate=one", "-Dduplicate=two" }), "Package JVM tokens were joined, deduplicated or lost an explicit empty token.");
         Native.Check(imported.BoundPlan!.CompiledProfile.JvmArguments.Any(value => value.Value == "-Drequired=kept"), "Required component JVM args are missing from the separate Core plan.");
         Native.Check(package.JavaPreference.Mode == MmcLaunchPreferenceMode.UsePackage && !package.JavaPreference.Force && package.JavaPreference.Path == cfg.Values["JavaPath"], "Package JavaPath became a forced Java or changed after Core decoding.");
+        var automaticConfig = cfg with { Values = cfg.Values.SetItem("AutomaticJava", "true") };
+        Native.Check(MmcLaunchPreferences.CaptureJavaPreference(instance, automaticConfig) is { Force: false, Path: null },
+            "Prism automatic Java selection inherited an obsolete machine-specific path.");
         Native.Check(package.RuntimeSettings.MinimumMemoryMiB == 512 && package.RuntimeSettings.MaximumMemoryMiB == 4096 && package.RuntimeSettings.ResolutionWidth == 1280 && package.RuntimeSettings.ResolutionHeight == 720 && package.MaximizeWindow && !package.RuntimeSettings.Fullscreen, "Package memory/window semantics changed.");
         Settings.Set("VersionAdvanceJvm", "-Dbackground=ignored", instance);
         Native.Check(MmcLaunchPreferences.Capture(instance, cfg, session).RuntimeSettings.UserJvmTokens.SequenceEqual(package.RuntimeSettings.UserJvmTokens), "Non-user Settings.Set changed a package mode.");

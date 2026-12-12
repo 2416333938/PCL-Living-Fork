@@ -13,6 +13,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using System.Windows.Media.Imaging;
 using PCL;
 using PCLCS;
@@ -39,6 +40,7 @@ internal static class SkinLibraryChecks {
         var preview = (SkinLibraryPreview)Native.Call(typeof(SkinLibraryApplicationService), "Preview", null, store.ReadTexture(first.Id), SkinTextureKind.Skin)!;
         Native.Check(preview.Texture.IsFrozen && preview.Avatar is { IsFrozen: true } && preview.Model == SkinModel.Slim, "WPF preview did not reuse the head renderer and model.");
         CheckOfflineRolePicker(store, first.Id, duplicate.Id);
+        CheckHighResolutionCapeSelection(store, first.Id);
 
         store.SetOfflineTexture("Explorer", SkinTextureKind.Skin, first.Id);
         store.SetOfflineTexture("Explorer", SkinTextureKind.Cape, capeEntry.Id);
@@ -54,6 +56,80 @@ internal static class SkinLibraryChecks {
             "Deleting a skin disturbed unrelated assignments.");
         Task.Run(() => CheckWorkerAsync(appearance, skin, cape)).GetAwaiter().GetResult();
         CheckMicrosoftCapeRefresh();
+    }
+
+    private static void CheckHighResolutionCapeSelection(SkinLibraryStore store, string skinId) {
+        const int width = 1280, height = 640;
+        const byte red = 173;
+        var entry = store.ImportTexture("High-resolution cape", Png(width, height, red), SkinTextureKind.Cape);
+        Type type = Native.Type("PCL.GlassSkinLibrary");
+        var service = (SkinLibraryApplicationService)Activator.CreateInstance(typeof(SkinLibraryApplicationService), Native.Flags, null, [store], null)!;
+        using var library = (IDisposable)Activator.CreateInstance(type, Native.Flags, null,
+            [(Func<bool>)(() => false), (Action)(() => { }), null, service], null)!;
+        var skin = service.LoadPreview(skinId);
+        var skinPixels = (uint[])Native.Static("PCL.GlassSkinTexture", "Normalise", skin.Texture)!;
+        var skinCache = (Dictionary<string, (uint[], BitmapSource, SkinModel)>)Native.Get(library, "_skins")!;
+        skinCache[skinId] = (skinPixels, skin.Texture, skin.Model);
+        Native.Set(library, "_selectedSkin", skinId);
+        Native.Set(library, "_kind", SkinTextureKind.Cape);
+        Native.Set(library, "_entries", new[] { entry });
+        var capeCache = (Dictionary<string, BitmapSource>)Native.Get(library, "_capes")!;
+        // Match the library's background decode, including a PNG decoder owned by a different thread.
+        capeCache[entry.Id] = Task.Run(() => service.LoadPreview(entry.Id, SkinTextureKind.Cape).Texture).GetAwaiter().GetResult();
+
+        var settings = Native.Field(typeof(Settings), "Backend").GetValue(null)!;
+        var settingsHost = Native.Get(settings, "host")!;
+        var readRegistry = (Func<string, string, string?, string?>)Native.Get(settingsHost, "ReadRegistry")!;
+        var caches = new[] { "LoginType", "LoginLegacyName" }.Select(key => (System.Collections.IDictionary)Native.Get(Native.Entries[key]!, "ValueCache")!).ToArray();
+        var priorValues = caches.Select(cache => cache[""]).ToArray();
+        try {
+            Native.Set(settingsHost, "ReadRegistry", new Func<string, string, string?, string?>((folder, key, fallback) => key switch {
+                LfRegistryStorage.LoginTypeName => ((int)ModLaunch.McLoginType.Legacy).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "LoginLegacyName" => null,
+                _ => readRegistry(folder, key, fallback)
+            }));
+            Native.Call(type, "Select", library, entry);
+            Native.Check(Equals(Native.Get(library, "_selectedCape"), entry.Id) && ((TextBlock)Native.Get(library, "_name")!).Text == entry.Name,
+                "Selecting a high-resolution cape did not update the library selection and label.");
+            BitmapSource selectedTexture = CheckCapeMaterial("with a selected skin");
+
+            Native.Set(library, "_selectedSkin", null);
+            Native.Call(type, "Select", library, entry);
+            Native.Check(ReferenceEquals(selectedTexture, CheckCapeMaterial("on the default player with no selected or assigned skin")),
+                "Refreshing the same HD cape recreated its 3D texture pixel buffer.");
+
+            Native.Set(library, "_kind", SkinTextureKind.Skin);
+            Native.Call(type, "RefreshTabs", library);
+            var tabs = (StackPanel)Native.Get(library, "_tabs")!;
+            tabs.Children.OfType<Button>().Single(button => button.Content is TextBlock { Text: "披风" })
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Native.Check(((AxisAngleRotation3D)Native.Get(Native.Get(library, "_viewer")!, "_yaw")!).Angle == 156,
+                "Switching to capes did not turn the preview to show the back of the player.");
+            Console.WriteLine("PASS skin library cape selection: worker-decoded 1280×640 texture, player fallback and rear preview angle.");
+        } finally {
+            Native.Set(settingsHost, "ReadRegistry", readRegistry);
+            for (int index = 0; index < caches.Length; index++) {
+                if (priorValues[index] is { } value) caches[index][""] = value;
+                else caches[index].Remove("");
+            }
+        }
+
+        BitmapSource CheckCapeMaterial(string scenario) {
+            object viewer = Native.Get(library, "_viewer")!;
+            var visual = (ModelVisual3D)Native.Get(viewer, "_visual")!;
+            var swing = (AxisAngleRotation3D)Native.Get(viewer, "_capeSwing")!;
+            var capePart = (visual.Content as Model3DGroup)?.Children.OfType<Model3DGroup>()
+                .SingleOrDefault(part => part.Transform is RotateTransform3D rotation && ReferenceEquals(rotation.Rotation, swing));
+            var material = capePart?.Children.OfType<GeometryModel3D>().Single().Material as DiffuseMaterial;
+            if (material?.Brush is not ImageBrush { ImageSource: BitmapSource bitmap })
+                throw new InvalidOperationException("The 3D preview did not show the selected cape " + scenario + ".");
+            Native.Check(material.IsFrozen && bitmap.PixelWidth == width && bitmap.PixelHeight == height,
+                "The HD cape lost its full-sized frozen material " + scenario + ".");
+            var sample = new byte[4];
+            new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(width / 2, height / 2, 1, 1), sample, 4, 0);
+            Native.Check(sample.SequenceEqual(new byte[] { 255, 255, red, 255 }), "The 3D cape material did not retain its source pixels " + scenario + ".");
+            return bitmap;
+        }
     }
 
     private static void CheckOfflineRolePicker(SkinLibraryStore store, string first, string second) {

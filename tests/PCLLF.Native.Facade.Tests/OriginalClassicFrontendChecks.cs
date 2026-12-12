@@ -12,7 +12,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
+using Newtonsoft.Json.Linq;
+using PCLCS;
+using PCLCS.Applications;
 using PCLLF.Wpf.Glass;
+using ClassicAnimation = classic::PCL.ModAnimation;
+using ClassicWindowing = classicPresentation::PCLLF.Presentation.Windowing;
 
 namespace PCLLF.Native.Facade.Tests;
 
@@ -33,17 +39,21 @@ internal static class OriginalClassicFrontendChecks
         CheckControlAccess();
         CheckListLogos();
         CheckAccountRules();
+        CheckExternalLoginDrop();
         CheckMicrosoftCapePreview();
+        CheckHighResolutionCapeSelection(environment);
         CheckJavaVendors();
         CheckLaunchSettings();
         CheckSettingsSections();
         CheckResourceSortMenus();
+        CheckFavoritesReentry(environment);
         CheckRetiredHomepagePreset(classic);
         CheckContentShellRouting();
         CheckRecentWorldSelection(environment.Root);
         CheckHomepageTheme();
         environment.AssertNoForbiddenIo();
     }
+
 
     private static void CheckMicrosoftCapePreview()
     {
@@ -72,6 +82,67 @@ internal static class OriginalClassicFrontendChecks
         finally { cachedTextures.Remove(uri); }
     }
 
+    private static void CheckHighResolutionCapeSelection(FixtureEnvironment environment)
+    {
+        const int width = 1280, height = 640, stride = width * 4;
+        var pixels = new uint[width * height];
+        Array.Fill(pixels, 0xffadffffu);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, stride)));
+        using var png = new MemoryStream();
+        encoder.Save(png);
+        var store = new SkinLibraryStore(Path.Combine(environment.Data, "classic-hd-cape"), _ => { });
+        var cape = store.ImportTexture("Classic HD cape", png.ToArray(), SkinTextureKind.Cape);
+        var service = (classic::PCL.SkinLibraryApplicationService)Activator.CreateInstance(typeof(classic::PCL.SkinLibraryApplicationService), Native.Flags,
+            null, [store], null)!;
+        var workerTexture = Task.Run(() => service.LoadPreview(cape.Id, SkinTextureKind.Cape).Texture).GetAwaiter().GetResult();
+        Native.Check(workerTexture.IsFrozen, "The Classic preview fixture did not decode a real frozen PNG frame on its worker.");
+
+        var settings = Native.Field(typeof(classic::PCL.Settings), "Backend").GetValue(null)!;
+        var settingsHost = (PCLCS.LegacySettingsHost<classic::PCL.ModMinecraft.McInstance>)Native.Get(settings, "host")!;
+        var readRegistry = settingsHost.ReadRegistry;
+        var provider = classic::PCL.Settings.Entries["LoginType"].ValueCache;
+        bool hadProvider = provider.TryGetValue("", out object? priorProvider);
+        var application = Application.Current;
+        var previousResources = application.Resources;
+        using CancellationTokenSource tileWork = new();
+        tileWork.Cancel(); // The worker-decoded texture is already in the preview cache.
+        classic::PCL.ClassicSkinLibraryView? view = null;
+        try {
+            application.Resources = new classic::PCL.ClassicApplicationResources();
+            settingsHost.ReadRegistry = (folder, key, fallback) => key == PCLCS.LfRegistryStorage.LoginTypeName ? "5" : readRegistry(folder, key, fallback);
+            view = new classic::PCL.ClassicSkinLibraryView(true, () => null!);
+            Native.Set(view, "_library", service);
+            Native.Set(view, "_entries", new[] { cape });
+            Native.Set(view, "_work", tileWork);
+            var cache = (Dictionary<string, BitmapSource>)Native.Get(view, "_capes")!;
+            cache.Add(cape.Id, workerTexture);
+            Native.Call(typeof(classic::PCL.ClassicSkinLibraryView), "BuildTiles", view, tileWork.Token);
+            var grid = (WrapPanel)Native.Get(view, "_grid")!;
+            var tile = grid.Children.OfType<Border>().Single();
+            tile.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+            Native.Check(Equals(Native.Get(view, "_selectedCape"), cape.Id) && ((TextBlock)Native.Get(view, "_name")!).Text == cape.Name,
+                "Clicking the Classic cape tile did not update the selection and preview name.");
+            var viewer = Native.Get(view, "_viewer")!;
+            var scene = (Model3DGroup)((ModelVisual3D)Native.Get(viewer, "_visual")!).Content;
+            var swing = (AxisAngleRotation3D)Native.Get(viewer, "_capeSwing")!;
+            var capePart = scene.Children.OfType<Model3DGroup>().Single(part => part.Transform is RotateTransform3D rotation && ReferenceEquals(rotation.Rotation, swing));
+            var material = (DiffuseMaterial)capePart.Children.OfType<GeometryModel3D>().Single().Material;
+            var bitmap = (BitmapSource)((ImageBrush)material.Brush).ImageSource;
+            var sample = new byte[4];
+            bitmap.CopyPixels(new Int32Rect(width / 2, height / 2, 1, 1), sample, 4, 0);
+            Native.Check(material.IsFrozen && bitmap.PixelWidth == width && bitmap.PixelHeight == height && sample.SequenceEqual(new byte[] { 255, 255, 173, 255 }),
+                "The Classic 3D cape lost its frozen material, resolution or pixels.");
+            Console.WriteLine("PASS classic cape selection: clicked tile, worker-decoded HD texture, and rendered 3D cape material.");
+        }
+        finally {
+            view?.Leave();
+            settingsHost.ReadRegistry = readRegistry;
+            if (hadProvider) provider[""] = priorProvider!; else provider.TryRemove("", out _);
+            application.Resources = previousResources;
+        }
+    }
+
     private static void CheckLaunchSettings()
     {
         var application = Application.Current;
@@ -79,10 +150,19 @@ internal static class OriginalClassicFrontendChecks
         try {
             application.Resources = new classic::PCL.ClassicApplicationResources();
             var page = new classic::PCL.PageSetupLaunch();
+            Native.Check(classic::PCL.SettingService.GetKey(page.CheckLaunchLog) == "LaunchShowLog",
+                "The classic settings page did not use the shared log preference.");
             var cards = page.PanMain.Children.OfType<classic::PCL.MyCard>().Select(card => card.Title).ToArray();
             Native.Check(!cards.Contains("离线皮肤"), "Classic launch settings must not expose the old global skin editor.");
             Native.Check(cards.Contains("内存分配") && cards.Contains("高级选项"),
                 "The classic launch page must retain the cards beside the old skin editor.");
+            var appearance = new classic::PCL.PageSetupUI();
+            appearance.CardSwitch.Visibility = Visibility.Visible;
+            Native.Check(appearance.CardSwitch.Parent is Border { Visibility: Visibility.Collapsed } &&
+                classic::PCL.SettingService.GetKey(appearance.CheckHiddenFunctionHidden) == "UiHiddenFunctionHidden",
+                "Refreshing visibility exposed the hidden settings card or lost its bindings.");
+            Native.Check(!Native.Entries.Contains("UiLauncherLogo") && !Native.Entries.Contains("GlassUiLauncherLogo") &&
+                !PCLCS.ShellScopedSettings.IsScoped("UiLauncherLogo"), "The retired logo splash setting is still registered.");
         }
         finally { application.Resources = originalResources; }
     }
@@ -146,6 +226,128 @@ internal static class OriginalClassicFrontendChecks
             }
         }
         finally { application.Resources = originalResources; }
+    }
+
+    private static void CheckFavoritesReentry(FixtureEnvironment environment)
+    {
+        var store = ResourceFavoriteStore.LauncherWide;
+        string fixtureRoot = Native.Full(environment.Root) + Path.DirectorySeparatorChar;
+        Native.Check(Native.Full((string)Native.Get(store, "path")!).StartsWith(fixtureRoot, StringComparison.OrdinalIgnoreCase) &&
+            Native.Full(ResourceNoteStore.LauncherWide.FilePath).StartsWith(fixtureRoot, StringComparison.OrdinalIgnoreCase),
+            "Refusing to open the classic favorites page outside the owned profile.");
+        string fixtureId = "Classic" + Guid.NewGuid().ToString("N");
+        var favorite = ResourceFavorite.FromMetadata(new JObject {
+            ["Platform"] = (int)ResourcePlatforms.Modrinth, ["Types"] = (int)ResourceTypes.Mod, ["Id"] = fixtureId,
+            ["RawName"] = "Classic return fixture", ["LastUpdate"] = DateTime.UnixEpoch, ["DownloadCount"] = 0, ["Tags"] = new JArray()
+        }, DateTime.UtcNow);
+        Native.Check(store.TryToggle(favorite, out bool added, out _) && added, "Could not seed a favorite in the owned profile.");
+        var mapMetadata = favorite.ProjectJson;
+        mapMetadata["Types"] = (int)ResourceTypes.Map;
+        mapMetadata["Id"] = fixtureId + "Map";
+        var map = ResourceFavorite.FromMetadata(mapMetadata, DateTime.UtcNow);
+        Native.Check(store.TryToggle(map, out added, out _) && added, "Could not seed a second favorite category in the owned profile.");
+
+        var application = Application.Current;
+        var resources = application.Resources;
+        var groups = ClassicAnimation.AniGroups;
+        var lastTick = Native.Field(typeof(ClassicAnimation), "AniLastTick");
+        object? previousTick = lastTick.GetValue(null);
+        var animationSetting = classic::PCL.Settings.Entries["SystemDebugAnim"].ValueCache;
+        bool hadAnimationSetting = animationSetting.TryGetValue("", out object? previousAnimationSetting);
+        try {
+            Native.Check(!ClassicAnimation.AniRunning, "The classic favorites fixture cannot drive a live animation thread.");
+            application.Resources = new classic::PCL.ClassicApplicationResources();
+            ClassicAnimation.AniGroups = new();
+            animationSetting[""] = 9;
+            var page = new classic::PCL.PageFavorites();
+            var list = (classic::PCL.PageResource)page.FindName("Content");
+            var panel = (FrameworkElement)page.Child;
+            var results = (FrameworkElement)list.FindName("CardProjects");
+            var pager = (FrameworkElement)list.FindName("CardPages");
+            var favorites = (Panel)list.FindName("PanProjects");
+            var bar = list.FavoriteSelectionBar;
+            list.ChooseFavoriteCategory(ResourceTypes.Mod);
+
+            void FinishAnimation(string name) {
+                for (int frame = 0; frame < 32 && ClassicAnimation.AniIsRun(name); frame++) {
+                    lastTick.SetValue(null, classic::PCL.ModBase.GetTimeMs());
+                    ClassicAnimation.AniTimer(50);
+                }
+                Native.Check(!ClassicAnimation.AniIsRun(name), "The classic favorites transition did not finish.");
+            }
+            void FinishPageAnimation() => FinishAnimation("PageRight PageChange " + page.PageUuid);
+
+            page.PageOnEnter();
+            FinishPageAnimation();
+            Native.Check(favorites.Children.Count > 0 && bar.Visibility == Visibility.Collapsed,
+                "The fixture did not start with a populated favorites page and no selection.");
+            var firstRow = favorites.Children[0];
+            foreach (bool selected in new[] { true, false }) {
+                Native.Call(typeof(classic::PCL.PageResource), "ToggleFavorite", list, favorite.Identity, selected);
+                page.PageOnExit();
+                FinishPageAnimation();
+                Native.Check(results.Opacity < .01 && pager.Opacity < .01,
+                    "Leaving the classic favorites page did not fade out its results and pager.");
+
+                // The loader completion is posted to the dispatcher. Enter first, while refresh is pending.
+                page.Refresh();
+                page.PageOnEnter();
+                var controls = page.GetAllAnimControls(panel).ToArray();
+                Native.Check(controls.Contains(results) && controls.Contains(pager) && !controls.Contains(bar),
+                    "The refresh hid classic favorites from the enter animation or included the floating card in it.");
+                FinishPageAnimation();
+                VisualAssetChecks.Pump(() => !(bool)Native.Get(page, "reading")!, "Classic favorites refresh while detached");
+                Native.Check(!(bool)Native.Get(list, "FavoriteLoading")! && results.Opacity > .99 && pager.Opacity > .99 && favorites.Children.Count > 0 &&
+                    list.FindName("PanContent") is FrameworkElement { Visibility: Visibility.Visible } &&
+                    bar.Visibility == (selected ? Visibility.Visible : Visibility.Collapsed),
+                    "Returning to classic favorites left the results hidden or changed the selection.");
+                list.FavoritesChanged();
+                Native.Check(ReferenceEquals(firstRow, favorites.Children[0]), "Returning to unchanged favorites rebuilt its rows.");
+            }
+            Console.WriteLine("PASS classic favorites reentry: refresh during real page transitions, with and without a floating selection card.");
+
+            var content = (FrameworkElement)list.FindName("PanContent");
+            var loading = (FrameworkElement)list.FindName("PanLoad");
+            var loader = (classic::PCL.MyLoading)list.FindName("Load");
+            var checks = (System.Collections.IDictionary)Native.Get(list, "favoriteChecks")!;
+            string categoryAnimation = (string)Native.Get(list, "favoriteCategoryAnimation")!;
+            list.AnimateFavoriteCategory(ResourceTypes.ModPack);
+            list.AnimateFavoriteCategory(ResourceTypes.Map);
+            Native.Check(!content.IsHitTestVisible && ClassicAnimation.AniIsRun(categoryAnimation),
+                "Switching favorite categories did not start the local transition.");
+            FinishAnimation(categoryAnimation);
+            Native.Check(loading.Visibility == Visibility.Visible && content.Visibility == Visibility.Collapsed &&
+                loader.State.LoadingState == classic::PCL.MyLoading.MyLoadingState.Run,
+                "The favorite category transition skipped its loading card before replacing rows.");
+            VisualAssetChecks.Pump(() => loading.Visibility == Visibility.Collapsed, "Classic favorites category render");
+            FinishAnimation(categoryAnimation + " Enter");
+            Native.Check(content.Visibility == Visibility.Visible && content.Opacity > .99 && content.IsHitTestVisible &&
+                checks.Contains(map.Identity) && !checks.Contains(favorite.Identity),
+                "Rapid favorite category switches did not show the final category's rows.");
+
+            list.AnimateFavoriteCategory(ResourceTypes.Mod);
+            FinishAnimation(categoryAnimation);
+            Native.Check(loading.Visibility == Visibility.Visible, "The pending favorite category did not reach its loading phase.");
+            page.PageOnExit();
+            Native.Check(loading.Visibility == Visibility.Collapsed && !ClassicAnimation.AniIsRun(categoryAnimation + " Enter"),
+                "Leaving favorites did not settle its pending category transition.");
+            FinishPageAnimation();
+            page.PageOnEnter();
+            FinishPageAnimation();
+            VisualAssetChecks.Pump(() => checks.Contains(favorite.Identity), "Classic favorites category after reentry");
+            Native.Check(content.Visibility == Visibility.Visible && content.Opacity > .99 && content.IsHitTestVisible &&
+                results.Opacity > .99 && !checks.Contains(map.Identity),
+                "Returning during a favorite category switch left the page hidden or restored stale rows.");
+            Console.WriteLine("PASS classic favorites category transition: loading card, rapid switches, and return with a pending render.");
+        }
+        finally {
+            ClassicAnimation.AniGroups = groups;
+            lastTick.SetValue(null, previousTick);
+            if (hadAnimationSetting) animationSetting[""] = previousAnimationSetting!; else animationSetting.TryRemove("", out _);
+            application.Resources = resources;
+            Native.Check(store.TryRemove([favorite.Identity, map.Identity], out int removed, out _) && removed == 2,
+                "Removing the classic reentry fixture favorite failed.");
+        }
     }
 
     private static void CheckRetiredHomepagePreset(Assembly classic)
@@ -357,6 +559,79 @@ internal static class OriginalClassicFrontendChecks
             classic::PCL.ClassicAccountOps.OfflineNameWarning("Steve_01") is null, "A plain offline name must be accepted without a warning.");
         Native.Check(classic::PCL.ClassicAccountOps.OfflineNameError("玩家") is null &&
             classic::PCL.ClassicAccountOps.OfflineNameWarning("玩家") is not null, "A non-ASCII offline name must be accepted with the 1.18 warning.");
+    }
+
+    private static void CheckExternalLoginDrop()
+    {
+        const string prefix = "authlib-injector:yggdrasil-server:";
+        const string server = "https://classic-skin.invalid/api/yggdrasil";
+        const string identify = "classic-drag-test";
+        const string saved = """
+            [{"Server":"https://classic-skin.invalid/api/yggdrasil/","Name":"Fixture Skin Site","Accounts":[{"Username":"fixture-user","Password":"fixture-password"}]}]
+            """;
+        var app = Application.Current;
+        var resources = app.Resources;
+        var backend = Native.Field(typeof(classic::PCL.Settings), "Backend").GetValue(null)!;
+        var settingsHost = (PCLCS.LegacySettingsHost<classic::PCL.ModMinecraft.McInstance>)Native.Get(backend, "host")!;
+        var oldPorts = (settingsHost.Identify, settingsHost.ReadRegistry, settingsHost.WriteRegistry, settingsHost.OpenRegistry, settingsHost.WriteIni);
+        var cache = classic::PCL.Settings.Entries["LfSkinSites"].ValueCache;
+        string encrypted = PCLCS.LegacySettingsCrypto.Encrypt(saved, "PCL" + identify);
+        int writes = 0, reads = 0;
+        var pageType = typeof(classic::PCL.ClassicAccountsPage);
+        var formType = pageType.GetNestedType("ExternalView", BindingFlags.NonPublic)!;
+        var page = RuntimeHelpers.GetUninitializedObject(pageType);
+        object? form = null;
+        string? hint = null;
+        var target = new Grid();
+        var host = new ClassicWindowing.LegacyMainWindowHost<classic::PCL.FormMain.PageStackData, classic::PCL.ModMinecraft.McInstance, classic::PCL.ModAnimation.AniData> {
+            Ui = _ => { },
+            UsesGlobalAccounts = true,
+            OpenExternalLogin = address => form = Activator.CreateInstance(formType, Native.Flags, null, [page, address], null),
+            Hint = (text, _) => hint = text,
+            WriteInstanceSetting = (_, _, _) => writes++
+        };
+        var controller = new ClassicWindowing.LegacyMainWindowController<classic::PCL.FormMain.PageStackData, classic::PCL.ModMinecraft.McInstance, classic::PCL.ModAnimation.AniData>(new(), host);
+        bool hadCache = cache.TryRemove("", out object? oldCache);
+        try {
+            app.Resources = new classic::PCL.ClassicApplicationResources();
+            settingsHost.Identify = () => identify;
+            settingsHost.ReadRegistry = (_, key, fallback) => {
+                if (key != "LfSkinSites") return fallback;
+                reads++;
+                return encrypted;
+            };
+            settingsHost.WriteRegistry = (_, _, _) => writes++;
+            settingsHost.OpenRegistry = (_, _, _) => { writes++; return null; };
+            settingsHost.WriteIni = (_, _, _) => writes++;
+
+            var invalid = Drop(prefix + Uri.EscapeDataString("http://classic-skin.invalid/api/yggdrasil"));
+            Native.Check(invalid.Handled && form is null && reads == 0 && hint?.Contains("HTTPS", StringComparison.Ordinal) == true,
+                "The classic drop accepted an insecure external verification address.");
+            var accepted = Drop(prefix + Uri.EscapeDataString(server));
+            Native.Check(accepted.Handled && accepted.Effects == DragDropEffects.Copy && form is not null && reads == 1,
+                "A browser Unicode Yggdrasil card did not reach the classic external login form.");
+            string Field(string name) => ((classic::PCL.MyTextBox)Native.Get(form!, name)!).Text;
+            Native.Check(Field("_server") == server && Field("_siteName") == "Fixture Skin Site" && Field("_user") == "" &&
+                ((PasswordBox)Native.Get(form!, "_password")!).Password == "" && writes == 0,
+                "The classic external login form did not prefill the server safely without reusing credentials or writing settings.");
+            Console.WriteLine("PASS classic Yggdrasil card: native drop, existing site name, fresh credentials and no settings writes.");
+        }
+        finally {
+            (settingsHost.Identify, settingsHost.ReadRegistry, settingsHost.WriteRegistry, settingsHost.OpenRegistry, settingsHost.WriteIni) = oldPorts;
+            if (hadCache) cache[""] = oldCache!;
+            else cache.TryRemove("", out _);
+            app.Resources = resources;
+        }
+
+        DragEventArgs Drop(string text)
+        {
+            var data = new DataObject(DataFormats.UnicodeText, text, autoConvert: false);
+            var args = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs), Native.Flags, null,
+                [data, DragDropKeyStates.None, DragDropEffects.Copy, target, new Point()], null)!;
+            args.RoutedEvent = DragDrop.PreviewDropEvent;
+            controller.PreviewDrop(target, args);
+            return args;
+        }
     }
 
     /// <summary>The classic Java rows reuse the workbench distribution marks and labels.</summary>

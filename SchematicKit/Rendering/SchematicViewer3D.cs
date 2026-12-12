@@ -12,10 +12,10 @@ namespace SchematicKit;
 ///     完整方块合并成单个网格并剔除被邻居挡住的内部面；
 ///     楼梯、台阶、栅栏、门等非完整方块优先按客户端 JAR 里的模型还原，缺模型时用内置近似形状。
 /// </summary>
-public sealed class SchematicViewer3D : UserControl
+public sealed partial class SchematicViewer3D : UserControl
 {
-    /// <summary>超过这个方块数就不渲染 3D，避免一次性生成过大的网格卡住界面。</summary>
-    public const int MaxRenderBlocks = 120_000;
+    // 每个面需要四个顶点、四个 UV 和六个索引，预算同时限制内存和 WPF 提交的几何量。
+    private const int MaxMeshQuads = 65_536;
 
     private const double MinZoom = 0.002d;
     private const double InitialPitch = 18d;
@@ -28,7 +28,15 @@ public sealed class SchematicViewer3D : UserControl
     private readonly DispatcherTimer _spinTimer;
     private readonly TextureAtlas _textures;
     private readonly Viewport3D _viewport = new();
-    private readonly Dictionary<long, Voxel> _voxels = [];
+    private readonly Dictionary<long, int> _voxels = [];
+    private readonly List<Voxel?> _palette = [null];
+    private RenderBounds _bounds;
+    private DenseVoxels? _dense;
+    private VoxelScene? _voxelScene;
+    private bool _useVoxelView;
+    private MeshGeometry3D? _fullMesh;
+    private Transform3DGroup? _sceneTransform;
+    private SchematicData? _source;
     private readonly AxisAngleRotation3D _yaw = new(new Vector3D(0d, 1d, 0d), InitialYaw);
 
     private GeometryModel3D? _geometryModel;
@@ -57,9 +65,8 @@ public sealed class SchematicViewer3D : UserControl
         _animate = animate;
         _viewport.Camera = _camera;
         _viewport.ClipToBounds = true;
-        // 透明背景让空白区域也能接收拖动事件
-        Background = Brushes.Transparent;
-        Content = _viewport;
+        _viewport.IsHitTestVisible = false; // 鼠标由外层接收，拖动时无需拾取模型三角形。
+        Content = new Grid { Background = Brushes.Transparent, Children = { _viewport } };
         Cursor = Cursors.Hand;
 
         // 自动缓慢旋转，用户开始拖动后停止，避免与手动操作抢夺视角
@@ -79,14 +86,17 @@ public sealed class SchematicViewer3D : UserControl
 
         Loaded += (_, _) =>
         {
-            if (animate) _spinTimer.Start();
+            if (animate && !IsLargePreview) _spinTimer.Start();
             Focus();
+            RequestVoxelFrame();
         };
         Unloaded += (_, _) =>
         {
             _spinTimer.Stop();
             _moveTimer.Stop();
             FinishIntro();
+            _frameWork?.Cancel();
+            _requestedView = null;
             _layerWork?.Cancel();
             _pressedKeys.Clear();
             EndDrag();
@@ -102,9 +112,12 @@ public sealed class SchematicViewer3D : UserControl
     /// <summary>原理图最高层（Y 坐标）。</summary>
     public int MaxLayer { get; private set; }
 
+    public bool IsLargePreview { get; private set; }
+
     public void ResetView()
     {
         BeginInteraction();
+        _frameWork?.Cancel();
         _yaw.Angle = InitialYaw;
         _pitch.Angle = InitialPitch;
         _zoom = 1d;
@@ -123,37 +136,49 @@ public sealed class SchematicViewer3D : UserControl
         }
     }
 
-    /// <summary>判断该原理图是否适合用 3D 预览；不满足时调用方应显示提示而不是构建模型。</summary>
-    public static bool CanRender(SchematicData? data) =>
-        data is { IsEmpty: false } && data.Blocks.Count <= MaxRenderBlocks;
+    public static bool CanRender(SchematicData? data) => data is { IsEmpty: false };
 
     public async Task InitializeAsync(SchematicData data, CancellationToken cancellationToken = default)
     {
-        if (!CanRender(data) || !data.TryGetBounds(out var minX, out var minY, out var minZ, out var maxX, out var maxY, out var maxZ)) return;
-        var mesh = await Task.Run(() => {
-            _voxels.EnsureCapacity(data.Blocks.Count);
-            foreach (var block in data.Blocks) {
-                cancellationToken.ThrowIfCancellationRequested();
-                // 没有资源的模组方块不画：灰色占位块只会误导，统计列表里会标出它们
-                if (_textures.IsMissing(block.Name)) continue;
-                var id = TrimId(block.Name);
-                var model = _textures.Models.Get(block.Name, block.Properties);
-                var full = model?.IsFullCube ?? IsFullBlock(id, block.Properties);
-                _voxels[VoxelKey(block.X, block.Y, block.Z)] = new Voxel(block.Name, block.Properties, full, full && IsOpaque(id), model);
+        if (!CanRender(data)) return;
+        bool large = data.Blocks.Count > SchematicService.LargeProjectionBlockThreshold;
+        var mesh = await Task.Run<MeshGeometry3D?>(() => {
+            data.TryGetBounds(out var minX, out var minY, out var minZ, out var maxX, out var maxY, out var maxZ);
+            _bounds = new RenderBounds(minX, minY, minZ, maxX, maxY, maxZ);
+            _source = data;
+            if (!large || _bounds.SupportsDenseIndex(data.Blocks.Count)) {
+                IndexDetailedBlocks(data.Blocks, large, cancellationToken);
+                var detailed = BuildDetailedMesh(null, cancellationToken);
+                if (detailed is not null) {
+                    if (large) _source = null;
+                    return detailed;
+                }
+
+                _dense = null;
+                _voxels.Clear();
+                _voxels.TrimExcess();
+                _palette.RemoveRange(1, _palette.Count - 1);
+                _palette.TrimExcess();
             }
-            return BuildMesh(null, cancellationToken);
+
+            _voxelScene = BuildVoxelScene(data.Blocks, cancellationToken);
+            _source = null;
+            return null;
         }, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        MinLayer = _bounds.MinY;
+        MaxLayer = _bounds.MaxY;
+        _useVoxelView = mesh is null;
+        IsLargePreview = large || _useVoxelView;
+        _fullMesh = mesh;
+        if (IsLargePreview) _spinTimer.Stop();
 
-        MinLayer = minY;
-        MaxLayer = maxY;
-
-        var width = maxX - minX + 1d;
-        var height = maxY - minY + 1d;
-        var length = maxZ - minZ + 1d;
-        var centerX = minX + width / 2d;
-        var centerY = minY + height / 2d;
-        var centerZ = minZ + length / 2d;
+        var width = (double)_bounds.Width;
+        var height = (double)_bounds.Height;
+        var length = (double)_bounds.Length;
+        var centerX = _bounds.MinX + width / 2d;
+        var centerY = _bounds.MinY + height / 2d;
+        var centerZ = _bounds.MinZ + length / 2d;
         _radius = Math.Max(1d, 0.5d * Math.Sqrt(width * width + height * height + length * length));
         _halfHorizontal = Math.Max(0.5d, 0.5d * Math.Sqrt(width * width + length * length));
 
@@ -174,9 +199,10 @@ public sealed class SchematicViewer3D : UserControl
         transform.Children.Add(new RotateTransform3D(_yaw));
         transform.Children.Add(new RotateTransform3D(_pitch));
         transform.Children.Add(_introLift);
+        _sceneTransform = transform;
 
         var scene = new Model3DGroup { Transform = transform };
-        if (mesh.Positions.Count > 0)
+        if (mesh is { Positions.Count: > 0 })
         {
             var brush = new ImageBrush(_textures.Image)
             {
@@ -190,6 +216,7 @@ public sealed class SchematicViewer3D : UserControl
             RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.NearestNeighbor);
             brush.Freeze();
             var material = new DiffuseMaterial(brush);
+            material.Freeze();
             _geometryModel = new GeometryModel3D
             {
                 Geometry = mesh,
@@ -202,13 +229,14 @@ public sealed class SchematicViewer3D : UserControl
 
         root.Children.Add(scene);
         _viewport.Children.Add(new ModelVisual3D { Content = root });
+        if (_useVoxelView) ShowVoxelView();
         UpdateCamera();
         StartIntro();
     }
 
     private void StartIntro()
     {
-        if (!_animate || _geometryModel is null) return;
+        if (!_animate || IsLargePreview || _geometryModel is null) return;
         _introRunning = true;
         _introClock = null; // starts on the first frame the viewer is actually on screen
         ApplyIntro(0d);
@@ -251,67 +279,126 @@ public sealed class SchematicViewer3D : UserControl
         _viewport.ClearValue(OpacityProperty);
     }
 
-    private async void ScheduleRebuild()
+    private async void ScheduleRebuild(bool cameraOnly = false)
     {
-        if (_geometryModel is null) return;
+        if (_fullMesh is null && _voxelScene is null) return;
+        if (cameraOnly) { RequestVoxelFrame(); return; }
+        _frameWork?.Cancel();
         _layerWork?.Cancel();
+        int? top = _visibleLayer is { } layer && layer < MaxLayer ? layer : null;
+        if (top is null && _fullMesh is not null) {
+            _useVoxelView = false;
+            _frameWork?.Cancel();
+            _requestedView = null;
+            _voxelImage.Visibility = Visibility.Collapsed;
+            _viewport.Visibility = Visibility.Visible;
+            if (_geometryModel is not null) _geometryModel.Geometry = _fullMesh;
+            return;
+        }
+        if (_voxelScene is not null) {
+            ShowVoxelView();
+            RequestVoxelFrame();
+            return;
+        }
+        if (_geometryModel is null) return;
         using var work = new CancellationTokenSource();
         _layerWork = work;
-        int? top = _visibleLayer;
         try {
             await Task.Delay(65, work.Token);
-            var mesh = await Task.Run(() => BuildMesh(top, work.Token), work.Token);
-            if (!work.IsCancellationRequested) _geometryModel.Geometry = mesh;
+            var mesh = await Task.Run(() => BuildDetailedMesh(top, work.Token), work.Token);
+            work.Token.ThrowIfCancellationRequested();
+            if (mesh is not null) { _geometryModel.Geometry = mesh; return; }
+            var scene = await Task.Run(() => BuildVoxelScene(_source?.Blocks ?? EnumerateDenseBlocks(work.Token), work.Token), work.Token);
+            work.Token.ThrowIfCancellationRequested();
+            _voxelScene = scene;
+            ShowVoxelView();
+            RequestVoxelFrame();
         } catch (OperationCanceledException) when (work.IsCancellationRequested) { }
         catch (Exception error) { SchematicOptions.Log(error, "构建投影分层预览失败"); }
         finally { if (ReferenceEquals(_layerWork, work)) _layerWork = null; }
     }
 
-    private MeshGeometry3D BuildMesh(int? topLayer, CancellationToken cancellationToken)
+    private void IndexDetailedBlocks(List<SchematicBlock> blocks, bool denseIndex, CancellationToken cancellationToken)
     {
-        var mesh = new MeshBuilder();
+        if (denseIndex) _dense = new DenseVoxels(_bounds);
+        else _voxels.EnsureCapacity(blocks.Count);
+        var states = new Dictionary<(string Name, string? Properties), int>();
         var faceCache = new Dictionary<string, BlockFaces>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var pair in _voxels)
+        foreach (var block in blocks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (x, y, z) = UnpackVoxelKey(pair.Key);
-            if (topLayer is { } top && y > top) continue;
-
-            var voxel = pair.Value;
-            // 普通整格方块走快速路径：三张贴图 + 隐面剔除
-            if (voxel.Model is { UseFastPath: true } cube)
-            {
-                AddFullBlock(mesh, x, y, z, new BlockFaces(_textures.GetTexture(cube.TopTexture).Uv,
-                    _textures.GetTexture(cube.BottomTexture).Uv, _textures.GetTexture(cube.SideTexture).Uv), topLayer);
-                continue;
+            var state = (block.Name, block.Properties);
+            if (!states.TryGetValue(state, out int id)) {
+                if (!_textures.IsMissing(block.Name)) {
+                    id = _palette.Count;
+                    _palette.Add(CreateVoxel(block.Name, block.Properties, faceCache));
+                }
+                states.Add(state, id);
             }
-
-            // 非完整方块：使用原版模型解析出来的面
-            if (voxel.Model is not null)
-            {
-                AddModelQuads(mesh, voxel.Model, x, y, z, topLayer);
-                continue;
-            }
-
-            // 没有对应模型（模组方块、旧版本命名等）：用内置的近似形状兜底
-            var id = TrimId(voxel.Name);
-            var faces = GetFaces(voxel.Name, faceCache);
-            if (TryAddShaped(mesh, id, voxel.Properties, x, y, z, faces)) continue;
-            AddFullBlock(mesh, x, y, z, faces, topLayer);
+            if (id == 0) continue;
+            if (_dense is { } dense) dense.Set(block.X, block.Y, block.Z, id);
+            else _voxels[VoxelKey(block.X, block.Y, block.Z)] = id;
         }
-
-        var result = mesh.ToMeshGeometry3D();
-        result.Freeze();
-        return result;
     }
+
+    private Voxel CreateVoxel(string blockName, string? properties, Dictionary<string, BlockFaces> faceCache)
+    {
+        var id = TrimId(blockName);
+        var model = _textures.Models.Get(blockName, properties);
+        var full = model?.IsFullCube ?? IsFullBlock(id, properties);
+        var faces = model is { UseFastPath: true } cube ? GetCubeFaces(cube) : GetFaces(blockName, faceCache);
+        return new Voxel(blockName, id, properties, full && IsOpaque(id), model, faces);
+    }
+
+    private MeshGeometry3D? BuildDetailedMesh(int? topLayer, CancellationToken cancellationToken)
+    {
+        var mesh = new MeshBuilder(_dense is null ? 0 : MaxMeshQuads);
+        if (_dense is { } dense) {
+            int top = Math.Min(topLayer ?? _bounds.MaxY, _bounds.MaxY);
+            for (int y = _bounds.MinY; y <= top; y++) {
+                cancellationToken.ThrowIfCancellationRequested();
+                for (int z = _bounds.MinZ; z <= _bounds.MaxZ; z++) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int offset = dense.GetRowOffset(y, z);
+                    for (int x = _bounds.MinX; x <= _bounds.MaxX; x++, offset++) {
+                        int id = dense.Cells[offset];
+                        if (id == 0) continue;
+                        AddDetailedBlock(mesh, _palette[id]!, x, y, z, topLayer);
+                        if (mesh.OverBudget) return null;
+                    }
+                }
+            }
+        } else {
+            foreach (var pair in _voxels) {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (x, y, z) = UnpackVoxelKey(pair.Key);
+                if (topLayer is { } top && y > top) continue;
+                AddDetailedBlock(mesh, _palette[pair.Value]!, x, y, z, topLayer);
+                if (mesh.OverBudget) return null;
+            }
+        }
+        return mesh.ToMeshGeometry3D();
+    }
+
+    private void AddDetailedBlock(MeshBuilder mesh, Voxel voxel, int x, int y, int z, int? topLayer)
+    {
+        if (voxel.Model is { UseFastPath: true }) AddFullBlock(mesh, x, y, z, voxel.Faces, topLayer);
+        else if (voxel.Model is { } model) AddModelQuads(mesh, model, x, y, z, topLayer);
+        else if (!TryAddShaped(mesh, voxel.Id, voxel.Properties, x, y, z, voxel.Faces))
+            AddFullBlock(mesh, x, y, z, voxel.Faces, topLayer);
+    }
+
+    private BlockFaces GetCubeFaces(BlockModel cube) => new(
+        _textures.GetTexture(cube.TopTexture).Uv, _textures.GetTexture(cube.BottomTexture).Uv,
+        _textures.GetTexture(cube.SideTexture).Uv);
 
     /// <summary>按模型面列表添加几何；带 cullface 的面在邻居是实心整格时剔除。</summary>
     private void AddModelQuads(MeshBuilder mesh, BlockModel model, int x, int y, int z, int? topLayer)
     {
         foreach (var quad in model.Quads)
         {
-            if (quad.Cull is { } cull && IsOccluded(x, y, z, cull, topLayer)) continue;
+            if (mesh.OverBudget) break;
+            if (quad.Cull is { } cull && IsOccluded(mesh, x, y, z, cull, topLayer)) continue;
             var texture = _textures.GetTexture(quad.Texture);
             mesh.AddQuad(
                 new Point3D(x + quad.P0.X, y + quad.P0.Y, z + quad.P0.Z),
@@ -323,7 +410,7 @@ public sealed class SchematicViewer3D : UserControl
     }
 
     /// <summary>判断某个方向的邻居是否会把该面完全挡住。</summary>
-    private bool IsOccluded(int x, int y, int z, string cullFace, int? topLayer)
+    private bool IsOccluded(MeshBuilder mesh, int x, int y, int z, string cullFace, int? topLayer)
     {
         var (dx, dy, dz) = cullFace switch
         {
@@ -334,7 +421,7 @@ public sealed class SchematicViewer3D : UserControl
             "up" => (0, 1, 0),
             _ => (0, -1, 0)
         };
-        return IsVisibleOpaqueBlockAt(x + dx, y + dy, z + dz, topLayer);
+        return IsVisibleOpaqueBlockAt(mesh, x + dx, y + dy, z + dz, topLayer);
     }
 
     private void AddFullBlock(MeshBuilder mesh, int x, int y, int z, BlockFaces faces, int? topLayer)
@@ -348,22 +435,22 @@ public sealed class SchematicViewer3D : UserControl
 
         // 只在邻居是完整方块时才剔除该面；台阶、楼梯等非完整方块挡不住整面
         // 分层剖开时，被剖掉的邻居不算遮挡，否则顶面会露出空洞
-        if (!IsVisibleOpaqueBlockAt(x, y, z + 1, topLayer))
+        if (!IsVisibleOpaqueBlockAt(mesh, x, y, z + 1, topLayer))
             mesh.AddQuad(new Point3D(x0, y1, z1), new Point3D(x1, y1, z1),
                 new Point3D(x1, y0, z1), new Point3D(x0, y0, z1), faces.Side);
-        if (!IsVisibleOpaqueBlockAt(x, y, z - 1, topLayer))
+        if (!IsVisibleOpaqueBlockAt(mesh, x, y, z - 1, topLayer))
             mesh.AddQuad(new Point3D(x1, y1, z0), new Point3D(x0, y1, z0),
                 new Point3D(x0, y0, z0), new Point3D(x1, y0, z0), faces.Side);
-        if (!IsVisibleOpaqueBlockAt(x + 1, y, z, topLayer))
+        if (!IsVisibleOpaqueBlockAt(mesh, x + 1, y, z, topLayer))
             mesh.AddQuad(new Point3D(x1, y1, z1), new Point3D(x1, y1, z0),
                 new Point3D(x1, y0, z0), new Point3D(x1, y0, z1), faces.Side);
-        if (!IsVisibleOpaqueBlockAt(x - 1, y, z, topLayer))
+        if (!IsVisibleOpaqueBlockAt(mesh, x - 1, y, z, topLayer))
             mesh.AddQuad(new Point3D(x0, y1, z0), new Point3D(x0, y1, z1),
                 new Point3D(x0, y0, z1), new Point3D(x0, y0, z0), faces.Side);
-        if (!IsVisibleOpaqueBlockAt(x, y + 1, z, topLayer))
+        if (!IsVisibleOpaqueBlockAt(mesh, x, y + 1, z, topLayer))
             mesh.AddQuad(new Point3D(x0, y1, z0), new Point3D(x1, y1, z0),
                 new Point3D(x1, y1, z1), new Point3D(x0, y1, z1), faces.Top);
-        if (!IsVisibleOpaqueBlockAt(x, y - 1, z, topLayer))
+        if (!IsVisibleOpaqueBlockAt(mesh, x, y - 1, z, topLayer))
             mesh.AddQuad(new Point3D(x0, y0, z1), new Point3D(x1, y0, z1),
                 new Point3D(x1, y0, z0), new Point3D(x0, y0, z0), faces.Bottom);
     }
@@ -506,10 +593,10 @@ public sealed class SchematicViewer3D : UserControl
         if (id.EndsWith("_wall", StringComparison.Ordinal))
         {
             AddBox(mesh, x0 + 0.25d, y0, z0 + 0.25d, x0 + 0.75d, y1, z0 + 0.75d, f);
-            if (HasBlock(x + 1, y, z)) AddBox(mesh, x0 + 0.5d, y0, z0 + 0.25d, x1, y0 + 0.75d, z0 + 0.75d, f);
-            if (HasBlock(x - 1, y, z)) AddBox(mesh, x0, y0, z0 + 0.25d, x0 + 0.5d, y0 + 0.75d, z0 + 0.75d, f);
-            if (HasBlock(x, y, z + 1)) AddBox(mesh, x0 + 0.25d, y0, z0 + 0.5d, x0 + 0.75d, y0 + 0.75d, z1, f);
-            if (HasBlock(x, y, z - 1)) AddBox(mesh, x0 + 0.25d, y0, z0, x0 + 0.75d, y0 + 0.75d, z0 + 0.5d, f);
+            if (HasBlock(mesh, x + 1, y, z)) AddBox(mesh, x0 + 0.5d, y0, z0 + 0.25d, x1, y0 + 0.75d, z0 + 0.75d, f);
+            if (HasBlock(mesh, x - 1, y, z)) AddBox(mesh, x0, y0, z0 + 0.25d, x0 + 0.5d, y0 + 0.75d, z0 + 0.75d, f);
+            if (HasBlock(mesh, x, y, z + 1)) AddBox(mesh, x0 + 0.25d, y0, z0 + 0.5d, x0 + 0.75d, y0 + 0.75d, z1, f);
+            if (HasBlock(mesh, x, y, z - 1)) AddBox(mesh, x0 + 0.25d, y0, z0, x0 + 0.75d, y0 + 0.75d, z0 + 0.5d, f);
             return true;
         }
 
@@ -517,8 +604,8 @@ public sealed class SchematicViewer3D : UserControl
         {
             const double c0 = 0.4375d;
             const double c1 = 0.5625d;
-            var connectX = HasBlock(x - 1, y, z) || HasBlock(x + 1, y, z);
-            var connectZ = HasBlock(x, y, z - 1) || HasBlock(x, y, z + 1);
+            var connectX = HasBlock(mesh, x - 1, y, z) || HasBlock(mesh, x + 1, y, z);
+            var connectZ = HasBlock(mesh, x, y, z - 1) || HasBlock(mesh, x, y, z + 1);
             if (connectX && connectZ)
             {
                 AddBox(mesh, x0, y0, z0 + c0, x1, y1, z0 + c1, f);
@@ -663,37 +750,44 @@ public sealed class SchematicViewer3D : UserControl
         const double r2 = 0.75d;
         const double r3 = 0.9375d;
 
-        if (HasBlock(x + 1, y, z))
+        if (HasBlock(mesh, x + 1, y, z))
         {
             AddBox(mesh, x0 + 0.5d, y0 + r0, z0 + c0, x1, y0 + r1, z0 + c1, f);
             AddBox(mesh, x0 + 0.5d, y0 + r2, z0 + c0, x1, y0 + r3, z0 + c1, f);
         }
 
-        if (HasBlock(x - 1, y, z))
+        if (HasBlock(mesh, x - 1, y, z))
         {
             AddBox(mesh, x0, y0 + r0, z0 + c0, x0 + 0.5d, y0 + r1, z0 + c1, f);
             AddBox(mesh, x0, y0 + r2, z0 + c0, x0 + 0.5d, y0 + r3, z0 + c1, f);
         }
 
-        if (HasBlock(x, y, z + 1))
+        if (HasBlock(mesh, x, y, z + 1))
         {
             AddBox(mesh, x0 + c0, y0 + r0, z0 + 0.5d, x0 + c1, y0 + r1, z1, f);
             AddBox(mesh, x0 + c0, y0 + r2, z0 + 0.5d, x0 + c1, y0 + r3, z1, f);
         }
 
-        if (HasBlock(x, y, z - 1))
+        if (HasBlock(mesh, x, y, z - 1))
         {
             AddBox(mesh, x0 + c0, y0 + r0, z0, x0 + c1, y0 + r1, z0 + 0.5d, f);
             AddBox(mesh, x0 + c0, y0 + r2, z0, x0 + c1, y0 + r3, z0 + 0.5d, f);
         }
     }
 
-    private bool HasBlock(int x, int y, int z) => _voxels.ContainsKey(VoxelKey(x, y, z));
+    private int GetBlockId(int x, int y, int z) => _dense is { } dense
+        ? dense.Get(x, y, z)
+        : _voxels.GetValueOrDefault(VoxelKey(x, y, z));
+
+    private Voxel? FindVoxel(MeshBuilder mesh, int x, int y, int z) => mesh.IsPrototype ? null : _palette[GetBlockId(x, y, z)];
+
+    private bool HasBlock(MeshBuilder mesh, int x, int y, int z) => mesh.ShapeNeighbors is { } neighbors
+        ? neighbors(x, y, z)
+        : FindVoxel(mesh, x, y, z) is not null;
 
     /// <summary>只有实心的整格方块才挡得住邻居的面；玻璃、树叶、水这类透明方块不算。</summary>
-    private bool IsVisibleOpaqueBlockAt(int x, int y, int z, int? topLayer) =>
-        _voxels.TryGetValue(VoxelKey(x, y, z), out var voxel) && voxel.Opaque &&
-        (topLayer is not { } top || y <= top);
+    private bool IsVisibleOpaqueBlockAt(MeshBuilder mesh, int x, int y, int z, int? topLayer) =>
+        (topLayer is not { } top || y <= top) && FindVoxel(mesh, x, y, z)?.Opaque == true;
 
     /// <summary>常见透明方块，参与渲染但不能用来剔除邻居的面。</summary>
     private static bool IsOpaque(string id)
@@ -798,17 +892,17 @@ public sealed class SchematicViewer3D : UserControl
         BlockFaces f)
     {
         mesh.AddQuad(new Point3D(x0, y1, z1), new Point3D(x1, y1, z1),
-            new Point3D(x1, y0, z1), new Point3D(x0, y0, z1), f.Side);
+                new Point3D(x1, y0, z1), new Point3D(x0, y0, z1), f.Side);
         mesh.AddQuad(new Point3D(x1, y1, z0), new Point3D(x0, y1, z0),
-            new Point3D(x0, y0, z0), new Point3D(x1, y0, z0), f.Side);
+                new Point3D(x0, y0, z0), new Point3D(x1, y0, z0), f.Side);
         mesh.AddQuad(new Point3D(x1, y1, z1), new Point3D(x1, y1, z0),
-            new Point3D(x1, y0, z0), new Point3D(x1, y0, z1), f.Side);
+                new Point3D(x1, y0, z0), new Point3D(x1, y0, z1), f.Side);
         mesh.AddQuad(new Point3D(x0, y1, z0), new Point3D(x0, y1, z1),
-            new Point3D(x0, y0, z1), new Point3D(x0, y0, z0), f.Side);
+                new Point3D(x0, y0, z1), new Point3D(x0, y0, z0), f.Side);
         mesh.AddQuad(new Point3D(x0, y1, z0), new Point3D(x1, y1, z0),
-            new Point3D(x1, y1, z1), new Point3D(x0, y1, z1), f.Top);
+                new Point3D(x1, y1, z1), new Point3D(x0, y1, z1), f.Top);
         mesh.AddQuad(new Point3D(x0, y0, z1), new Point3D(x1, y0, z1),
-            new Point3D(x1, y0, z0), new Point3D(x0, y0, z0), f.Bottom);
+                new Point3D(x1, y0, z0), new Point3D(x0, y0, z0), f.Bottom);
     }
 
     private static string TrimId(string name)
@@ -862,6 +956,7 @@ public sealed class SchematicViewer3D : UserControl
         // 近裁剪面跟着模型大小走：原来 distance - radius*2 在靠近/穿模时会把模型切出一个平面
         _camera.NearPlaneDistance = Math.Max(0.05d, Math.Min(1d, _radius * 0.005d));
         _camera.FarPlaneDistance = Math.Max(200d, distance + _radius * 6d + _pan.Length * 2d);
+        ScheduleRebuild(cameraOnly: true);
     }
 
     private void BeginInteraction()
@@ -896,6 +991,7 @@ public sealed class SchematicViewer3D : UserControl
         {
             _yaw.Angle += delta.X * 0.5d;
             _pitch.Angle = Math.Clamp(_pitch.Angle + delta.Y * 0.4d, -80d, 80d);
+            ScheduleRebuild(cameraOnly: true);
         }
         _lastPoint = point;
         e.Handled = true;
@@ -1046,22 +1142,36 @@ public sealed class SchematicViewer3D : UserControl
         return (x, y, z);
     }
 
-    private readonly record struct Voxel(string Name, string? Properties, bool Full, bool Opaque,
-        BlockModel? Model);
+    private sealed record Voxel(string Name, string Id, string? Properties, bool Opaque, BlockModel? Model, BlockFaces Faces)
+    {
+        public bool WholeCube => Opaque && (Model is { UseFastPath: true } || Model is null &&
+            (Id is "stone" or "granite" or "diorite" or "andesite" or "dirt" or "sand" or "cobblestone" or "bricks" ||
+             Id.EndsWith("_planks", StringComparison.Ordinal) || Id.EndsWith("_concrete", StringComparison.Ordinal)));
+    }
 
     private readonly record struct BlockFaces(Rect Top, Rect Bottom, Rect Side);
 
-    private sealed class MeshBuilder
+    private sealed class MeshBuilder(int capacity = 0)
     {
-        private readonly List<int> _indices = [];
-        private readonly List<Point3D> _positions = [];
-        private readonly List<Point> _textureCoordinates = [];
+        private readonly Int32Collection _indices = new(capacity * 6);
+        private readonly Point3DCollection _positions = new(capacity * 4);
+        private readonly PointCollection _textureCoordinates = new(capacity * 4);
 
-        public bool IsEmpty => _positions.Count == 0;
+        public bool OverBudget { get; private set; }
+        public bool IsPrototype { get; init; }
+        public Func<int, int, int, bool>? ShapeNeighbors { get; set; }
+
+        private bool HasRoom()
+        {
+            if (_positions.Count < 4 * MaxMeshQuads) return true;
+            OverBudget = true;
+            return false;
+        }
 
         /// <summary>四个顶点按「左上、右上、右下、左下」传入，贴图坐标随之对应。</summary>
         public void AddQuad(Point3D p0, Point3D p1, Point3D p2, Point3D p3, Rect uv)
         {
+            if (!HasRoom()) return;
             var start = _positions.Count;
             _positions.Add(p0);
             _positions.Add(p1);
@@ -1083,6 +1193,7 @@ public sealed class SchematicViewer3D : UserControl
         public void AddQuad(Point3D p0, Point3D p1, Point3D p2, Point3D p3, Point t0, Point t1, Point t2,
             Point t3, TextureAtlas.TextureInfo texture)
         {
+            if (!HasRoom()) return;
             var start = _positions.Count;
             _positions.Add(p0);
             _positions.Add(p1);
@@ -1109,18 +1220,17 @@ public sealed class SchematicViewer3D : UserControl
 
         public MeshGeometry3D ToMeshGeometry3D()
         {
-            var positions = new Point3DCollection(_positions);
-            var coordinates = new PointCollection(_textureCoordinates);
-            var indices = new Int32Collection(_indices);
-            positions.Freeze();
-            coordinates.Freeze();
-            indices.Freeze();
-            return new MeshGeometry3D
+            _positions.Freeze();
+            _textureCoordinates.Freeze();
+            _indices.Freeze();
+            var geometry = new MeshGeometry3D
             {
-                Positions = positions,
-                TextureCoordinates = coordinates,
-                TriangleIndices = indices
+                Positions = _positions,
+                TextureCoordinates = _textureCoordinates,
+                TriangleIndices = _indices
             };
+            geometry.Freeze();
+            return geometry;
         }
     }
 }

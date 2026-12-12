@@ -50,6 +50,8 @@ internal static class GlassCommandChrome {
     private static readonly DependencyProperty ToolTipScrollScopeProperty = DependencyProperty.RegisterAttached(
         "ToolTipScrollScope", typeof(ToolTipScrollScope), typeof(GlassCommandChrome),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
+    private static readonly DependencyProperty ToolTipPointerProperty = DependencyProperty.RegisterAttached(
+        "ToolTipPointer", typeof(ToolTipPointer), typeof(GlassCommandChrome), new PropertyMetadata(null));
 
     static GlassCommandChrome() {
         EventManager.RegisterClassHandler(typeof(ScrollViewer), ScrollViewer.ScrollChangedEvent,
@@ -76,28 +78,17 @@ internal static class GlassCommandChrome {
 
     private static void OnNativeToolTipOpened(object sender, RoutedEventArgs args) {
         if (sender is not ToolTip { PlacementTarget: FrameworkElement anchor } tooltip ||
-            WpfToolTipHover.MouseOwner(tooltip) is not { } owner || HasExplicitToolTipPlacement(tooltip, owner, anchor)) return;
+            !UsesWorkbenchToolTipStyle(tooltip.Style) ||
+            WpfToolTipHover.MouseOwner(tooltip) is not { } owner || owner is not IInputElement inputOwner ||
+            HasExplicitToolTipPlacement(tooltip, owner, anchor)) return;
+        if (tooltip.GetValue(ToolTipPointerProperty) is not null) return;
+        tooltip.SetValue(ToolTipPointerProperty, new ToolTipPointer(tooltip, anchor, inputOwner));
+    }
 
-        // Each presentation source has its own root, including popups and small secondary windows. It also sees
-        // movement over disabled owners whose ToolTipService.ShowOnDisabled is enabled.
-        var inputRoot = PresentationSource.FromVisual(anchor)?.RootVisual as UIElement ?? anchor;
-        void Follow(Point pointer) {
-            if (new Rect(anchor.RenderSize).Contains(pointer)) PositionToolTipAtPointer(tooltip, pointer);
-        }
-        MouseEventHandler moved = (_, input) => {
-            if (tooltip.IsOpen) Follow(input.GetPosition(anchor));
-        };
-        void StopFollowing(object _, RoutedEventArgs __) {
-            inputRoot.RemoveHandler(Mouse.PreviewMouseMoveEvent, moved);
-            anchor.Unloaded -= StopFollowing;
-            tooltip.Closed -= StopFollowing;
-            tooltip.ClearValue(System.Windows.Controls.ToolTip.PlacementProperty);
-            tooltip.ClearValue(System.Windows.Controls.ToolTip.PlacementRectangleProperty);
-        }
-        inputRoot.AddHandler(Mouse.PreviewMouseMoveEvent, moved, handledEventsToo: true);
-        anchor.Unloaded += StopFollowing;
-        tooltip.Closed += StopFollowing;
-        Follow(Mouse.GetPosition(anchor));
+    private static bool UsesWorkbenchToolTipStyle(Style? style) {
+        for (; style is not null; style = style.BasedOn)
+            if (DefaultToolTipPlacements.TryGetValue(style, out _)) return true;
+        return false;
     }
 
     private static bool HasExplicitToolTipPlacement(ToolTip tooltip, DependencyObject owner, FrameworkElement anchor) {
@@ -129,7 +120,62 @@ internal static class GlassCommandChrome {
         // The native popup places and flips this anchor at the screen edge.
         var anchor = new Rect(pointer.X + 12, pointer.Y + 18, 0, 0);
         if (tooltip.PlacementRectangle != anchor) tooltip.PlacementRectangle = anchor;
-        if (tooltip.Placement != PlacementMode.Bottom) tooltip.Placement = PlacementMode.Bottom;
+        if (tooltip.Placement != PlacementMode.RelativePoint) tooltip.Placement = PlacementMode.RelativePoint;
+    }
+
+    private sealed class ToolTipPointer {
+        private readonly ToolTip _tooltip;
+        private readonly FrameworkElement _anchor;
+        private readonly IInputElement _owner;
+        private readonly UIElement _inputRoot;
+        private readonly MouseEventHandler _moved;
+        private DispatcherOperation? _position;
+        private Point _pointer;
+
+        internal ToolTipPointer(ToolTip tooltip, FrameworkElement anchor, IInputElement owner) {
+            _tooltip = tooltip; _anchor = anchor; _owner = owner;
+            // Watch the presentation root, including movement over disabled tooltip owners.
+            _inputRoot = PresentationSource.FromVisual(anchor)?.RootVisual as UIElement ?? anchor;
+            _moved = OnMouseMove;
+            _inputRoot.AddHandler(Mouse.PreviewMouseMoveEvent, _moved, handledEventsToo: true);
+            _inputRoot.MouseLeave += OnMouseLeave;
+            _anchor.Unloaded += Stop;
+            _tooltip.Closed += Stop;
+            var pointer = Mouse.GetPosition(anchor);
+            if (new Rect(anchor.RenderSize).Contains(pointer)) PositionToolTipAtPointer(tooltip, pointer);
+        }
+
+        private void OnMouseMove(object sender, MouseEventArgs args) => Move(args.GetPosition(_anchor), _owner.IsMouseOver);
+
+        private void Move(Point pointer, bool overOwner) {
+            if (!_tooltip.IsOpen) return;
+            if (!overOwner || !new Rect(_anchor.RenderSize).Contains(pointer)) {
+                // WPF's opening-time safe area also includes the old popup position.
+                WpfToolTipHover.Dismiss(_tooltip);
+                return;
+            }
+            _pointer = pointer;
+            if (_position?.Status == DispatcherOperationStatus.Pending) return;
+            _position = _anchor.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => {
+                _position = null;
+                if (_tooltip.IsOpen) PositionToolTipAtPointer(_tooltip, _pointer);
+            }));
+        }
+
+        private void OnMouseLeave(object sender, MouseEventArgs args) => WpfToolTipHover.Dismiss(_tooltip);
+
+        private void Stop(object sender, RoutedEventArgs args) {
+            _position?.Abort();
+            _position = null;
+            _inputRoot.RemoveHandler(Mouse.PreviewMouseMoveEvent, _moved);
+            _inputRoot.MouseLeave -= OnMouseLeave;
+            _anchor.Unloaded -= Stop;
+            _tooltip.Closed -= Stop;
+            _tooltip.ClearValue(ToolTipPointerProperty);
+            _tooltip.ClearValue(System.Windows.Controls.ToolTip.PlacementProperty);
+            _tooltip.ClearValue(System.Windows.Controls.ToolTip.PlacementRectangleProperty);
+            if (sender == _anchor) WpfToolTipHover.Dismiss(_tooltip);
+        }
     }
 
     private static void OnToolTipViewportScrolled(object sender, ScrollChangedEventArgs args) {
@@ -188,7 +234,8 @@ internal static class GlassCommandChrome {
             if (current is FrameworkElement candidate && GlassMaterial.GetWallpaperSource(candidate) is not null) return candidate;
         return element;
     }
-    internal static FrameworkElementFactory PopupRoot(FrameworkElementFactory content, bool darkText, double radius, Thickness padding, bool allowDesktopBackdrop = false) {
+    internal static FrameworkElementFactory PopupRoot(FrameworkElementFactory content, bool darkText, double radius, Thickness padding,
+        bool allowDesktopBackdrop = false, bool extendWallpaper = false) {
         var root = new FrameworkElementFactory(typeof(Grid));
         root.SetValue(GlassPopupBackdrop.EnableProperty, true);
         root.SetValue(GlassPopupBackdrop.CornerRadiusProperty, radius);
@@ -203,6 +250,7 @@ internal static class GlassCommandChrome {
         surface.SetValue(GlassSurface.HighlightOpacityProperty, 0d);
         surface.SetValue(GlassSurface.IsBackdropSurfaceProperty, true);
         surface.SetValue(GlassSurface.BlurRadiusProperty, allowDesktopBackdrop ? 24d : 16d);
+        if (extendWallpaper) surface.SetValue(GlassSurface.ExtendWallpaperProperty, true);
         surface.SetValue(GlassSurface.TintOpacityProperty, allowDesktopBackdrop ? 1d : .72d);
         surface.AppendChild(content); root.AppendChild(surface); return root;
     }
@@ -230,7 +278,7 @@ internal static class GlassCommandChrome {
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
         presenter.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
         var template = new ControlTemplate(typeof(ToolTip)) {
-            VisualTree = PopupRoot(presenter, darkText, 10, new Thickness(11, 7, 11, 8), allowDesktopBackdrop: true)
+            VisualTree = PopupRoot(presenter, darkText, 10, new Thickness(11, 7, 11, 8), allowDesktopBackdrop: true, extendWallpaper: true)
         };
         // Give plain strings their own layout before the popup measures them.
         var text = new FrameworkElementFactory(typeof(TextBlock));
@@ -318,9 +366,19 @@ internal static class GlassCommandChrome {
 
         internal static bool DismissInScope(ToolTipScrollScope scope) {
             object? service = Service?.GetValue(null);
-            if (service is null || DismissCurrent is null ||
+            if (service is null ||
                 Current?.GetValue(service) is not ToolTip { IsOpen: true, PlacementTarget: { } owner } ||
                 !ReferenceEquals(owner.GetValue(ToolTipScrollScopeProperty), scope)) return false;
+            return Dismiss(service);
+        }
+
+        internal static void Dismiss(ToolTip tooltip) {
+            object? service = Service?.GetValue(null);
+            if (service is not null && ReferenceEquals(Current?.GetValue(service), tooltip)) Dismiss(service);
+        }
+
+        private static bool Dismiss(object service) {
+            if (DismissCurrent is null) return false;
             DismissCurrent.Invoke(service, null);
             return true;
         }

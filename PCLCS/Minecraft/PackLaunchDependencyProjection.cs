@@ -61,12 +61,12 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
             }
         }
         BuildReport(baseline, token);
-        var existingIssues = baseline.Issues.Select(issue => IssueKey(issue, false)).ToHashSet();
+        var existingIssues = baseline.Issues.ToLookup(issue => IssueKey(issue, false));
         var unmet = baseline.Edges.Where(edge => edge.Evaluated && edge.StateValue == ModDependencyMatchState.Unsatisfied &&
             edge.Requirement.KindValue is ModDependencyKind.Required or ModDependencyKind.Optional)
             .Select(edge => RequirementKey(edge.Owner, edge.Requirement, false)).ToHashSet();
         var duplicateCounts = baseline.Issues.Where(issue => issue.KindValue == ModDependencyIssueKind.DuplicateId)
-            .ToDictionary(issue => issue.Owner.Id, issue => issue.RelatedMods.Count, StringComparer.Ordinal);
+            .ToLookup(issue => issue.Owner.Id, StringComparer.Ordinal);
         var satisfied = baseline.Edges.Where(edge => edge.Evaluated && edge.StateValue == ModDependencyMatchState.Satisfied)
             .Select(edge => RequirementKey(edge.Owner, edge.Requirement, false)).ToHashSet();
         var oldUnknown = baseline.Edges.Where(Unverified)
@@ -75,23 +75,27 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
             token.ThrowIfCancellationRequested();
             if (issue.KindValue == ModDependencyIssueKind.Recommendation) continue;
             if (issue.KindValue == ModDependencyIssueKind.DuplicateId) {
-                int originalCount = duplicateCounts.GetValueOrDefault(issue.Owner.Id);
+                int originalCount = duplicateCounts[issue.Owner.Id].Where(old => old.IsError || !issue.IsError)
+                    .Select(old => old.RelatedMods.Count).DefaultIfEmpty(0).Max();
                 if (issue.RelatedMods.Count > Math.Max(1, originalCount) &&
                     (complete || issue.RelatedMods.Any(IsChanged))) result.Issues.Add(issue);
                 continue;
             }
-            if (existingIssues.Contains(IssueKey(issue, true))) continue;
+            if (existingIssues[IssueKey(issue, true)].Any(old => old.IsError || !issue.IsError)) continue;
             // The same requirement was already unmet even if its diagnosis changed from missing to wrong version.
             if (issue.Requirement is not null && unmet.Contains(RequirementKey(issue.Owner, issue.Requirement, true))) continue;
             if (complete || IsNewOwner(issue.Owner) ||
                 (issue.Requirement is not null && satisfied.Contains(RequirementKey(issue.Owner, issue.Requirement, true))) ||
-                (issue.KindValue is ModDependencyIssueKind.VersionMismatch or ModDependencyIssueKind.Incompatible && issue.RelatedMods.Any(IsChanged)))
+                (issue.KindValue is ModDependencyIssueKind.VersionMismatch or ModDependencyIssueKind.Incompatible or
+                    ModDependencyIssueKind.DependencySelection or ModDependencyIssueKind.LoadOrderCycle && issue.RelatedMods.Any(IsChanged)))
                 result.Issues.Add(issue);
         }
         foreach (TEdge edge in report.Edges.Where(Unverified)) {
             token.ThrowIfCancellationRequested();
             var key = RequirementKey(edge.Owner, edge.Requirement, true);
-            if (!oldUnknown.Contains(key) && (complete || IsNewOwner(edge.Owner) || satisfied.Contains(key)))
+            bool changedProvider = edge.Providers.Any(IsChanged);
+            if ((!oldUnknown.Contains(key) || changedProvider) &&
+                (complete || IsNewOwner(edge.Owner) || changedProvider || satisfied.Contains(key)))
                 result.Notices.Add($"无法核对 {edge.Owner.Display} 的兼容性声明：{edge.Requirement.Display}");
         }
         if (report.MetadataIncomplete) {

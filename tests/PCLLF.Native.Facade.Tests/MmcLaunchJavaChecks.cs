@@ -64,6 +64,8 @@ internal static class MmcLaunchJavaChecks {
     }
     private static void Preferences() {
         using Fixture fixture = new();
+        var quoted = Select(fixture, new(MmcLaunchPreferenceMode.UsePackage, "\"" + Java8 + "\"", false), []);
+        Require(quoted.State == MmcLaunchJavaState.CurrentView && quoted.RuntimeJava.Major == 8, "Quoted Java executable was not resolved.");
         var forced = Select(fixture, new(MmcLaunchPreferenceMode.Custom, Java21, true), [Catalog(Java8, 8)]);
         Require(forced.RequiresVariantAdoption && forced.RuntimeJava.Major == 21 && forced.Environment.JavaMajor == 21 && forced.Diagnostics.Any(d => d.Code == "MMC_JAVA_VARIANT_REQUIRED"),
             "A legal forced new Java environment was silently bound to the old view or pinned to MC1.7.10 Java8.");

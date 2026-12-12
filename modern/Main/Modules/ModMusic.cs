@@ -42,5 +42,7 @@ public static class ModMusic {
     public static void MusicRefreshPlay(bool ShowHint, bool IsFirstLoad = false) => Native.RefreshPlay(ShowHint, IsFirstLoad);
     public static bool MusicPause() => Native.Pause();
     internal static void SetShellAudioActive(bool active) => Native.SetShellAudioActive(active);
+    internal static PCLCS.ShellMusicSnapshot CaptureShellAudio() => Native.CaptureShellAudio();
+    internal static void RestoreShellAudio(PCLCS.ShellMusicSnapshot snapshot) => Native.RestoreShellAudio(snapshot);
     public static bool MusicResume() => Native.Resume();
 }

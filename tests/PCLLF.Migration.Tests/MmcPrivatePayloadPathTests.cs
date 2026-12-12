@@ -14,6 +14,8 @@ internal static partial class MmcInstanceBackendTests {
                 Console.WriteLine("PASS explicit private payload import probe (one original 2003-file import case).");
             } else if (launchChecks) {
                 (string Name, Action Run)[] focused = [
+                    ("MMC complete launch has no recovery batch and a missing object is restored once", () => MissingLaunchObject().GetAwaiter().GetResult()),
+                    ("MMC snapshot reuse rechecks the current primary and bundled support", LaunchPreparation),
                     ("MMC parallel prepared launch validation reuses valid support and unwraps tail-file tamper as IOException", ParallelLaunchValidationDetectsTailCorruption),
                     ("MMC final launch validation rechecks replaced ancestor junctions even after a clean validation pass", LaunchValidationRejectsReplacedAncestorJunction),
                     ("MMC launch preparation accepts 128-segment host library targets and final validation allows deeper targets", DeepTargetLaunchValidation),

@@ -86,7 +86,59 @@ internal static class ShellPersonalizationChecks
         } finally { chooser.Close(); VisualAssetChecks.Drain(); }
     }
 
-    private static void ClassicFrostSamplesWallpaper()
+    internal static void ChooserSavesBothStyles(FixtureEnvironment environment)
+    {
+        const string styleKey = "UiShellStyle";
+        const string registryPath = @"HKEY_CURRENT_USER\Software\PCL Living Fork";
+        object backend = Native.Field(typeof(Settings), "Backend").GetValue(null)!;
+        object host = Native.Get(backend, "host")!;
+        var has = (Func<string, string, bool>)Native.Get(host, "HasRegistry")!;
+        var read = (Func<string, string, string?, string?>)Native.Get(host, "ReadRegistry")!;
+        var write = (Action<string, string, string?>)Native.Get(host, "WriteRegistry")!;
+        var cache = Settings.Entries[styleKey].ValueCache;
+        cache.TryGetValue("", out var previous);
+        string? saved = null;
+        Native.Set(host, "HasRegistry", new Func<string, string, bool>((path, key) =>
+            path == registryPath && key == styleKey ? saved is not null : has(path, key)));
+        Native.Set(host, "ReadRegistry", new Func<string, string, string?, string?>((path, key, fallback) =>
+            path == registryPath && key == styleKey ? saved ?? fallback : read(path, key, fallback)));
+        Native.Set(host, "WriteRegistry", new Action<string, string, string?>((path, key, value) => {
+            if (path == registryPath && key == styleKey) saved = value;
+            else write(path, key, value);
+        }));
+        try {
+            foreach (var (style, label) in new[] { (1, "现代工作台"), (0, "经典界面") }) {
+                saved = null;
+                cache.Clear();
+                Native.Check(Settings.Get<int>(styleKey) == 1 && !Settings.HasSaved(styleKey),
+                    "The chooser test must start with an unsaved default style.");
+                var chooser = (Window)Activator.CreateInstance(Native.Type("PCL.ShellStyleChooser"), Native.Flags, null,
+                    new object[] { 1, false }, null)!;
+                Host(chooser);
+                try {
+                    GlassFeedbackChecks.Visuals(chooser).OfType<RadioButton>()
+                        .Single(tile => AutomationProperties.GetName(tile) == label).IsChecked = true;
+                    Native.Check(!Settings.HasSaved(styleKey), "Selection wrote the style before confirmation.");
+                    GlassFeedbackChecks.Visuals(chooser).OfType<Button>()
+                        .Single(button => AutomationProperties.GetName(button) == "确定")
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    cache.Clear();
+                    Native.Check(Settings.HasSaved(styleKey) && Settings.Get<int>(styleKey) == style,
+                        $"The confirmed style {style} did not survive a cold settings read from the LF registry.");
+                } finally { if (chooser.IsVisible) chooser.Close(); VisualAssetChecks.Drain(); }
+            }
+        } finally {
+            cache.Clear();
+            if (previous is not null) cache[""] = previous;
+            Native.Set(host, "HasRegistry", has);
+            Native.Set(host, "ReadRegistry", read);
+            Native.Set(host, "WriteRegistry", write);
+        }
+        environment.AssertNoForbiddenIo();
+        Console.WriteLine("PASS both first-run interface choices survive a cold settings read.");
+    }
+
+    internal static void ClassicFrostSamplesWallpaper()
     {
         var wallpaper = new Canvas {
             Width = 240, Height = 160, Margin = new Thickness(37, 31, 0, 0),
@@ -100,10 +152,14 @@ internal static class ShellPersonalizationChecks
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
         };
         var root = new Grid { Background = Brushes.Black, Children = { wallpaper, frost } };
+        root.Resources["ColorBrushBackground"] = Brushes.Black;
         var window = new Window { Width = 320, Height = 230, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Content = root };
         Host(window);
         try {
+            var slice = (Border)frost.Children[0];
+            double Radius() => ((System.Windows.Media.Effects.BlurEffect)slice.Effect).Radius;
             Color bare = Sample(156, 106);
+            Native.Check(frost.TintOpacity == 1, "Classic tint changed without a wallpaper sample.");
             ClassicFrost.SetBackdrop(root, wallpaper);
             window.UpdateLayout();
             VisualAssetChecks.Drain();
@@ -111,9 +167,23 @@ internal static class ShellPersonalizationChecks
             Color outside = Sample(156, 50);
             Native.Check(bare.R > 200 && bare.B < 30 && blurred.R > 50 && blurred.B > 50 && outside.R > 200 && outside.B < 30,
                 $"Classic frost did not blur the wallpaper at the correct offset or stayed visible outside the card. Bare {bare}, blur {blurred}, outside {outside}.");
+            Native.Check(Radius() == 24 && frost.TintOpacity == .8, "Classic cards did not use the wallpaper material.");
+            frost.IsSidebar = true;
+            Native.Check(Radius() == 36 && frost.TintOpacity == .72, "Classic navigation did not switch to its softer wallpaper material.");
+            wallpaper.Opacity = .35;
+            VisualAssetChecks.Drain();
+            Color clearLeft = Sample(156, 50), clearRight = Sample(158, 50);
+            Color frostedLeft = Sample(156, 106), frostedRight = Sample(158, 106);
+            Native.Check(clearLeft.R - clearRight.R > 50 && clearRight.B - clearLeft.B > 50,
+                "The dimmed wallpaper fixture did not retain a sharp edge outside the frosted surface.");
+            Native.Check(frostedLeft.R > 20 && frostedLeft.B > 20 && frostedRight.R > 20 && frostedRight.B > 20 &&
+                Math.Abs(frostedLeft.R - frostedRight.R) < 16 && Math.Abs(frostedLeft.B - frostedRight.B) < 16,
+                $"Sharp wallpaper showed through the translucent blur sample. Frosted edge {frostedLeft} → {frostedRight}.");
             wallpaper.Background = null;
-            Native.Check(frost.Children[0].Visibility == Visibility.Collapsed, "Classic frost continued sampling after the wallpaper was cleared.");
+            Native.Check(slice.Visibility == Visibility.Collapsed && frost.TintOpacity == 1 && frost.Background is null,
+                "Classic frost continued sampling or tinting after the wallpaper was cleared.");
         } finally { window.Close(); VisualAssetChecks.Drain(); }
+        Console.WriteLine("PASS classic wallpaper frost: aligned clipped sample, card/sidebar radius and tint, and wallpaper removal fallback.");
 
         Color Sample(int x, int y)
         {
