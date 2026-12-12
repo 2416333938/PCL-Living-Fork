@@ -515,7 +515,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     child.FabricParentKey = fabricParent.Key;
         }
 
-        private static IEnumerable<string> ReadJarJarPaths(ZipArchive archive, TMod? owner) {
+        private static IEnumerable<string> ReadJarJarPaths(ZipArchive archive, TMod owner) {
             var metadata = archive.GetEntry("META-INF/jarjar/metadata.json");
             if (metadata is null) return [];
             var paths = new List<string>();
