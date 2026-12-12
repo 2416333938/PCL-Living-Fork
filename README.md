@@ -92,6 +92,8 @@
 <div align="center">
 
 <a href="https://github.com/DDZmumo"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/dev-ddzmumo-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/assets/dev-ddzmumo-light.svg"><img src="docs/assets/dev-ddzmumo-light.svg" alt="DDZmumo - PCL-LF 主开发者" width="412"></picture></a>&nbsp;&nbsp;<a href="https://github.com/Hydrogen-Peroxide"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/dev-hydrogen-peroxide-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/assets/dev-hydrogen-peroxide-light.svg"><img src="docs/assets/dev-hydrogen-peroxide-light.svg" alt="过氧化氢 (@Hydrogen-Peroxide) - 协助开发者 / PCL-SE 主开发者" width="412"></picture></a>
+<br />
+<a href="https://github.com/CosmicComplier"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/dev-cosmic-complier-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/assets/dev-cosmic-complier-light.svg"><img src="docs/assets/dev-cosmic-complier-light.svg" alt="宇宙编译器 (@CosmicComplier) - PCL-LF 贡献者" width="412"></picture></a>
 
 </div>
 
