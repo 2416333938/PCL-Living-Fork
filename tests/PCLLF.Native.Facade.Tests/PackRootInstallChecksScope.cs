@@ -316,7 +316,21 @@ internal sealed class PackRootInstallChecksScope
         }
     }
     internal void Settle(ModLoader.LoaderCombo<string> root){Until(()=>AllNodes(root).All(loader=>loader.State!=ModBase.LoadState.Loading)&&TransientStopped(),"real root/cleanup/task/network producer barrier");ReportCompletion("settled "+root.Name);}
-    internal void Finish(){foreach(var root in roots)Settle(root);ReportCompletion("before common file-task barrier");files.FinishActualTasks();ReportCompletion("after common file-task barrier");Native.Check(TransientStopped()&&ModNet.NetManager.FileRemain==0&&ModNet.NetManager.Tasks.All(task=>task.State is ModBase.LoadState.Finished or ModBase.LoadState.Canceled or ModBase.LoadState.Failed),"HMCL downloader/cleanup is not complete.");Native.Check(StoppedTransfers>0&&TransportUsed,"HMCL actual metadata/client/library/assets HTTP transfer was not observed.");Native.Check(Forbidden==0&&unknownSources.IsEmpty,"HMCL attempted an external dependency, even if caught.");environment.AssertNoForbiddenIo();}
+    internal void Finish() {
+        foreach (var root in roots) Settle(root);
+        ReportCompletion("before common file-task barrier");
+        files.FinishActualTasks();
+        // Draining posted callbacks can start the installer's delayed cleanup after the last
+        // root settled. Wait for those producers too before checking exclusive file access.
+        bool Drained() => TransientStopped() && Volatile.Read(ref ModNet.NetManager.FileRemain) == 0 &&
+            ModNet.NetManager.Tasks.All(task => task.State is ModBase.LoadState.Finished or ModBase.LoadState.Canceled or ModBase.LoadState.Failed);
+        Until(Drained, "final download and cleanup after draining file-task callbacks");
+        ReportCompletion("after common file-task barrier");
+        Native.Check(Drained(), "HMCL downloader/cleanup is not complete.");
+        Native.Check(StoppedTransfers > 0 && TransportUsed, "HMCL actual metadata/client/library/assets HTTP transfer was not observed.");
+        Native.Check(Forbidden == 0 && unknownSources.IsEmpty, "HMCL attempted an external dependency, even if caught.");
+        environment.AssertNoForbiddenIo();
+    }
     internal bool ExclusiveFiles(){completeFiles.AddRange(Directory.EnumerateFiles(Game,"*",SearchOption.AllDirectories));foreach(string file in completeFiles){using FileStream exclusive=new(file,FileMode.Open,FileAccess.ReadWrite,FileShare.None);}return completeFiles.Count>5;}
     internal void StopLoopback()=>server.Dispose();
 }
