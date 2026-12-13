@@ -118,6 +118,7 @@ internal static class LegacyGameSessionTests {
             Check(game.WaitForExit(5000) && !unrelated.HasExited, "Controlled game did not exit independently of the unrelated process.");
             identity.WatcherCompleted = true;
             backup.OnProcessStopped(instance, entry, normalExit: true);
+            Check(backup.ModUpdateBlockReason(root) is null, "A stopped game blocked Mod updates while an unrelated JVM stayed live.");
             Check(!backup.HasActiveGame(root) &&
                 Directory.GetFiles(backup.Store(root), "world.zip", SearchOption.AllDirectories).Length == 1 &&
                 Directory.GetFiles(data.Address("world-backup-sessions"), "*.json").Length == 0,
@@ -146,6 +147,7 @@ internal static class LegacyGameSessionTests {
         };
 
         void CheckRunning() {
+            Check(backup.ModUpdateBlockReason(root) is not null, "Mod update missed the live successor after the entry JVM exited.");
             personal.RecoverExitedSessions();
             quick.RecoverExitedSessions();
             Check(backup.HasActiveGame(root, entry) && personal.HasActiveSession(root) && personal.Prepare(instance) is null && quick.HasRunningSessions() &&

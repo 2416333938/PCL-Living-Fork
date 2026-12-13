@@ -209,6 +209,7 @@ public static class LegacySettingsDefinitions {
         Add("UiMusicStop", false);
         Add("UiMusicStart", false);
         Add("UiMusicRandom", true);
+        Add("UiMusicRepeatOne", false);
         Add("UiMusicAuto", true);
         Add("UiMusicVisualizerEnabled", true);
         Add("UiMusicVisualizerStyle", 0);

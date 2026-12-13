@@ -276,7 +276,7 @@ internal static class GlassShellChecks
             MusicPlaylistFrost(window, view, icon);
             AudioVisualization();
             PopupMaterialAtWindowEdge(window);
-            ExtendedWallpaperSample(window);
+            ExtendedWallpaperSample(window, view);
             VideoNavigationCadence();
             WallpaperOutputSizing(environment.Data);
             VideoFrameContinuity(window);
@@ -1180,6 +1180,7 @@ internal static class GlassShellChecks
                         "Account-card content must keep the same sharp rendering in both background modes.");
                 }
             }
+            CheckAccountArc(window, view, workspace, deck, cards, image);
         } finally {
             view.SetWallpaper(image);
             view.SetDesktopBackdropActive(false);
@@ -1187,6 +1188,121 @@ internal static class GlassShellChecks
             view.SetAccountWorkspace(null!, null!);
             Flush(window);
         }
+    }
+
+    private static void CheckAccountArc(Window window, GlassLauncherView view, object workspace, Grid deck,
+        List<FrameworkElement> cards, ImageSource image)
+    {
+        var previous = (Button)Native.Get(workspace, "_previousCard")!;
+        var next = (Button)Native.Get(workspace, "_nextCard")!;
+        var dots = (StackPanel)Native.Get(workspace, "_dots")!;
+        var motion = (SpringMotion)Native.Get(workspace, "_deckMotion")!;
+        double originalWidth = view.Width, originalHeight = view.Height;
+        view.SetDesktopBackdropActive(false);
+        view.SetWallpaper(image);
+        view.SetState(State(image, useDarkText: false));
+        cards.Clear();
+        deck.Children.Clear();
+        for (int i = 0; i < 9; i++)
+        {
+            string name = "Player" + (i + 1);
+            bool microsoft = i == 3;
+            var card = (FrameworkElement)Native.Call(workspace.GetType(), "AccountCard", workspace, name, name,
+                microsoft ? "正版账号" : "离线账号", microsoft, microsoft ? image : null,
+                (Action)(() => { }), (Action)(() => { }), microsoft, null, true, null, "00000000000000000000000000000123")!;
+            deck.Children.Add(card);
+            cards.Add(card);
+            dots.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = Brushes.White, Margin = new Thickness(3, 0, 3, 0) });
+        }
+        Native.Set(workspace, "_front", 4);
+        motion.Snap(4);
+        static Point Mid(Rect rect) => new(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+        static StackPanel Profile(FrameworkElement card) => (StackPanel)((Grid)((Grid)card.Tag).Children[0]).Tag;
+        void CheckGeometry()
+        {
+            var size = cards[4].RenderSize;
+            double maxOffset = 0;
+            foreach (var card in cards)
+            {
+                Rect face = Bounds(card, view);
+                Rect portrait = Bounds((FrameworkElement)Profile(card).Children[0], view);
+                // One layout size; depth only scales the face uniformly, never past full size.
+                Native.Check(card.RenderSize == size && face.Height <= size.Height + .001 &&
+                    Math.Abs(face.Width / face.Height - size.Width / size.Height) < .001,
+                    $"Account cards must share one size and scale uniformly: {face.Size} vs {size}.");
+                // Portrait, name, kind and action form one group centred in the card.
+                Rect action = Bounds((FrameworkElement)Profile(card).Children[3], view);
+                Rect group = Rect.Union(portrait, action);
+                double offset = (Mid(group) - Mid(face)).Length;
+                Native.Check(portrait.Width > 0 && offset < .5 && Math.Abs(Mid(portrait).X - Mid(face).X) < .01 &&
+                    Math.Abs(Mid(action).X - Mid(face).X) < .5 && action.Width < face.Width * .7,
+                    $"Account card layout: portrait {portrait}, action {action} in {face}.");
+                maxOffset = Math.Max(maxOffset, offset);
+            }
+            Console.WriteLine($"Account carousel: {cards.Count} cards at {size}, max group offset {maxOffset:F3} DIP.");
+        }
+        foreach (var (width, height) in new[] { (810, 470), (1120, 720), (1400, 800) })
+        {
+            view.Width = width; view.Height = height;
+            Flush(window);
+            CheckGeometry();
+            var center = Bounds(cards[4], view);
+            var left = Bounds(previous, view);
+            var right = Bounds(next, view);
+            var pager = Bounds(dots, view);
+            Native.Check(left.Width >= 39 && right.Width >= 39 && Math.Abs(Mid(left).Y - Mid(center).Y) < 2 &&
+                Math.Abs(Mid(right).Y - Mid(center).Y) < 2 && pager.Bottom < center.Top &&
+                Math.Abs(Mid(pager).X - Mid(center).X) < 2, "Account navigation lost its side arrows or top indicator.");
+            foreach (var item in cards)
+            {
+                Rect face = Bounds(item, view);
+                Native.Check(face.Left > left.Right && face.Right < right.Left, "An account card covered a navigation arrow.");
+                Native.Check(((Grid)item.Tag).IsHitTestVisible == (item == cards[4]), "Rear account controls were actionable.");
+            }
+            Native.Check(Bounds((FrameworkElement)Profile(cards[4]).Children[3], view).Bottom < center.Bottom - 22,
+                "The account action overlapped the UUID footer.");
+            if (width < 1120) continue;
+            double previousStrip = center.Width;
+            Rect inner = center;
+            for (int i = 1; i <= 4; i++)
+            {
+                Rect a = Bounds(cards[4 - i], view), b = Bounds(cards[4 + i], view);
+                double strip = b.Right - inner.Right;
+                // Each layer recedes: smaller, vertically within the one before it, and
+                // showing a narrower strip beyond it on both sides.
+                Native.Check(Math.Abs(Mid(a).X + Mid(b).X - 2 * Mid(center).X) < 2 &&
+                    Math.Abs(a.Height - b.Height) < .5 && b.Height < inner.Height - 1 &&
+                    b.Top >= inner.Top && b.Bottom <= inner.Bottom &&
+                    strip > 0 && strip < previousStrip && b.Left < inner.Right,
+                    "Cards must recede symmetrically along the arc and stack tighter toward both ends.");
+                if (i == 1 && width >= 1400) Native.Check(strip >= center.Width * .5,
+                    "The nearest accounts no longer expose enough of their faces.");
+                if (i == 1)
+                {
+                    foreach (int neighbor in new[] { 3, 5 })
+                        NoOverlap(center, Bounds((FrameworkElement)Profile(cards[neighbor]).Children[0], view),
+                            "The front card covered a neighbouring portrait.");
+                    // Each nearest neighbour shows its UUID on the edge the front card leaves exposed.
+                    static TextBlock Uuid(FrameworkElement card) => ((Grid)((Grid)card.Tag).Children[0]).Children
+                        .OfType<Decorator>().Select(footer => footer.Child).OfType<TextBlock>().Single(text => text.Text.StartsWith("UUID"));
+                    Rect front = Bounds(Uuid(cards[4]), view), before = Bounds(Uuid(cards[3]), view), after = Bounds(Uuid(cards[5]), view);
+                    Native.Check(front.Left < center.Left + 24 && before.Right <= center.Left && after.Left >= center.Right &&
+                        new[] { 3, 4, 5 }.All(index => ((FrameworkElement)Uuid(cards[index]).Parent).Opacity > .99),
+                        $"UUID footers must show on the front and nearest cards: {before} | {front} | {after}.");
+                }
+                previousStrip = strip;
+                inner = b;
+            }
+        }
+        motion.Snap(4.5);
+        Flush(window);
+        CheckGeometry();
+        motion.Snap(4);
+        next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, next));
+        VisualAssetChecks.Pump(() => Panel.GetZIndex(cards[5]) > Panel.GetZIndex(cards[4]), "switch to next account card");
+        previous.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, previous));
+        VisualAssetChecks.Pump(() => Panel.GetZIndex(cards[4]) > Panel.GetZIndex(cards[5]), "switch to previous account card");
+        view.Width = originalWidth; view.Height = originalHeight;
     }
 
     private static bool IsWithin(DependencyObject element, DependencyObject ancestor)
@@ -2064,8 +2180,13 @@ internal static class GlassShellChecks
         }
     }
 
-    private static void ExtendedWallpaperSample(Window window)
+    private static void ExtendedWallpaperSample(Window window, GlassLauncherView view)
     {
+        if (SystemParameters.HighContrast) return;
+        var preferences = typeof(GlassSurface).Assembly.GetType("PCLLF.Wpf.Glass.GlassSystemPreferences", throwOnError: true)!;
+        var transparency = Native.Property(preferences, "TransparencyEnabled");
+        var prior = transparency.GetValue(null);
+        var previousImage = Part<Image>(view, "WallpaperImage").Source;
         var viewport = (Canvas)window.Content;
         var host = new Border { Width = 80, Height = 64 };
         Canvas.SetLeft(host, 80);
@@ -2074,10 +2195,20 @@ internal static class GlassShellChecks
         var surface = new GlassSurface { Width = 120, Height = 64, Background = Brushes.Transparent, BlurRadius = 16, HighlightOpacity = 0 };
         GlassMaterial.SetWallpaperSource(surface, wallpaper);
         GlassMaterial.SetWallpaperHost(surface, host);
-        viewport.Children.Add(host); viewport.Children.Add(surface);
         try {
+            // Simulate Windows transparency being off in the test process only.
+            transparency.SetValue(null, false);
+            view.SetWallpaper(wallpaper);
+            var sidebar = Part<GlassSurface>(view, "SecondarySurface");
+            Native.Check(sidebar.IsTransparencyActive && sidebar.PaintsWallpaper && sidebar.BlurRadius > 0 &&
+                !Part<GlassSurface>(view, "NavigationSurface").IsTransparencyActive,
+                "The modern sidebar must sample the wallpaper independently of the detached desktop rail.");
+            view.SetWallpaper(null!);
+            Native.Check(!sidebar.IsTransparencyActive, "Clearing the wallpaper re-enabled disabled desktop effects.");
+            viewport.Children.Add(host); viewport.Children.Add(surface);
             Flush(window);
-            if (!surface.IsTransparencyActive) return;
+            Native.Check(surface.IsTransparencyActive && !GlassMaterial.AllowsTransparency(host),
+                "Turning off desktop effects must preserve local wallpaper frost without enabling desktop glass.");
             byte[] Sample(int x) {
                 var bitmap = new RenderTargetBitmap(120, 64, 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(surface);
@@ -2091,7 +2222,11 @@ internal static class GlassShellChecks
             Flush(window);
             Native.Check(Sample(16).Zip(inside).All(channel => Math.Abs(channel.First - channel.Second) < 5),
                 "A wallpaper-sampling popup changed to a solid color past the launcher panel boundary.");
+            GlassMaterial.SetIsEnabled(surface, false);
+            Native.Check(!surface.IsTransparencyActive, "Explicit material opt-out must still win over wallpaper frost.");
         } finally {
+            transparency.SetValue(null, prior);
+            view.SetWallpaper(previousImage!);
             viewport.Children.Remove(surface); viewport.Children.Remove(host);
             Flush(window);
         }

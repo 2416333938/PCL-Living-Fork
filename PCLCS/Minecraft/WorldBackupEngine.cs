@@ -129,17 +129,31 @@ public sealed partial class WorldBackupEngine<TInstance> where TInstance : class
         try { return !game.HasExited; } catch { return true; }
     }
 
-    public bool HasActiveGame(string gameFolder, Process? exitedProcess = null) {
+    public bool HasActiveGame(string gameFolder, Process? exitedProcess = null) =>
+        GameBlockReason(gameFolder, exitedProcess) is not null;
+
+    public string? ModUpdateBlockReason(string gameFolder, bool launching = false, TInstance? launchTarget = null) {
+        if (launching && (launchTarget is null ||
+            string.Equals(Full(host.GameFolder(launchTarget)), Full(gameFolder), StringComparison.OrdinalIgnoreCase)))
+            return "启动器仍在执行此游戏目录的启动任务，请等待任务完成再更新 Mod。";
+        return GameBlockReason(gameFolder, null, forModUpdate: true);
+    }
+
+    private string? GameBlockReason(string gameFolder, Process? exitedProcess, bool forModUpdate = false) {
         string target = Full(gameFolder);
-        if (exitedProcess is not null && Alive(exitedProcess)) return true;
+        bool uncertain = false;
+        if (exitedProcess is not null && Alive(exitedProcess)) return "游戏进程尚未确认退出。";
         // An exit callback may still have its old watcher in the launcher's list.
         foreach (WorldBackupWatcher<TInstance>? watch in host.Watchers()) {
             if (watch is null) continue;
             if (watch.Process is not null && !Alive(watch.Process)) continue;
             if (watch.Process is null && (watch.State == WorldBackupWatcherState.Ended || watch.State == WorldBackupWatcherState.Canceled)) continue;
             try {
-                if (watch.Instance is null || string.Equals(Full(host.GameFolder(watch.Instance)), target, StringComparison.OrdinalIgnoreCase)) return true;
-            } catch { return true; }
+                if (watch.Instance is null) return "无法确定正在监控的游戏使用哪个实例。";
+                if (!string.Equals(Full(host.GameFolder(watch.Instance)), target, StringComparison.OrdinalIgnoreCase)) continue;
+                return watch.Process is null ? "此实例的启动监控尚未结束，请稍后重试。" :
+                    $"此实例仍在监控游戏进程（PID {watch.Process.Id}），请等待游戏退出。";
+            } catch { return "无法确认此实例的游戏监控状态，请稍后重试。"; }
         }
         foreach (string name in new[] { "world-backup-sessions", "quickplay-sessions", "options-sessions" }) {
             string folder = host.ProfileAddress(name);
@@ -148,15 +162,64 @@ public sealed partial class WorldBackupEngine<TInstance> where TInstance : class
             foreach (string fileName in Directory.EnumerateFiles(folder, "*.json")) {
                 try {
                     JObject entry = ReadJson(fileName);
-                    if (string.Equals(Full(entry["gameFolder"]!.ToString()), target, StringComparison.OrdinalIgnoreCase) &&
-                        LegacyJavaLaunchIdentity.ReadJournal(entry, exitedProcess) != GameSessionProcessState.Exited) return true;
+                    string? recordedFolder = entry["gameFolder"]?.ToString();
+                    if (forModUpdate && !Path.IsPathFullyQualified(recordedFolder ?? "")) {
+                        uncertain = true;
+                        continue;
+                    }
+                    if (!string.Equals(Full(recordedFolder ?? ""), target, StringComparison.OrdinalIgnoreCase)) continue;
+                    var state = forModUpdate && (entry["pid"] is null || entry["started"] is null)
+                        ? GameSessionProcessState.Unknown
+                        : LegacyJavaLaunchIdentity.ReadJournal(entry, exitedProcess, forModUpdate);
+                    if (forModUpdate && state == GameSessionProcessState.Unknown) {
+                        // Recovery metadata may be incomplete even when the process
+                        // identity is usable. Check the PID and its start time independently.
+                        if (!int.TryParse(entry["pid"]?.ToString(), out int id) || id <= 0 ||
+                            !long.TryParse(entry["started"]?.ToString(), out long started) || started <= 0 ||
+                            (state = LocalGameDataStore.CheckProcess(id, started)) == GameSessionProcessState.Exited) {
+                            uncertain = true;
+                            continue;
+                        }
+                    }
+                    if (state == GameSessionProcessState.Exited) continue;
+                    string source = name switch {
+                        "world-backup-sessions" => "存档备份",
+                        "quickplay-sessions" => "继续游玩",
+                        _ => "设置同步"
+                    };
+                    string pid = entry["pid"]?.Type == JTokenType.Integer ? $"（启动 PID {entry["pid"]}）" : "";
+                    return state == GameSessionProcessState.Active
+                        ? $"此实例的游戏会话仍在运行，请先退出游戏。来源为{source}{pid}。"
+                        : $"无法确认此实例的{source}会话{pid}是否已结束，已暂停更新。请稍后重试。";
                 } catch (Exception ex) {
-                    host.Warn(ex, "无法确认存档所属游戏的运行状态");
-                    return true;
+                    host.Warn(ex, $"无法确认存档所属游戏的运行状态（{name}/{Path.GetFileName(fileName)}）");
+                    // A damaged recovery journal is not a global lock on every
+                    // instance. Continue looking for a real session before deciding.
+                    if (forModUpdate && ex is JsonException or FormatException or OverflowException or FileNotFoundException) {
+                        uncertain = true;
+                        continue;
+                    }
+                    return "无法读取游戏会话记录，已暂停更新。请查看启动器日志。";
                 }
             }
         }
-        return false;
+        return uncertain ? CheckGameLogWriters(target) : null;
+    }
+
+    // Only used for Mod updates with stale or incomplete session evidence.
+    // Readers (including a log viewer) can coexist, a live log writer cannot.
+    private static string? CheckGameLogWriters(string target) {
+        foreach (string name in new[] { "latest.log", "debug.log" }) {
+            try {
+                using var probe = File.Open(Path.Combine(target, "logs", name), FileMode.Open,
+                    FileAccess.Read, FileShare.Read | FileShare.Delete);
+            } catch (FileNotFoundException) {
+            } catch (DirectoryNotFoundException) {
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                return $"此实例的 logs/{name} 正在写入或无法访问，请确认游戏已退出。";
+            }
+        }
+        return null;
     }
 
     private void RequireStopped(string gameFolder, Process? exitedProcess = null) {

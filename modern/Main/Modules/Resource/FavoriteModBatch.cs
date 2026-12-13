@@ -76,27 +76,68 @@ internal static class FavoriteModBatch {
     /// Instances in the current game folder that can receive this resource type, the selected instance first.
     /// Mods need an installed loader. Reads the instance list from disk when it has not loaded yet; call off the UI thread.
     /// </summary>
-    internal static Instance[] Candidates(ResourceTypes type) {
-        if (ModMinecraft.McInstanceListLoader.State != ModBase.LoadState.Finished)
-            ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected,
-                ModLoader.LoaderFolderRunType.ForceRun, MaxDepth: 1, ExtraPath: @"versions\", WaitForExit: true);
+    internal static Instance[] Candidates(ResourceTypes type) =>
+        Snapshot(CancellationToken.None).Where(instance => Eligible(instance, type, CancellationToken.None)).ToArray();
+
+    private static Instance[] Snapshot(CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        var loader = ModMinecraft.McInstanceListLoader;
+        // A scan belongs to the whole launcher. Join it without restarting or cancelling it.
+        if (loader.State is not (ModBase.LoadState.Loading or ModBase.LoadState.Finished))
+            loader.Start(ModMinecraft.McFolderSelected);
+        loader.WaitForExit(c: token, StartIfNeeded: false);
+        token.ThrowIfCancellationRequested();
         Instance? current = ModMinecraft.McInstanceSelected;
         var groups = ModMinecraft.McInstanceList
             .Where(pair => pair.Key is not (ModMinecraft.McInstanceCardType.Error or ModMinecraft.McInstanceCardType.Hidden))
             .SelectMany(pair => pair.Value);
         return new[] { current }.OfType<Instance>().Concat(groups)
-            .Where(instance => {
-                try {
-                    if (!instance.IsLoaded) instance.Load();
-                    return instance.Version.Reliable && (type != ResourceTypes.Mod || instance.Version.ModLoaders != ModLoaders.None) &&
-                        ModModpackMode.AllowsInstance(instance.PathVersion) && Directory.Exists(instance.PathVersion);
-                } catch (Exception error) {
-                    Logger.Warn(error, "无法读取批量下载的候选实例");
-                    return false;
-                }
-            })
             .DistinctBy(instance => instance.PathVersion, StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    private static bool Eligible(Instance instance, ResourceTypes type, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        try {
+            if (!instance.IsLoaded) instance.Load();
+            return instance.Version.Reliable && (type != ResourceTypes.Mod || instance.Version.ModLoaders != ModLoaders.None) &&
+                ModModpackMode.AllowsInstance(instance.PathVersion) && Directory.Exists(instance.PathVersion);
+        } catch (Exception error) {
+            Logger.Warn(error, "无法读取批量下载的候选实例");
+            return false;
+        }
+    }
+
+    internal static async Task ReadTargetsAsync(ResourceTypes type, Instance? preferred, Action<Instance[]> append, CancellationToken token) {
+        if (preferred is not null && await Task.Run(() => Eligible(preferred, type, token), token)) {
+            token.ThrowIfCancellationRequested();
+            append([preferred]);
+        } else preferred = null;
+        var snapshot = await Task.Run(() => Snapshot(token), token);
+        foreach (var batch in snapshot.Where(instance => !instance.Equals(preferred)).Chunk(10)) {
+            var eligible = await Task.Run(() => batch.Where(instance => Eligible(instance, type, token)).ToArray(), token);
+            if (eligible.Length == 0) continue;
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            token.ThrowIfCancellationRequested();
+            append(eligible);
+        }
+    }
+
+    internal static int CountMods(Instance instance, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        try {
+            string mods = Path.Combine(instance.PathIndie, "mods");
+            if (!Directory.Exists(mods)) return 0;
+            int count = 0;
+            foreach (var path in Directory.EnumerateFiles(mods, "*.jar")) {
+                token.ThrowIfCancellationRequested();
+                count++;
+            }
+            return count;
+        } catch (Exception error) when (error is not OperationCanceledException) { return -1; }
+    }
+
+    internal static string NoTargets(ResourceTypes type) => type == ResourceTypes.Mod
+        ? "当前游戏文件夹里没有装了模组加载器的实例。" : "当前游戏文件夹里没有可用的实例。";
 
     /// <summary>Worlds of an instance, most recently played first; data packs install into one of them.</summary>
     internal static string[] Worlds(Instance target) {

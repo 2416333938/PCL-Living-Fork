@@ -8,6 +8,7 @@ internal static class WorldBackupPipelineTests {
     private static readonly UTF8Encoding Utf8 = new(false);
 
     internal static IEnumerable<(string Name, Action Run)> Cases() {
+        yield return ("mod update distinguishes active, uncertain, exited and other-folder game sessions", ModUpdateSessions);
         yield return ("world backup pipeline captures verified files and empty folders then restores with a real undo point", CaptureRestoreRoundTrip);
         yield return ("world backup pipeline retention protects manual points and other worlds", PerWorldRetention);
         yield return ("world backup unlimited retention preserves all captures and restore safety points", UnlimitedRetention);
@@ -20,6 +21,52 @@ internal static class WorldBackupPipelineTests {
         if (OperatingSystem.IsWindows())
             yield return ("world backup Windows session lock prevents capture and restore until the holder releases it", WindowsSessionLock);
         foreach (var check in FileTaskProgressTests.WorldCases()) yield return check;
+    }
+
+    private static void ModUpdateSessions() {
+        using Fixture fixture = new(); Context context = new(fixture);
+        string game = context.Owner.GameFolder;
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        long started = process.StartTime.ToUniversalTime().Ticks;
+        Equal(true, context.Engine.ModUpdateBlockReason(game, true, context.Owner) is not null);
+        Equal(true, context.Engine.ModUpdateBlockReason(game, true, new Owner { GameFolder = game + Path.DirectorySeparatorChar }) is not null);
+        Equal(true, context.Engine.ModUpdateBlockReason(game, true, new Owner { GameFolder = context.Owner.VersionPath }) is null);
+        Equal(true, context.Engine.ModUpdateBlockReason(game, true, null) is not null);
+        var record = new JObject { ["gameFolder"] = game, ["pid"] = process.Id, ["started"] = started };
+        foreach (string source in new[] { "world-backup-sessions", "options-sessions", "quickplay-sessions" }) {
+            string folder = Directory.CreateDirectory(context.Host.ProfileAddress(source)).FullName;
+            string path = Path.Combine(folder, "session.json");
+            File.WriteAllText(path, record.ToString());
+            Equal(true, context.Engine.ModUpdateBlockReason(game)?.Contains("仍在运行") == true);
+            Equal(true, context.Engine.ModUpdateBlockReason(context.Owner.VersionPath) is null);
+            record["legacyJavaLaunch"] = new JObject();
+            File.WriteAllText(path, record.ToString());
+            Equal(true, context.Engine.ModUpdateBlockReason(game)?.Contains("仍在运行") == true);
+            Equal(true, context.Engine.HasActiveGame(game));
+            record["started"] = started - 1;
+            File.WriteAllText(path, record.ToString());
+            Equal(true, context.Engine.ModUpdateBlockReason(game) is null);
+            Equal(true, context.Engine.HasActiveGame(game));
+            record.Remove("legacyJavaLaunch");
+            File.WriteAllText(path, record.ToString());
+            Equal(true, context.Engine.ModUpdateBlockReason(game) is null);
+            Equal(true, File.Exists(path));
+            record["started"] = started;
+        }
+        string broken = Path.Combine(context.Host.ProfileAddress("quickplay-sessions"), "broken.json");
+        foreach (string content in new[] { "{", "{}", new JObject { ["gameFolder"] = game }.ToString() }) {
+            File.WriteAllText(broken, content);
+            Equal(true, context.Engine.ModUpdateBlockReason(game) is null);
+            Equal(true, context.Engine.HasActiveGame(game));
+            Equal(content, File.ReadAllText(broken));
+        }
+        if (OperatingSystem.IsWindows()) {
+            string log = fixture.Bytes("game/logs/latest.log", [1]);
+            using (File.Open(log, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                Equal(true, context.Engine.ModUpdateBlockReason(game)?.Contains("latest.log") == true);
+            using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                Equal(true, context.Engine.ModUpdateBlockReason(game) is null);
+        }
     }
 
     private static void PermanentDeletion() {

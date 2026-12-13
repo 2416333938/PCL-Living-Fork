@@ -58,6 +58,11 @@ namespace PCL
                 ((MyComboBoxItem)ComboBackgroundMode.Items[0]).Content = "自定义壁纸";
                 ((MyComboBoxItem)ComboBackgroundMode.Items[1]).Content = "默认背景";
             }
+            CheckMusicRandom.Change += (_, user) => {
+                if (!user) return;
+                Settings.Set("UiMusicRepeatOne", false);
+                ModBase.RunInUi(ModMusic.MusicReshuffle, true);
+            };
             CheckHiddenPageFavorites.Change += (_, user) => {
                 if (user) ModBase.RunInUi(() => HiddenRefresh(), true);
             };

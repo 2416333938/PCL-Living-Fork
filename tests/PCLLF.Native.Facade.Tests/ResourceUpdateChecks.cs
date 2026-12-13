@@ -193,7 +193,10 @@ internal static class ResourceUpdateChecks
             }
         };
         var previousInstance = LauncherInstanceContext.Instance;
+        var profileRoot = Native.Property(Native.Type("PCL.LocalGameData"), "TestRoot");
+        object? previousProfile = profileRoot.GetValue(null);
         try {
+            profileRoot.SetValue(null, Path.Combine(fixture, "profile"));
             LauncherInstanceContext.Instance = owner;
             var page = new PageInstanceMod();
             object host = Native.Get(Native.Get(page, "Native")!, "host")!;
@@ -229,11 +232,29 @@ internal static class ResourceUpdateChecks
                 replace = apply;
                 return new LegacyModUpdateJob { Start = () => { }, AddTaskbar = () => { }, SetOnStateChanged = changed => onStateChanged = changed };
             }));
+            // Replay a restart after a failed session write. No launcher watcher
+            // survives, but both a damaged journal and an old PID are still on disk.
+            string sessions = Directory.CreateDirectory(Path.Combine(fixture, "profile", "world-backup-sessions")).FullName;
+            string damaged = Path.Combine(sessions, "interrupted.json");
+            File.WriteAllText(damaged, "{");
+            using var current = System.Diagnostics.Process.GetCurrentProcess();
+            long started = current.StartTime.ToUniversalTime().Ticks;
+            string journal = Path.Combine(sessions, "record.json");
+            var record = new JObject { ["gameFolder"] = owner.PathIndie, ["pid"] = current.Id,
+                ["started"] = started - 1, ["legacyJavaLaunch"] = new JObject() };
+            File.WriteAllText(journal, record.ToString());
             page.UpdateMods([selected, selected]);
             Native.Check(replace is null && hint?.Contains(Path.Combine(mods, Path.GetFileName(candidate)), StringComparison.OrdinalIgnoreCase) == true,
                 "A genuinely conflicting update plan must show the destination before any download. Hint: " + hint);
             page.UpdateMods([selected]);
             Native.Check(replace is not null, "The real bulk update entry did not plan a downloaded replacement.");
+            record["started"] = started;
+            File.WriteAllText(journal, record.ToString());
+            Native.Check(Rejected(() => replace!(CancellationToken.None)).Message.Contains("PID") &&
+                captures == 0 && Hash(old) == originalHash, "A running instance was missed between download and replacement.");
+            record["started"] = started - 1;
+            File.WriteAllText(journal, record.ToString());
+            Native.Check(File.ReadAllText(damaged) == "{", "The updater must not remove or rewrite recovery journals.");
             Exception failure = Rejected(() => replace!(CancellationToken.None));
             Native.Check(captures == 0 && failure.Message.Contains("compixel", StringComparison.Ordinal) &&
                 failure.Message.Contains("[0.1.12,0.2)", StringComparison.Ordinal),
@@ -334,9 +355,26 @@ internal static class ResourceUpdateChecks
                 "The pack checker accepted a new archive whose metadata could not be read.");
             CheckQualifiedMavenPackUpdate(fixture, context);
             CheckJarJarSeverityChange(fixture, context);
+            // Restore the compatible fixture. A game starting during history
+            // capture must stop the commit, while a stale record must not.
+            File.Delete(peer);
+            Native.Set(host, "CaptureHistory", new Action<ModMinecraft.McInstance, string, CancellationToken>((_, _, _) => {
+                record["started"] = started;
+                File.WriteAllText(journal, record.ToString());
+            }));
+            Native.Check(Rejected(() => replace!(CancellationToken.None)).Message.Contains("PID") && Hash(old) == originalHash,
+                "A game starting during history capture did not prevent replacement.");
+            Native.Set(host, "CaptureHistory", new Action<ModMinecraft.McInstance, string, CancellationToken>((_, _, _) => { }));
+            record["started"] = started - 1;
+            File.WriteAllText(journal, record.ToString());
+            replace!(CancellationToken.None);
+            Native.Check(!File.Exists(old) && Hash(Path.Combine(mods, Path.GetFileName(candidate))) == Hash(candidate) &&
+                File.ReadAllText(damaged) == "{" && File.Exists(journal), "Stale journals blocked the file commit or were modified.");
+            Console.WriteLine("PASS real Mod replacement after stale/damaged journals, with live-process guards before and after history capture.");
             Console.WriteLine("PASS pack mod updates: baseline findings stay silent, new reverse constraints and duplicate IDs block, and coordinated candidates are checked together.");
             Console.WriteLine("PASS native Mod update: new missing, disabled and out-of-range NeoForge prerequisites are blocked before replacement, with an actionable dialog. Compatible files and unrelated baseline issues preserve the update path.");
         } finally {
+            profileRoot.SetValue(null, previousProfile);
             LauncherInstanceContext.Instance = previousInstance;
         }
     }

@@ -233,6 +233,7 @@ internal sealed partial class LaunchProcessChecksScope
     public void Dispose()
     {
         if (disposed) return; disposed = true;
+        LiveLog.Close();
         try
         {
             DateTime deadline = DateTime.UtcNow.AddSeconds(15);

@@ -151,7 +151,7 @@ public sealed class BlockModelLoader
                 if (!IsUnitCube(element) || element.Rotation is not null || application.X != 0 ||
                     application.Y != 0)
                     cubeCandidate = false;
-                AddElementQuads(quads, element, application.X, application.Y, definition.Textures);
+                AddElementQuads(quads, element, application, definition.Textures);
             }
         }
 
@@ -236,7 +236,7 @@ public sealed class BlockModelLoader
                Math.Abs(maxX - 1d) < 0.001d && Math.Abs(maxY - 1d) < 0.001d && Math.Abs(maxZ - 1d) < 0.001d;
     }
 
-    private readonly record struct ModelApplication(string Model, int X, int Y);
+    private readonly record struct ModelApplication(string Model, int X, int Y, bool UvLock = false);
 
     /// <summary>列出所有命中的变体 / multipart 条目。</summary>
     private static List<ModelApplication> EnumerateApplications(JsonElement blockState,
@@ -328,7 +328,13 @@ public sealed class BlockModelLoader
     {
         if (value.ValueKind == JsonValueKind.Array)
         {
-            foreach (var item in value.EnumerateArray()) AddApplication(item, target);
+            // 数组是备选模型，不能叠在同一格。每个状态稳定选一个，multipart 各部分仍分别添加。
+            var count = target.Count;
+            foreach (var item in value.EnumerateArray())
+            {
+                AddApplication(item, target);
+                if (target.Count != count) break;
+            }
             return;
         }
 
@@ -342,7 +348,8 @@ public sealed class BlockModelLoader
         if (string.IsNullOrEmpty(model)) return;
         var x = value.TryGetProperty("x", out var xTag) && xTag.TryGetInt32(out var xValue) ? xValue : 0;
         var y = value.TryGetProperty("y", out var yTag) && yTag.TryGetInt32(out var yValue) ? yValue : 0;
-        target.Add(new ModelApplication(model, x, y));
+        bool uvLock = value.TryGetProperty("uvlock", out var locked) && locked.ValueKind == JsonValueKind.True;
+        target.Add(new ModelApplication(model, x, y, uvLock));
     }
 
     /// <summary>返回变体键与给定状态的匹配程度，-1 表示不匹配；键里写到的属性必须全部相等。</summary>
@@ -383,9 +390,13 @@ public sealed class BlockModelLoader
             var expected = entry.Value.ValueKind == JsonValueKind.String
                 ? entry.Value.GetString()
                 : entry.Value.ToString();
-            if (!props.TryGetValue(entry.Name, out var actual) ||
-                !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-                return false;
+            if (!props.TryGetValue(entry.Name, out var actual) || string.IsNullOrEmpty(expected)) return false;
+            bool negate = expected[0] == '!';
+            if (negate) expected = expected[1..];
+            bool matches = expected.Contains('|')
+                ? expected.Split('|').Contains(actual, StringComparer.OrdinalIgnoreCase)
+                : string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+            if (matches == negate) return false;
         }
 
         return true;
@@ -417,8 +428,14 @@ public sealed class BlockModelLoader
             definition = new ModelDefinition();
 
         if (root.TryGetProperty("textures", out var textures))
-            foreach (var texture in textures.EnumerateObject())
-                definition.Textures[texture.Name] = texture.Value.GetString() ?? "";
+            foreach (var property in textures.EnumerateObject())
+            {
+                var texture = property.Value;
+                if (texture.ValueKind == JsonValueKind.Object && texture.TryGetProperty("sprite", out var sprite))
+                    texture = sprite;
+                if (texture.ValueKind == JsonValueKind.String)
+                    definition.Textures[property.Name] = texture.GetString() ?? "";
+            }
 
         if (root.TryGetProperty("elements", out var elements))
             definition.Elements = ParseElements(elements);
@@ -447,16 +464,7 @@ public sealed class BlockModelLoader
             };
 
             if (element.TryGetProperty("rotation", out var rotation) && rotation.ValueKind == JsonValueKind.Object)
-            {
-                var origin = ReadVector(rotation, "origin");
-                var axis = rotation.TryGetProperty("axis", out var axisTag) ? axisTag.GetString() : "y";
-                var angle = rotation.TryGetProperty("angle", out var angleTag) && angleTag.TryGetDouble(out var value)
-                    ? value
-                    : 0d;
-                if (origin is not null && Math.Abs(angle) > 0.001d)
-                    definition.Rotation = new ElementRotation(axis?.ToLowerInvariant() ?? "y",
-                        origin.Value.X, origin.Value.Y, origin.Value.Z, angle);
-            }
+                definition.Rotation = ReadElementRotation(rotation);
 
             if (element.TryGetProperty("faces", out var faces) && faces.ValueKind == JsonValueKind.Object)
                 foreach (var face in faces.EnumerateObject())
@@ -488,6 +496,41 @@ public sealed class BlockModelLoader
         return result;
     }
 
+    // 元素旋转与方块状态旋转方向不同。在加载定义时计算矩阵，避免逐顶点重算。
+    private static Matrix3D? ReadElementRotation(JsonElement rotation)
+    {
+        if (ReadVector(rotation, "origin") is not { } origin) return null;
+        var matrix = Matrix3D.Identity;
+        double Degrees(string key) => rotation.TryGetProperty(key, out var tag) && tag.ValueKind == JsonValueKind.Number &&
+            tag.TryGetDouble(out var angle) && double.IsFinite(angle) ? angle % 360 : 0;
+        if (rotation.TryGetProperty("axis", out var axis) && axis.ValueKind == JsonValueKind.String)
+        {
+            var unit = axis.GetString()?.ToLowerInvariant() switch
+            {
+                "x" => new Vector3D(1, 0, 0), "y" => new Vector3D(0, 1, 0), "z" => new Vector3D(0, 0, 1),
+                _ => default
+            };
+            double angle = Degrees("angle");
+            if (unit == default || angle == 0) return null;
+            matrix.RotateAt(new Quaternion(unit, angle), origin);
+            // 斜轨和交叉植物旋转后需要在垂直于转轴的两个方向上补偿缩短的投影。
+            if (rotation.TryGetProperty("rescale", out var scale) && scale.ValueKind == JsonValueKind.True &&
+                Math.Abs(angle) is 22.5 or 45)
+            {
+                double factor = 1 / Math.Cos(angle * Math.PI / 180);
+                matrix.ScaleAt(new Vector3D(factor, factor, factor) + unit * (1 - factor), origin);
+            }
+        }
+        else
+        {
+            // 新版悬挂式告示牌的链条使用同一原点的多轴旋转。
+            matrix.RotateAt(new Quaternion(new Vector3D(1, 0, 0), Degrees("x")), origin);
+            matrix.RotateAt(new Quaternion(new Vector3D(0, 1, 0), Degrees("y")), origin);
+            matrix.RotateAt(new Quaternion(new Vector3D(0, 0, 1), Degrees("z")), origin);
+        }
+        return matrix.IsIdentity ? null : matrix;
+    }
+
     private static Point3D? ReadVector(JsonElement element, string property)
     {
         if (!element.TryGetProperty(property, out var tag) || tag.ValueKind != JsonValueKind.Array ||
@@ -501,9 +544,10 @@ public sealed class BlockModelLoader
 
     #region 元素 → 面
 
-    private static void AddElementQuads(List<BlockFaceQuad> quads, ElementDefinition element, int blockRotationX,
-        int blockRotationY, Dictionary<string, string> textures)
+    private static void AddElementQuads(List<BlockFaceQuad> quads, ElementDefinition element,
+        ModelApplication application, Dictionary<string, string> textures)
     {
+        int blockRotationX = application.X, blockRotationY = application.Y;
         foreach (var face in element.Faces)
         {
             var texture = ResolveTextureReference(face.Texture, textures);
@@ -528,12 +572,14 @@ public sealed class BlockModelLoader
             var vMax = defaultV.Max();
             var box = face.Uv is { Length: 4 } uvBox ? uvBox : [uMin, vMin, uMax, vMax];
 
-            var quad = new BlockFaceQuad { Texture = texture, Cull = face.Cull };
+            var quad = new BlockFaceQuad { Texture = texture, Cull = RotateCull(face.Cull, blockRotationX, blockRotationY) };
+            var lockedFace = application.UvLock && (blockRotationX != 0 || blockRotationY != 0)
+                ? RotateCull(face.Direction, blockRotationX, blockRotationY) : null;
             for (var i = 0; i < 4; i++)
             {
                 var du = uMax - uMin < 0.0001d ? 0.5d : (defaultU[i] - uMin) / (uMax - uMin);
                 var dv = vMax - vMin < 0.0001d ? 0.5d : (defaultV[i] - vMin) / (vMax - vMin);
-                switch (face.Rotation & 3)
+                switch ((face.Rotation / 90) & 3)
                 {
                     case 1:
                         (du, dv) = (dv, 1d - du);
@@ -546,7 +592,8 @@ public sealed class BlockModelLoader
                         break;
                 }
 
-                quad.Uv[i] = new Point(box[0] + du * (box[2] - box[0]), box[1] + dv * (box[3] - box[1]));
+                var uv = new Point(box[0] + du * (box[2] - box[0]), box[1] + dv * (box[3] - box[1]));
+                quad.Uv[i] = lockedFace is null ? uv : LockUv(uv, face.Direction, lockedFace, application);
             }
 
             quad.P0 = new Point3D(positions[0].X / 16d, positions[0].Y / 16d, positions[0].Z / 16d);
@@ -555,6 +602,26 @@ public sealed class BlockModelLoader
             quad.P3 = new Point3D(positions[3].X / 16d, positions[3].Y / 16d, positions[3].Z / 16d);
             quads.Add(quad);
         }
+    }
+
+    // cullface 指向相邻格，不一定等于面的法线。只应用方块状态旋转，不跟随元素自身的倾斜。
+    private static string? RotateCull(string? direction, int x, int y)
+    {
+        if (direction is null || x % 90 != 0 || y % 90 != 0) return null;
+        var offset = direction switch
+        {
+            "west" => new Vector3D(-1, 0, 0), "east" => new Vector3D(1, 0, 0),
+            "down" => new Vector3D(0, -1, 0), "up" => new Vector3D(0, 1, 0),
+            "north" => new Vector3D(0, 0, -1), "south" => new Vector3D(0, 0, 1),
+            _ => default
+        };
+        if (offset == default) return null;
+        if (x == 0 && y == 0) return direction;
+        var center = new Point3D(8, 8, 8);
+        var rotated = Transform(center + offset, null, x, y) - center;
+        if (Math.Abs(rotated.X) > .5) return rotated.X > 0 ? "east" : "west";
+        if (Math.Abs(rotated.Y) > .5) return rotated.Y > 0 ? "up" : "down";
+        return rotated.Z > 0 ? "south" : "north";
     }
 
     private static Point3D[] GetFaceCorners(ElementDefinition e, string direction)
@@ -606,31 +673,32 @@ public sealed class BlockModelLoader
         _ => (16d - point.Z, 16d - point.Y)
     };
 
-    private static Point3D Transform(Point3D point, ElementRotation? elementRotation, int blockRotationX,
-        int blockRotationY)
+    // 将局部 UV 还原到模型面，再投影到旋转后的世界方向，保留局部贴图裁剪。
+    private static Point LockUv(Point uv, string face, string rotatedFace, ModelApplication application)
     {
-        var result = point;
-        if (elementRotation is { } rotation)
+        var point = face switch
         {
-            var origin = new Point3D(rotation.OriginX, rotation.OriginY, rotation.OriginZ);
-            var offset = result - origin;
-            var angle = rotation.Angle * Math.PI / 180d;
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
-            offset = rotation.Axis switch
-            {
-                "x" => new Vector3D(offset.X, offset.Y * cos - offset.Z * sin, offset.Y * sin + offset.Z * cos),
-                "y" => new Vector3D(offset.X * cos - offset.Z * sin, offset.Y, offset.X * sin + offset.Z * cos),
-                _ => new Vector3D(offset.X * cos - offset.Y * sin, offset.X * sin + offset.Y * cos, offset.Z)
-            };
-            result = origin + offset;
-        }
+            "up" => new Point3D(uv.X, 16, uv.Y),
+            "down" => new Point3D(uv.X, 0, 16 - uv.Y),
+            "north" => new Point3D(16 - uv.X, 16 - uv.Y, 0),
+            "south" => new Point3D(uv.X, 16 - uv.Y, 16),
+            "west" => new Point3D(0, 16 - uv.Y, uv.X),
+            _ => new Point3D(16, 16 - uv.Y, 16 - uv.X)
+        };
+        var (u, v) = GetDefaultUv(rotatedFace, Transform(point, null, application.X, application.Y));
+        return new Point(u, v);
+    }
+
+    private static Point3D Transform(Point3D point, Matrix3D? elementRotation, int blockRotationX, int blockRotationY)
+    {
+        var result = elementRotation?.Transform(point) ?? point;
 
         if (blockRotationX != 0)
         {
             var center = new Point3D(8d, 8d, 8d);
             var offset = result - center;
-            var angle = blockRotationX * Math.PI / 180d;
+            // 方块状态的 x=90 将上面转到北面（-Z），随后才绕 Y 轴旋转。
+            var angle = -blockRotationX * Math.PI / 180d;
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
             result = center + new Vector3D(offset.X, offset.Y * cos - offset.Z * sin, offset.Y * sin + offset.Z * cos);
@@ -696,7 +764,7 @@ public sealed class BlockModelLoader
     private sealed class ElementDefinition
     {
         public List<FaceDefinition> Faces = [];
-        public ElementRotation? Rotation;
+        public Matrix3D? Rotation;
         public double X1;
         public double X2;
         public double Y1;
@@ -714,7 +782,6 @@ public sealed class BlockModelLoader
         public int Rotation { get; } = rotation;
     }
 
-    private sealed record ElementRotation(string Axis, double OriginX, double OriginY, double OriginZ, double Angle);
 
     #endregion
 }

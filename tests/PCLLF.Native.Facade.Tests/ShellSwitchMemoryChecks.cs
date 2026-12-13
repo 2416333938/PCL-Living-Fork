@@ -190,8 +190,8 @@ internal static class ShellSwitchMemoryChecks {
                 $"Log placement active={window.IsActive} main={launcherHandle} anchor={anchor} log={logHandle} next={Next(launcherHandle)} afterLog={Next(logHandle)} afterAnchor={Next(anchor)}.");
             var bounds = (Int32Rect)Native.Call(type, "LogBounds", null, new Int32Rect(-1920, 30, 1920, 1040), new DpiScale(1.25, 1.25))!;
             Native.Check(bounds.X + bounds.Width == -20 && bounds.Y + bounds.Height == 1050, "Log ignored the launcher monitor work area or DPI.");
-            var folder = (FrameworkElement)Native.Get(window, "_openFolderButton")!;
-            Native.Check(folder.IsVisible && !folder.IsEnabled, "The log folder button must be visible but disabled at startup.");
+            var export = (FrameworkElement)Native.Get(window, "_exportButton")!;
+            Native.Check(export.IsVisible && export.IsEnabled, "Early launch output must be exportable before Java starts.");
             log.Write("--accessToken fixture-secret");
             log.Write("fixture-stdout");
             log.Write("[12:34:56] [Render thread/WARN]: fixture-warning");
@@ -380,18 +380,16 @@ internal static class ShellSwitchMemoryChecks {
                 Native.Call(log.GetType(), "WatchStarted", log, game.FullName);
                 Sample("Running");
                 window.UpdateLayout();
-                var folderPosition = folder.TranslatePoint(default, root);
-                Native.Check(folder.IsVisible && !folder.IsEnabled && folder.ActualWidth > 0,
-                    "The folder button disappeared or became enabled while the game was running.");
+                var exportPosition = export.TranslatePoint(default, root);
+                Native.Check(export.IsVisible && export.IsEnabled && export.ActualWidth > 0,
+                    "Cannot capture a running game's stack.");
                 Sample("Exited");
-                Native.Check(folder.IsVisible && !folder.IsEnabled, "A temporary process gap enabled the folder before monitoring ended.");
+                Native.Check(export.IsVisible && export.IsEnabled, "A relay process gap disabled export.");
                 Native.Call(log.GetType(), "WatchFinished", log);
                 Sample("Exited");
                 window.UpdateLayout();
-                Native.Check(folder.IsVisible && folder.IsEnabled && folder.TranslatePoint(default, root) == folderPosition &&
-                    folderPosition.Y < wrap.TranslatePoint(default, root).Y &&
-                    (string?)Native.Call(type, "LogFolder", window) == logs.FullName + System.IO.Path.DirectorySeparatorChar,
-                    "Log folder button was misplaced or lost the completed game's folder.");
+                Native.Check(export.IsVisible && export.IsEnabled && export.TranslatePoint(default, root) == exportPosition &&
+                    exportPosition.Y < wrap.TranslatePoint(default, root).Y, "Stack export moved or disappeared on exit.");
                 if (Environment.GetEnvironmentVariable("PCLLF_LOG_PREVIEW") is { Length: > 0 } exitDirectory) {
                     window.Width = 980;
                     window.Height = 620;
@@ -401,9 +399,18 @@ internal static class ShellSwitchMemoryChecks {
                     VisualAssetChecks.Save(bitmap, System.IO.Path.Combine(exitDirectory, launcher is ClassicWindow ? "classic-exit.png" : "modern-exit.png"));
                 }
                 logs.Delete();
-                Native.Check((string?)Native.Call(type, "LogFolder", window) == game.FullName + System.IO.Path.DirectorySeparatorChar,
-                    "Missing logs directory did not fall back to this game's directory.");
-                Console.WriteLine("PASS non-activating log placement, wrap row and exit-only log folder.");
+                string zip = System.IO.Path.Combine(game.FullName, "run.zip");
+                try {
+                    var result = log.ExportStackAsync(zip).GetAwaiter().GetResult();
+                    Native.Check(result.Success, result.Message);
+                    using var archive = System.IO.Compression.ZipFile.OpenRead(zip);
+                    using var reader = new StreamReader(archive.GetEntry("运行输出.log")!.Open());
+                    string text = reader.ReadToEnd();
+                    Native.Check(text.Contains("fixture-stdout") && text.Contains("new-while-reading") &&
+                        !text.Contains("fixture-secret") && archive.GetEntry("JVM线程栈.txt") is null,
+                        "Export lost earlier lines, exposed a token or fabricated a thread dump.");
+                } finally { File.Delete(zip); }
+                Console.WriteLine("PASS stack export before launch, while running and after exit.");
             } finally {
                 if (System.IO.Directory.Exists(logs.FullName)) logs.Delete();
                 game.Delete();

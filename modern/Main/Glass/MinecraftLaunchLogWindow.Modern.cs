@@ -28,7 +28,7 @@ internal sealed partial class MinecraftLaunchLogWindow
     private const double HeaderHeight = 108, GlassGap = 12, GlassRadius = 12;
     private const double LogBlur = 24;
     private const string TerminalGlyph = "M3,5 L6.5,8 L3,11 M8.5,11.5 H13";
-    private const string FolderGlyph = "M1.5,4 V12.5 Q1.5,13.5 2.5,13.5 H13.5 Q14.5,13.5 14.5,12.5 V5 Q14.5,4 13.5,4 H8 L6.5,2.5 H2.5 Q1.5,2.5 1.5,4 Z";
+    private const string ExportGlyph = "M8,1.5 V10 M4.5,6.5 L8,10 L11.5,6.5 M1.5,10 V14 H14.5 V10";
     private const string CopyGlyph = "M5.5,5.5 H12.5 A1,1 0 0 1 13.5,6.5 V13.5 A1,1 0 0 1 12.5,14.5 H5.5 A1,1 0 0 1 4.5,13.5 V6.5 A1,1 0 0 1 5.5,5.5 Z M2.5,10.5 V3.5 A1,1 0 0 1 3.5,2.5 H10.5";
     private const string LauncherGlyph = "M2.5,4 A1,1 0 0 1 3.5,3 H12.5 A1,1 0 0 1 13.5,4 V12 A1,1 0 0 1 12.5,13 H3.5 A1,1 0 0 1 2.5,12 Z M2.5,6 H13.5 M6,9.5 H10";
     private const string StopGlyph = "M4.5,4.5 H11.5 V11.5 H4.5 Z";
@@ -308,10 +308,10 @@ internal sealed partial class MinecraftLaunchLogWindow
     // Game and file actions. Reading preferences live next to the log filters.
     private FrameworkElement BuildGlassActions(FrameworkElement root)
     {
-        var folder = ActionButton(root, FolderGlyph, "打开文件夹", "打开本次游戏的日志文件夹", out _);
-        folder.IsEnabled = false;
-        folder.Click += (_, _) => OpenLogFolder();
-        _openFolderButton = folder;
+        var export = ActionButton(root, ExportGlyph, ExportLabel, ExportTip, out var caption);
+        export.Click += (_, _) => ExportStack();
+        _exportButton = export;
+        _setExportText = text => caption.Text = text;
 
         Button copy = ActionButton(root, CopyGlyph, "复制", "复制全部保留的日志，包含已筛掉的内容。按 Ctrl+C 复制选中文字。", out _copyText);
         copy.Click += (_, _) => CopyLines();
@@ -320,7 +320,7 @@ internal sealed partial class MinecraftLaunchLogWindow
         _stopButton = ActionButton(root, StopGlyph, "结束游戏", "强制结束正在运行的游戏，未保存的进度会丢失", out _stopText);
         _stopButton.Margin = new Thickness(0);
         _stopButton.Click += (_, _) => StopGame();
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { folder, copy, launcher, _stopButton } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { export, copy, launcher, _stopButton } };
         WindowChrome.SetIsHitTestVisibleInChrome(actions, true);
         return actions;
     }

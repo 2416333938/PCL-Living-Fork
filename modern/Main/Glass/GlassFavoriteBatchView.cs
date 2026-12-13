@@ -34,8 +34,12 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
     private readonly ResourceFavorite[] _entries;
     private readonly ResourceTypes _type;
     private readonly string _kind;
-    private readonly IReadOnlyDictionary<Instance, int>? _modCounts;
-    private readonly IReadOnlyDictionary<Instance, ImageSource?> _icons;
+    private readonly Dictionary<Instance, ImageSource?> _icons = new();
+    private readonly Dictionary<Instance, (Image Icon, TextBlock Count)> _details = new();
+    private readonly CancellationTokenSource _picker = new();
+    private readonly StackPanel _instances = new();
+    private readonly TextBlock _readingMore = Text("正在读取其他实例……", 12, FontWeights.Normal, "GlassPresentationSecondary", top: 4);
+    private FrameworkElement? _search;
     // Built-in (pack) instance icons convert through System.Drawing; decode each once per session on the UI thread.
     private static readonly Dictionary<string, ImageSource?> PackIcons = new(StringComparer.OrdinalIgnoreCase);
     private static ImageSource? _noIcon;
@@ -45,9 +49,9 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
     private readonly Grid _stepHost = new();
     private readonly TranslateTransform _stepShift = new();
     private readonly SpringMotion _stepMotion;
-    private readonly Grid _pickPage, _checkPage;
+    private readonly Grid _pickPage = new(), _checkPage;
     private readonly List<(RadioButton Radio, Instance Instance)> _cards = new();
-    private readonly ComboBox? _worlds;
+    private ComboBox? _worlds;
     private readonly ContentControl _checkTarget = new() { Focusable = false };
     private readonly ContentControl _checkBody = new() { Focusable = false };
     private ProgressBar? _progress;
@@ -72,24 +76,15 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         var entries = FavoriteModBatch.Selected(favorites, type);
         if (entries.Length == 0) return;
         try {
-            // Everything slow (instance list, file icons, mod counts) is read off the UI thread before the dialog opens,
-            // so building it does not stall the opening animation.
-            var (candidates, counts, icons) = await Task.Run(() => {
-                var found = FavoriteModBatch.Candidates(type);
-                IReadOnlyDictionary<Instance, int>? mods = type == ResourceTypes.Mod ? found.ToDictionary(instance => instance, CountMods) : null;
-                IReadOnlyDictionary<Instance, ImageSource?> images = found.ToDictionary(instance => instance, PreloadIcon);
-                return (found, mods, images);
-            });
-            if (candidates.Length == 0) {
-                ModMain.Hint(type == ResourceTypes.Mod ? "当前游戏文件夹里没有装了模组加载器的实例。" : "当前游戏文件夹里没有可用的实例。",
-                    ModMain.HintType.Red);
-                return;
-            }
             if (type == ResourceTypes.Mod && !ModModpackMode.ConfirmModAction("批量安装收藏 Mod")) return;
+            await Task.Yield();
             GlassFavoriteBatchView? view = null;
-            int result = ModMain.MyMsgBoxConfirmContent("", "批量下载收藏的" + Spaced(kind), "开始检测",
-                () => view = new GlassFavoriteBatchView(entries, type, candidates, counts, icons), CancelText: "取消", ThirdText: "上一步", IsWarn: false);
-            view?.Close();
+            int result;
+            try {
+                result = ModMain.MyMsgBoxConfirmContent("", "批量下载收藏的" + Spaced(kind), "开始检测",
+                    () => view = new GlassFavoriteBatchView(entries, type),
+                    CancelText: "取消", ThirdText: "上一步", IsWarn: false);
+            } finally { view?.Close(); }
             if (result != 1 || view?.Preview is not { CanStart: true } preview) return;
             FavoriteModBatch.Start(preview, installed);
             ModMain.Hint($"已开始下载 {CountText(preview.Count, kind)}" + (preview.DependencyCount > 0 ? $"和 {preview.DependencyCount} 个前置" : "") +
@@ -100,13 +95,6 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         }
     }
 
-    private static int CountMods(Instance instance)
-    {
-        try {
-            string mods = System.IO.Path.Combine(instance.PathIndie, "mods");
-            return Directory.Exists(mods) ? Directory.EnumerateFiles(mods, "*.jar").Count() : 0;
-        } catch (Exception) { return -1; }
-    }
 
     private static bool IsPackIcon(string? address) => address is not null &&
         (address.StartsWith("pack://", StringComparison.OrdinalIgnoreCase) || address.StartsWith("/LivingPCL;component/", StringComparison.OrdinalIgnoreCase));
@@ -126,7 +114,7 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         return icon;
     }
 
-    private static ImageSource NoIcon()
+    internal static ImageSource NoIcon()
     {
         if (_noIcon is not null) return _noIcon;
         ImageSource image = new MyBitmap(ModBase.PathImage + "Icons/NoIcon.png");
@@ -137,14 +125,11 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
     private static string Spaced(string kind) => kind == "Mod" ? " Mod" : kind;
     private static string CountText(int count, string kind) => $"{count} 个{Spaced(kind)}";
 
-    private GlassFavoriteBatchView(ResourceFavorite[] entries, ResourceTypes type, Instance[] candidates, IReadOnlyDictionary<Instance, int>? modCounts,
-        IReadOnlyDictionary<Instance, ImageSource?> icons)
+    internal GlassFavoriteBatchView(ResourceFavorite[] entries, ResourceTypes type)
     {
         _entries = entries;
         _type = type;
         _kind = FavoriteModBatch.KindName(type);
-        _modCounts = modCounts;
-        _icons = icons;
         _current = ModMinecraft.McInstanceSelected;
         Height = 500;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -167,19 +152,57 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         // Building a step can hold the UI thread for a frame or two; cap each frame's advance so the slide is still seen.
         _stepMotion = new SpringMotion(_stepHost, 1, ApplyStepPose, MotionTokens.Reveal) { MaxFrameSeconds = 1 / 60d };
 
-        _pickPage = BuildPickPage(candidates, out _worlds);
         _checkPage = BuildCheckPage();
         _stepHost.Children.Add(_pickPage);
         UpdateMarkers();
+        var loading = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        loading.Children.Add(LoadingIcon());
+        loading.Children.Add(PickMessage("正在读取游戏实例……"));
+        _pickPage.Children.Add(loading);
+        Loaded += LoadTargets;
         Unloaded += (_, _) => Close();
-        var initial = _cards.FirstOrDefault(card => ReferenceEquals(card.Instance, _current)).Radio ?? _cards[0].Radio;
-        initial.IsChecked = true;
+
+        async void LoadTargets(object sender, RoutedEventArgs args) {
+            Loaded -= LoadTargets;
+            if (_closed) return;
+            var token = _picker.Token;
+            try {
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                token.ThrowIfCancellationRequested();
+                await FavoriteModBatch.ReadTargetsAsync(type, _current, AppendTargets, token);
+                if (_closed) return;
+                if (_cards.Count == 0) {
+                    _pickPage.Children.Clear();
+                    _pickPage.Children.Add(PickMessage(FavoriteModBatch.NoTargets(type)));
+                    return;
+                }
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            } catch (Exception error) {
+                if (_closed) return;
+                MeloongCore.Logger.Warn(error, "读取批量下载实例失败");
+                if (_cards.Count > 0) { ModMain.Hint("部分实例读取失败，仍可使用已列出的实例。"); return; }
+                _pickPage.Children.Clear();
+                _pickPage.Children.Add(PickMessage("读取实例失败：" + error.Message));
+            } finally {
+                _readingMore.Visibility = Visibility.Collapsed;
+                if (_search is not null && _cards.Count > 6) _search.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
+    private static TextBlock PickMessage(string message) {
+        var text = Text(message, 15, FontWeights.SemiBold, "GlassPresentationText", top: 14);
+        text.VerticalAlignment = VerticalAlignment.Center;
+        text.TextAlignment = TextAlignment.Center;
+        text.TextWrapping = TextWrapping.Wrap;
+        return text;
     }
 
     internal void Close()
     {
         if (_closed) return;
         _closed = true;
+        _picker.Cancel();
         Stop();
         _stepMotion.Dispose();
     }
@@ -277,9 +300,9 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         } catch (Exception error) { MeloongCore.Logger.Warn(error, "加载收藏图标失败"); }
     }
 
-    private enum StepState { Pending, Active, Done }
+    internal enum StepState { Pending, Active, Done }
 
-    private sealed class StepMarker
+    internal sealed class StepMarker
     {
         private readonly Border _badge = new() { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1.2) };
         private readonly TextBlock _number, _label;
@@ -315,7 +338,43 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
 
     #region Step 1: choose the instance
 
-    private Grid BuildPickPage(Instance[] candidates, out ComboBox? worlds)
+    private void AppendTargets(Instance[] instances)
+    {
+        if (_closed) return;
+        if (_cards.Count == 0) {
+            _pickPage.Children.Clear();
+            _pickPage.Children.Add(BuildPickPage(out _worlds));
+        }
+        string group = "FavoriteBatchTarget" + GetHashCode();
+        foreach (var instance in instances) {
+            var radio = InstanceCard(instance, group);
+            _cards.Add((radio, instance));
+            _instances.Children.Add(radio);
+            if (_cards.Count == 1) radio.IsChecked = true;
+        }
+        LoadDetails(instances, _picker.Token);
+    }
+
+    private async void LoadDetails(Instance[] instances, CancellationToken token)
+    {
+        try {
+            var details = await Task.Run(() => instances.Select(instance => {
+                token.ThrowIfCancellationRequested();
+                return (instance, icon: PreloadIcon(instance), mods: _type == ResourceTypes.Mod ? FavoriteModBatch.CountMods(instance, token) : -1);
+            }).ToArray(), token);
+            if (_closed) return;
+            foreach (var (instance, icon, mods) in details) {
+                var controls = _details[instance];
+                if (icon is not null) controls.Icon.Source = _icons[instance] = icon;
+                if (mods < 0) continue;
+                controls.Count.Text = mods == 0 ? "还没有 Mod" : $"已有 {mods} 个 Mod";
+                controls.Count.Visibility = Visibility.Visible;
+            }
+        } catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) { MeloongCore.Logger.Warn(error, "读取实例图标和 Mod 数量失败"); }
+    }
+
+    private Grid BuildPickPage(out ComboBox? worlds)
     {
         var page = new Grid();
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -331,28 +390,20 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
             : $"{Spaced(_kind).Trim()}不需要模组加载器，当前游戏文件夹里的实例都可以选。确认后会按它的游戏版本挑选合适的文件。", 12.5, FontWeights.Normal, "GlassPresentationSecondary", top: 3));
         page.Children.Add(lead);
 
-        var list = new StackPanel();
-        string group = "FavoriteBatchTarget" + GetHashCode();
-        foreach (var instance in candidates) {
-            var radio = InstanceCard(instance, group);
-            _cards.Add((radio, instance));
-            list.Children.Add(radio);
-        }
-        if (candidates.Length > 6) {
-            var filter = GlassDialogControls.TextBox();
-            filter.TextChanged += (_, _) => {
-                string query = filter.Text.Trim();
-                foreach (var (radio, instance) in _cards)
-                    radio.Visibility = query.Length == 0 || instance.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                        Environment(instance).Contains(query, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
-            };
-            var search = GlassDialogControls.WithPlaceholder(filter, "搜索实例名称或版本");
-            search.Margin = new Thickness(0, 0, 4, 10);
-            SetRow(search, 1);
-            page.Children.Add(search);
-        }
+        var filter = GlassDialogControls.TextBox();
+        filter.TextChanged += (_, _) => {
+            string query = filter.Text.Trim();
+            foreach (var (radio, instance) in _cards)
+                radio.Visibility = query.Length == 0 || instance.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    Environment(instance).Contains(query, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+        };
+        _search = GlassDialogControls.WithPlaceholder(filter, "搜索实例名称或版本");
+        _search.Visibility = Visibility.Collapsed;
+        _search.Margin = new Thickness(0, 0, 4, 10);
+        SetRow(_search, 1);
+        page.Children.Add(_search);
         var scroll = GlassDialogControls.Scroll();
-        scroll.Content = list;
+        scroll.Content = new StackPanel { Children = { _instances, _readingMore } };
         SetRow(scroll, 2);
         page.Children.Add(scroll);
 
@@ -394,11 +445,11 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
             badge.HorizontalAlignment = HorizontalAlignment.Right;
             meta.Children.Add(badge);
         }
-        if (_modCounts?.TryGetValue(instance, out int mods) == true && mods >= 0) {
-            var count = Text(mods == 0 ? "还没有 Mod" : $"已有 {mods} 个 Mod", 12, FontWeights.Normal, "GlassPresentationSecondary", top: meta.Children.Count > 0 ? 4 : 0);
-            count.HorizontalAlignment = HorizontalAlignment.Right;
-            meta.Children.Add(count);
-        }
+        var count = Text("", 12, FontWeights.Normal, "GlassPresentationSecondary", top: meta.Children.Count > 0 ? 4 : 0);
+        count.HorizontalAlignment = HorizontalAlignment.Right;
+        count.Visibility = Visibility.Collapsed;
+        meta.Children.Add(count);
+        _details.Add(instance, (icon, count));
 
         var tick = new Path { Data = Geometry.Parse("M5.5,10.2 L8.6,13.2 L14.5,7"), StrokeThickness = 1.9, Width = 20, Height = 20,
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Margin = new Thickness(-1.4) };
@@ -455,7 +506,7 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         Changed();
     }
 
-    private static string Environment(Instance instance)
+    internal static string Environment(Instance instance)
     {
         var loaders = instance.Version.ModLoaderVersions
             .Select(pair => pair.Value is { Length: > 0 } version && version != "未知版本" ? $"{pair.Key} {version}" : pair.Key.ToString()).ToArray();
@@ -528,10 +579,16 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
         return card;
     }
 
-    private void ShowLoading(Instance target)
+    private static BlockCurveLoader LoadingIcon()
     {
         var loader = new BlockCurveLoader { Width = 40, Height = 40, IsActive = true, HorizontalAlignment = HorizontalAlignment.Center };
         loader.SetResourceReference(BlockCurveLoader.ForegroundProperty, "GlassPresentationAccent");
+        return loader;
+    }
+
+    private void ShowLoading(Instance target)
+    {
+        var loader = LoadingIcon();
         var title = Text("正在检查兼容性", 15, FontWeights.SemiBold, "GlassPresentationText", top: 14);
         title.HorizontalAlignment = HorizontalAlignment.Center;
         var detail = Text(_type == ResourceTypes.Mod
@@ -615,12 +672,12 @@ internal sealed class GlassFavoriteBatchView : Grid, IGlassDialogContent, IGlass
     #endregion
 
     /// <summary>A card of the same frosted material as page cards (shared blur radius, so it reuses the cached blurred wallpaper).</summary>
-    private static GlassSurface Frosted(UIElement child, Thickness padding, double border) => new() {
+    internal static GlassSurface Frosted(UIElement child, Thickness padding, double border) => new() {
         Child = child, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(border), Padding = padding,
         BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0
     };
 
-    private static TextBlock Text(string text, double size, FontWeight weight, string brush, double top = 0, double bottom = 0)
+    internal static TextBlock Text(string text, double size, FontWeight weight, string brush, double top = 0, double bottom = 0)
     {
         var block = new TextBlock { Text = text, FontSize = size, FontWeight = weight, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, bottom) };
         block.SetResourceReference(TextBlock.ForegroundProperty, brush);

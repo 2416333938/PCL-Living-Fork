@@ -80,6 +80,7 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         };
         _keys.Add("UiMusicStart");
         _keys.Add("UiMusicStop");
+        _keys.Add("UiMusicRepeatOne");
         _readers.Add(() => policy.SelectedIndex = Settings.Get<bool>("UiMusicStop") ? 2 : Settings.Get<bool>("UiMusicStart") ? 1 : 0);
         var playback = new[] {
             GlassSettingRows.Row(music, "音量", null, Valued(SliderEditor("UiMusicVolume", 1000, value => $"{value / 10:0.#}%"), value => $"{value / 10:0.#}%")),
@@ -310,6 +311,10 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
     private void Write<T>(string key, T value) {
         if (!_active || _syncing || EqualityComparer<T>.Default.Equals(Settings.Get<T>(key), value)) return;
         Settings.Set(key, value);
+        if (key == "UiMusicRandom") {
+            Settings.Set("UiMusicRepeatOne", false);
+            ModMusic.MusicReshuffle();
+        }
         Refresh();
     }
 

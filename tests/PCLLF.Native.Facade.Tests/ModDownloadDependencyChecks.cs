@@ -11,7 +11,9 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Newtonsoft.Json.Linq;
@@ -117,7 +119,10 @@ internal static class ModDownloadDependencyChecks {
             }
             return bytes.ToArray();
         }
-        using var server = new Server(new() { ["/root.jar"] = Jar("fixture_root"), ["/lib.jar"] = Jar("fixture_lib"),
+        using var archive = new MemoryStream();
+        using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, true))
+        using (var writer = new StreamWriter(zip.CreateEntry("TestWorld/level.dat").Open())) writer.Write("world");
+        using var server = new Server(new() { ["/resource.zip"] = archive.ToArray(), ["/root.jar"] = Jar("fixture_root"), ["/lib.jar"] = Jar("fixture_lib"),
             ["/second.jar"] = Jar("fixture_second") });
         // The dedicated child retains this complete transport context while the
         // three genuine foreground manager loops await their parent-owned end.
@@ -142,8 +147,29 @@ internal static class ModDownloadDependencyChecks {
         object? oldSwitch = Settings.Get("ToolDownloadModDependencies");
         const string skipConfirmation = "ToolDownloadModDependenciesSkipConfirmation";
         object? oldSkipConfirmation = Settings.Get(skipConfirmation);
+        object? oldFull = Settings.Get(ModDownloadCompatibility.SettingKey);
+        ModMinecraft.McInstance Instance(string folder) {
+            var owner = BackupResourceChecks.Instance(folder);
+            owner.IsLoaded = true;
+            owner.Version = new McVersion("1.20.1", true);
+            owner.Version.ModLoaderVersions[ModLoaders.Fabric] = "0.16.1";
+            return owner;
+        }
+        void Install(ModMinecraft.McInstance owner, ResourceVersion file, bool cancel = false) {
+            ModDownloadInstaller.PrepareAndStart(Project("root"), file, "root.jar", ResourceDownloadReason.Standalone, owner,
+                (view, full) => {
+                    bool done = false;
+                    view.CompleteDialog = () => done = true;
+                    view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                    if (cancel) return;
+                    Native.Check(full == view.SkipCompatibility(), "Check dialog exposed the wrong skip action.");
+                    VisualAssetChecks.Pump(() => done, "Mod check did not complete", 10000);
+                    Native.Check(view.Failure is null, "Mod check failed: " + view.Failure);
+                });
+        }
         int reads = 0;
         try {
+            Settings.Set(ModDownloadCompatibility.SettingKey, true);
             Settings.Set(skipConfirmation, false);
             fields[0].SetValue(null, new Func<ResourcePlatforms, string, CancellationToken, ResourceProjectModelData>((_, id, _) => { reads++; return Project(id); }));
             fields[1].SetValue(null, new Func<ResourcePlatforms, string, CancellationToken, IReadOnlyList<ResourceVersion>>((_, _, _) => new[] { dependency }));
@@ -194,21 +220,32 @@ internal static class ModDownloadDependencyChecks {
             fields[3].SetValue(null, Expression.Lambda(fields[3].FieldType, Expression.Block(
                 Expression.Invoke(Expression.Constant(observe), parameter),
                 Expression.Constant(Enum.Parse(invoke.ReturnType, "Cancel"), invoke.ReturnType)), parameter).Compile());
-            Task canceled = Task.Run(() => Native.Call(installer, "PrepareAndStart", null, Project("root"), primary, Path.Combine(mods, "root.jar"), ResourceDownloadReason.Standalone, null));
-            VisualAssetChecks.Pump(() => canceled.IsCompleted, "Canceled download proposal did not return.", 10000); canceled.GetAwaiter().GetResult();
+            var selected = Instance(root);
+            Install(selected, primary, cancel: true);
+            VisualAssetChecks.Drain();
+            Native.Check(confirmations == 0 && server.Requests == 0 && !Directory.Exists(cache), "Canceled check submitted work.");
+            Install(selected, primary);
             Native.Check(!Directory.EnumerateFileSystemEntries(mods).Any() && !Directory.Exists(cache) && server.Requests == 0, "Canceling the actual proposal downloaded or installed files.");
             File.WriteAllBytes(Path.Combine(mods, "lib.jar"), server.Files["/lib.jar"]);
-            canceled = Task.Run(() => Native.Call(installer, "PrepareAndStart", null, Project("root"), primary, Path.Combine(mods, "root.jar"), ResourceDownloadReason.Standalone, null));
-            VisualAssetChecks.Pump(() => canceled.IsCompleted, "Installed dependency confirmation did not return.", 10000); canceled.GetAwaiter().GetResult();
+            Install(selected, primary);
             Native.Check(confirmations == 2 && server.Requests == 0 && !Directory.Exists(cache), "A download with all required dependencies installed bypassed confirmation.");
             File.Delete(Path.Combine(mods, "lib.jar"));
             var independent = Version("root", "independent-v");
-            canceled = Task.Run(() => Native.Call(installer, "PrepareAndStart", null, Project("root"), independent, Path.Combine(mods, "root.jar"), ResourceDownloadReason.Standalone, null));
-            VisualAssetChecks.Pump(() => canceled.IsCompleted, "No-dependency confirmation did not return.", 10000); canceled.GetAwaiter().GetResult();
+            Install(selected, independent);
             Native.Check(confirmations == 3 && server.Requests == 0 && !Directory.Exists(cache), "A version with no required dependencies bypassed the download summary.");
+            GlassChecks(selected, primary);
             File.WriteAllBytes(Path.Combine(mods, "lib.jar.disabled"), server.Files["/lib.jar"]);
             File.WriteAllBytes(Path.Combine(mods, "unrelated.jar"), Jar("fixture_other"));
             var loader = (ModLoader.LoaderBase)Native.Call(installer, "StartPrepared", null, Project("root"), primary, Path.Combine(mods, "root.jar"), ResourceDownloadReason.Standalone, null, plan)!;
+            try {
+                Native.Check(loader.State != ModBase.LoadState.Waiting || !ModLoader.LoaderTaskbar.Contains(loader),
+                    "A waiting Mod download could be retired before the first request.");
+                VisualAssetChecks.Pump(() => Volatile.Read(ref server.Requests) > 0 && ModLoader.LoaderTaskbar.Contains(loader),
+                    "The first in-flight Mod download never appeared in the task list.", 10000);
+                Native.Check(loader.State == ModBase.LoadState.Loading &&
+                    ModLoader.LoaderTaskbar.ToArray().Count(item => ReferenceEquals(item, loader)) == 1,
+                    "In-flight Mod download should appear exactly once.");
+            } finally { server.FirstResponse.TrySetResult(); }
             VisualAssetChecks.Pump(() => loader.State.ToString() is "Finished" or "Failed" or "Aborted", "Actual dependency download did not terminate.", 25000);
             Native.Check(loader.State.ToString() == "Finished", "Actual dependency download failed: " + loader.Error);
             VisualAssetChecks.Pump(() => Directory.Exists(cache) && !Directory.EnumerateFileSystemEntries(cache).Any(), "Download staging did not drain.", 5000);
@@ -230,8 +267,8 @@ internal static class ModDownloadDependencyChecks {
             Settings.Set(skipConfirmation, true);
             string automatic = Path.Combine(root, "automatic");
             Directory.CreateDirectory(automatic);
-            string autoMain = Path.Combine(automatic, "root.jar"), autoLib = Path.Combine(automatic, "lib.jar");
-            Native.Call(installer, "Start", null, Project("root"), primary, autoMain, ResourceDownloadReason.Standalone, null);
+            string autoMain = Path.Combine(automatic, "mods", "root.jar"), autoLib = Path.Combine(automatic, "mods", "lib.jar");
+            Install(Instance(automatic), primary);
             VisualAssetChecks.Pump(() => File.Exists(autoMain) && File.Exists(autoLib) && !Directory.EnumerateFileSystemEntries(cache).Any(),
                 "Opt-in automatic installation did not download the Mod and its required dependency.", 20000);
             Native.Check(confirmations == 3 && File.ReadAllBytes(autoMain).SequenceEqual(server.Files["/root.jar"]) &&
@@ -243,9 +280,8 @@ internal static class ModDownloadDependencyChecks {
             Directory.CreateDirectory(unresolved);
             fields[1].SetValue(null, new Func<ResourcePlatforms, string, CancellationToken, IReadOnlyList<ResourceVersion>>((_, _, _) => Array.Empty<ResourceVersion>()));
             int beforeUnresolved = server.Requests;
-            canceled = Task.Run(() => Native.Call(installer, "PrepareAndStart", null, Project("root"), primary, Path.Combine(unresolved, "root.jar"), ResourceDownloadReason.Standalone, null));
-            VisualAssetChecks.Pump(() => canceled.IsCompleted, "Unresolved dependency review did not return.", 10000); canceled.GetAwaiter().GetResult();
-            Native.Check(confirmations == 4 && server.Requests == beforeUnresolved && !Directory.EnumerateFileSystemEntries(unresolved).Any(),
+            Install(Instance(unresolved), primary);
+            Native.Check(confirmations == 4 && server.Requests == beforeUnresolved && !Directory.Exists(Path.Combine(unresolved, "mods")),
                 "Opt-in silently proceeded with an unresolved dependency.");
 
             string batch = Path.Combine(root, "favorites-batch");
@@ -295,9 +331,35 @@ internal static class ModDownloadDependencyChecks {
 
             string off = Path.Combine(root, "off"); Directory.CreateDirectory(off); int before = reads;
             Settings.Set("ToolDownloadModDependencies", false);
-            Native.Call(installer, "Start", null, Project("root"), primary, Path.Combine(off, "root.jar"), ResourceDownloadReason.Standalone, null);
-            VisualAssetChecks.Pump(() => File.Exists(Path.Combine(off, "root.jar")) && !Directory.EnumerateFileSystemEntries(cache).Any(), "Switch-off primary download did not complete.", 20000);
-            Native.Check(reads == before && !File.Exists(Path.Combine(off, "lib.jar")), "Disabling download dependency checks still resolved or installed dependencies.");
+            Settings.Set(ModDownloadCompatibility.SettingKey, false);
+            Install(Instance(off), primary);
+            VisualAssetChecks.Pump(() => File.Exists(Path.Combine(off, "mods", "root.jar")) && !Directory.EnumerateFileSystemEntries(cache).Any(), "Switch-off primary download did not complete.", 20000);
+            Native.Check(reads == before && !File.Exists(Path.Combine(off, "mods", "lib.jar")), "Disabling download dependency checks still resolved or installed dependencies.");
+
+            Settings.Set("ToolDownloadModDependencies", true);
+            Settings.Set(ModDownloadCompatibility.SettingKey, true);
+            string copy = Path.Combine(root, "manual-copy.jar");
+            var wrongLoader = Version("root", "manual", new ModDownloadDependencyReference("lib", null));
+            wrongLoader.ModLoaders = ModLoaders.Forge;
+            Download(wrongLoader, "/root.jar");
+            using var page = new GlassResourceDetailPage(null!, [Project("root"), new List<string>(), "1.20.1",
+                ModLoaders.Fabric, ResourceTypes.Mod, selected]);
+            page.Open(loadData: false);
+            object detail = Native.Get(page, "_detail")!;
+            var hostActions = (ResourceDetailDownloadHost<ModLoader.LoaderBase, ModNet.NetFile, ResourceVersion, ModMinecraft.McInstance>)
+                Native.Get(detail, "download")!;
+            int prompts = 0, installs = 0;
+            hostActions.CachedFolders = new ResourceDownloadFolderHistory();
+            hostActions.SelectedInstance = () => selected;
+            hostActions.SaveFile = (_, _, _, _) => { prompts++; return copy; };
+            hostActions.InstallMod = (_, _, _, _, _) => installs++;
+            Native.Call(detail.GetType(), "DownloadResource", detail, wrongLoader, true);
+            VisualAssetChecks.Pump(() => File.Exists(copy) && manager.FileRemain == 0 && manager.Tasks.IsEmpty,
+                "Save As did not complete the plain file download.", 15000);
+            Native.Check(prompts == 1 && installs == 0 && before == reads && !File.Exists(Path.Combine(root, "lib.jar")) &&
+                File.ReadAllBytes(copy).SequenceEqual(server.Files["/root.jar"]), "Save As invoked the installer, resolved dependencies or changed bytes.");
+            Console.WriteLine("PASS selected-instance download with skipped review and prerequisites, cancellation, and plain Save As with mismatched loader.");
+            CheckResourceDownloads(detail, selected, server.Url + "/resource.zip", server.Files["/resource.zip"]);
         } finally {
             foreach (var pending in ModLoader.LoaderTaskbar.ToArray())
                 if (pending.State.ToString() is "Waiting" or "Loading") pending.Cancel();
@@ -305,6 +367,52 @@ internal static class ModDownloadDependencyChecks {
             for (int index = 0; index < fields.Length; index++) fields[index].SetValue(null, originals[index]);
             Settings.Set("ToolDownloadModDependencies", oldSwitch);
             Settings.Set(skipConfirmation, oldSkipConfirmation);
+            Settings.Set(ModDownloadCompatibility.SettingKey, oldFull);
+        }
+
+        // The glass shell shows the check and its findings in one dialog. Answers are given through the view's own buttons.
+        GlassModDownloadCheckView Glass(ModMinecraft.McInstance owner, ResourceVersion file, int answer, Action<GlassModDownloadCheckView> inspect) {
+            GlassModDownloadCheckView? check = null;
+            ModDownloadInstaller.PrepareAndStart(Project("root"), file, "root.jar", ResourceDownloadReason.Standalone, owner, (view, full) => {
+                check = new GlassModDownloadCheckView(view, full, Project("root"), file, owner);
+                bool done = false;
+                check.CompleteDialog = () => done = true;
+                Native.Check(check.ConfirmText == "跳过兼容性检测" && check.CanConfirm && check.CancelText == "取消下载",
+                    "The glass check did not start with its skip and cancel buttons.");
+                view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                VisualAssetChecks.Pump(() => done || check.IsReviewing, "The glass Mod check did not finish", 10000);
+                inspect(check);
+                check.Resolve(answer);
+            });
+            return check!;
+        }
+
+        void GlassChecks(ModMinecraft.McInstance owner, ResourceVersion file) {
+            var hook = fields[3].GetValue(null);
+            int presets = 0;
+            try {
+                // A preset choice (here a Cancel hook) closes the dialog by itself, without a second prompt.
+                fields[3].SetValue(null, new Func<ModDownloadDependencyPlan<ResourceVersion>, ModDependencyDownloadChoice>(_ => {
+                    presets++;
+                    return ModDependencyDownloadChoice.Cancel;
+                }));
+                Glass(owner, file, 1, check => Native.Check(!check.IsReviewing, "A preset choice still waited in the glass dialog."));
+                Native.Check(presets == 1 && server.Requests == 0 && !Directory.Exists(cache),
+                    "The glass dialog did not apply the preset choice exactly once.");
+
+                fields[3].SetValue(null, null);
+                Glass(owner, file, 2, check => Native.Check(check.IsReviewing && check.ConfirmText == "安装并补全" && check.ThirdText == "仅下载此模组" &&
+                    check.CancelText == "取消" && check.CanConfirm, "The glass dialog did not offer the prerequisite choices after the check."));
+                Native.Check(server.Requests == 0 && !Directory.Exists(cache) && !Directory.EnumerateFileSystemEntries(mods).Any(),
+                    "Canceling the glass review downloaded or installed files.");
+
+                var forge = Version("root", "forge-v");
+                forge.ModLoaders = ModLoaders.Forge;
+                Glass(owner, forge, 2, check => Native.Check(check.IsReviewing && check.ConfirmText.Length == 0 && !check.CanConfirm &&
+                    check.CancelText == "关闭", "A failed check was not reported inside the glass dialog."));
+                Native.Check(server.Requests == 0 && !Directory.Exists(cache), "A failed glass check submitted work.");
+            } finally { fields[3].SetValue(null, hook); }
+            Console.WriteLine("PASS glass Mod download: one dialog for the check, prerequisite choices and failures; preset choices close it.");
         }
 
         void CacheIcon(ResourceProject project, string name, byte[] pixel) {
@@ -326,6 +434,73 @@ internal static class ModDownloadDependencyChecks {
             return pixel[channel] == 255 && pixel[2 - channel] == 0;
         }
     }
+    private static void CheckResourceDownloads(object detail, ModMinecraft.McInstance owner, string url, byte[] zip) {
+        var actions = (ResourceDetailDownloadHost<ModLoader.LoaderBase, ModNet.NetFile, ResourceVersion, ModMinecraft.McInstance>)
+            Native.Get(detail, "download")!;
+        string root = owner.PathIndie, saves = Path.Combine(root, "saves");
+        string world = Path.Combine(saves, "Map"), other = Path.Combine(saves, "Other");
+        int picked = 0, saved = 0, refreshed = 0, warnings = 0;
+        string manual = "", hint = "";
+        actions.SelectedInstance = () => null; // The instance in the page arguments must remain pinned.
+        actions.TranslateSetting = () => -1;
+        actions.RefreshCurrentResources = () => refreshed++;
+        actions.SaveFile = (_, _, _, _) => { saved++; return manual; };
+        actions.ChooseWorld = names => { picked++; return Array.IndexOf(names, "Other"); };
+        actions.ConfirmCompatibility = _ => { warnings++; return false; };
+        actions.Hint = (text, _) => hint = text;
+        bool Downloaded(string path) => File.Exists(path) && ModNet.NetManager.FileRemain == 0 &&
+            ModNet.NetManager.Tasks.IsEmpty && File.ReadAllBytes(path).SequenceEqual(zip);
+        foreach (var type in new[] { ResourceTypes.Map, ResourceTypes.ResourcePack, ResourceTypes.Shader, ResourceTypes.DataPack }) {
+            var file = Version("resource", type.ToString());
+            file.FileName = type + ".zip"; file.ResourceType = type; file.ModLoaders = ModLoaders.None;
+            file.DownloadUrls = [url]; file.Hash = Convert.ToHexString(SHA1.HashData(zip)); file.Size = zip.Length;
+            Native.Set(detail, "TargetResourceType", type);
+            var rows = new StackPanel { Tag = new List<ResourceVersion> { file } };
+            Native.Call(detail.GetType(), "InitializeStackResourceVersions", detail, rows);
+            var row = rows.Children.OfType<GlassResourceVersionRow>().Single();
+            row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseEnterEvent });
+            var save = row.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "另存为");
+            void Install() => ((Button)row.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            manual = Path.Combine(root, "manual-" + file.FileName);
+            int before = refreshed;
+            file.ExactGameVersions = ["1.12.2"];
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            VisualAssetChecks.Pump(() => Downloaded(manual), $"Save As {type}", 10000);
+            Native.Check(before == refreshed && warnings == 0 && picked == 0 && (type != ResourceTypes.Map || !Directory.Exists(world)),
+                $"Save As {type} invoked installation or compatibility checks.");
+            file.ExactGameVersions = ["1.20.1"];
+            string destination = type switch {
+                ResourceTypes.Map => Path.Combine(saves, MapDownloadFiles.DownloadFolderName, file.FileName),
+                ResourceTypes.DataPack => Path.Combine(world, "datapacks", file.FileName),
+                ResourceTypes.Shader => Path.Combine(root, "shaderpacks", file.FileName),
+                _ => Path.Combine(root, "resourcepacks", file.FileName)
+            };
+            Install();
+            VisualAssetChecks.Pump(() => refreshed > before && Downloaded(destination), $"Direct {type} installation", 10000);
+            Native.Check(picked == 0 && File.ReadAllText(Path.Combine(world, "level.dat")) == "world",
+                "Map was not installed or the single world was not selected automatically.");
+            if (type == ResourceTypes.DataPack) {
+                Directory.CreateDirectory(other);
+                File.WriteAllText(Path.Combine(other, "level.dat"), "other");
+                Install();
+                VisualAssetChecks.Pump(() => Downloaded(Path.Combine(other, "datapacks", file.FileName)), "pick a world for the data pack", 10000);
+                Native.Check(picked == 1, "Multiple worlds did not prompt exactly once.");
+                actions.Worlds = _ => [];
+                hint = "";
+                Install();
+                VisualAssetChecks.Pump(() => hint.Contains("没有存档"), "no world hint", 5000);
+            }
+            if (type == ResourceTypes.ResourcePack) {
+                File.WriteAllText(destination, "preserve");
+                Install();
+                VisualAssetChecks.Pump(() => Downloaded(Path.Combine(root, "resourcepacks", "ResourcePack (2).zip")), "existing file protection", 10000);
+                Native.Check(File.ReadAllText(destination) == "preserve", "Direct download overwrote a local file.");
+            }
+        }
+        Native.Check(saved == 4 && warnings == 0, "Unexpected file picker or warning on a compatible direct download.");
+        Console.WriteLine("PASS direct and Save As rows for maps, shaders, resource and data packs, with zero, one and multiple worlds.");
+    }
+
     private sealed class Server : IDisposable {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stopping = new();
@@ -333,6 +508,7 @@ internal static class ModDownloadDependencyChecks {
         internal readonly Dictionary<string, byte[]> Files;
         internal readonly string Url;
         internal int Requests;
+        internal readonly TaskCompletionSource FirstResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Server(Dictionary<string, byte[]> files) {
             Files = files; listener.Start(); Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
             worker = Task.Run(async () => {
@@ -344,6 +520,7 @@ internal static class ModDownloadDependencyChecks {
                         request.Append(Encoding.ASCII.GetString(buffer, 0, read));
                     }
                     string path = request.ToString().Split(' ')[1].Split('?')[0]; Interlocked.Increment(ref Requests);
+                    await FirstResponse.Task.WaitAsync(stopping.Token);
                     byte[] bytes = Files[path];
                     await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: " + bytes.Length + "\r\nConnection: close\r\n\r\n"), stopping.Token);
                     await stream.WriteAsync(bytes, stopping.Token);

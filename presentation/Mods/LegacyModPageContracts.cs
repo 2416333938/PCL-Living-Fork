@@ -96,7 +96,7 @@ public sealed class LegacyModPageHost<TMod,TProject,TVersion,TItem,TInstance,TDo
     public Func<TInstance,IReadOnlyDictionary<string,string>,bool,CancellationToken,IReadOnlyList<ModUpdateDependencyFinding>> CheckUpdateDependencies = null!;
     public Func<TInstance,string?> UpdateRefusal = null!;
     public Action<TInstance,Action> WithUpdateLock = null!;
-    public Func<TInstance,bool> GameActive = null!;
+    public Func<TInstance,string?> GameBlockReason = null!;
     public Action<TInstance,string,CancellationToken> CaptureHistory = null!;
     public Action RefreshDownloadButton = null!, RibbleDownloadButton = null!;
     public Func<long,string> FormatSize = null!;

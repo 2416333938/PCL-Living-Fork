@@ -65,6 +65,9 @@ public sealed class GlassMusicSurface : Grid
 /// </summary>
 internal sealed class GlassMusicPlayer
 {
+    private enum PlayMode { Sequential, Shuffle, RepeatOne }
+    private const string SequentialGlyph = "M3,5 H16 M3,12 H21 M16,7 L21,12 L16,17 M3,19 H12";
+    private const string RepeatOneGlyph = "M3,11 V9 Q3,5 7,5 H19 M16,2 L19,5 L16,8 M21,13 V15 Q21,19 17,19 H5 M8,16 L5,19 L8,22 M10,10 L12,8.5 V15.5";
     private const string NoteGlyph = "M9,16 V6 L19,4 V14 M9,9 L19,7 M9,16 A2.5,2.5 0 1 1 4,16 A2.5,2.5 0 1 1 9,16 Z M19,14 A2.5,2.5 0 1 1 14,14 A2.5,2.5 0 1 1 19,14 Z";
     private const string PlayGlyph = "M8.5,5.5 L18.5,12 L8.5,18.5 Z";
     private const string PauseGlyph = "M8.5,5.5 V18.5 M15.5,5.5 V18.5";
@@ -92,7 +95,8 @@ internal sealed class GlassMusicPlayer
     private readonly Ellipse _seekKnob = new() { Width = 9, Height = 9, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(.5, .5) };
     private readonly ScaleTransform _knobScale = new(.6, .6);
     private readonly Path _play = Glyph(PlayGlyph, 15, 1.7, fill: true);
-    private readonly Button _shuffle;
+    private readonly Button _modeButton;
+    private PlayMode? _shownMode;
 
     private readonly GlassMusicSurface _card;
     private readonly TextBlock _cardHeading = Label(12, FontWeights.SemiBold, secondary: true);
@@ -160,7 +164,8 @@ internal sealed class GlassMusicPlayer
         _view = view;
         _bar.Children.Add(BuildHeader());
         _bar.Children.Add(BuildSeek());
-        _shuffle = Circle(Glyph(ShuffleGlyph, 15, 1.6), "随机播放", ToggleShuffle);
+        _modeButton = Circle(Glyph(SequentialGlyph, 16, 1.6), "播放模式", CycleMode);
+        RefreshMode();
         _bar.Children.Add(BuildControls());
 
         _card = new GlassMusicSurface {
@@ -255,7 +260,7 @@ internal sealed class GlassMusicPlayer
         play.SetResourceReference(Control.BackgroundProperty, "GlassSelectedBrush");
         Button[] buttons =
         {
-            _shuffle,
+            _modeButton,
             Circle(Glyph(PreviousGlyph, 14, 1.6, fill: true), "上一首", () => { ModMusic.MusicControlPrevious(); Refresh(); }),
             play,
             Circle(Glyph(NextGlyph, 14, 1.6, fill: true), "下一首", () => { ModMusic.MusicControlNext(); Refresh(); }),
@@ -326,7 +331,7 @@ internal sealed class GlassMusicPlayer
         if (!_seeking) ShowSeekPosition(progress, ModMusic.MusicPosition);
         DrawRing(progress);
         _total.Text = Time(ModMusic.MusicDuration);
-        _shuffle.Opacity = Settings.Get<bool>("UiMusicRandom") ? 1 : .45;
+        RefreshMode();
         if (_cardOpen) RefreshCard(tracks);
     }
 
@@ -379,12 +384,44 @@ internal sealed class GlassMusicPlayer
 
     private static string Time(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"m\:ss");
 
-    private void ToggleShuffle()
+    private static PlayMode CurrentMode => Settings.Get<bool>("UiMusicRandom") ? PlayMode.Shuffle :
+        Settings.Get<bool>("UiMusicRepeatOne") ? PlayMode.RepeatOne : PlayMode.Sequential;
+
+    private static PlayMode NextMode(PlayMode mode) => mode switch {
+        PlayMode.Sequential => PlayMode.Shuffle,
+        PlayMode.Shuffle => PlayMode.RepeatOne,
+        _ => PlayMode.Sequential
+    };
+
+    private static string ModeName(PlayMode mode) => mode switch {
+        PlayMode.Shuffle => "随机播放",
+        PlayMode.RepeatOne => "单曲循环",
+        _ => "顺序播放"
+    };
+
+    private void RefreshMode()
     {
-        Settings.Set("UiMusicRandom", !Settings.Get<bool>("UiMusicRandom"));
+        var mode = CurrentMode;
+        if (_shownMode == mode) return;
+        _shownMode = mode;
+        ((Path)_modeButton.Content).Data = Geometry.Parse(mode switch {
+            PlayMode.Shuffle => ShuffleGlyph,
+            PlayMode.RepeatOne => RepeatOneGlyph,
+            _ => SequentialGlyph
+        });
+        string label = $"{ModeName(mode)}，点击切换到{ModeName(NextMode(mode))}";
+        _modeButton.ToolTip = label;
+        AutomationProperties.SetName(_modeButton, label);
+    }
+
+    private void CycleMode()
+    {
+        var next = NextMode(CurrentMode);
+        Settings.Set("UiMusicRepeatOne", next == PlayMode.RepeatOne);
+        Settings.Set("UiMusicRandom", next == PlayMode.Shuffle);
         ModMusic.MusicReshuffle();
-        ModMain.Hint(Settings.Get<bool>("UiMusicRandom") ? "已开启随机播放" : "已改为按顺序播放");
-        Refresh();
+        RefreshMode();
+        ModMain.Hint("已切换到" + ModeName(next));
     }
 
     private static void SetVolume(double fraction)

@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Newtonsoft.Json.Linq;
 using PCLCS;
@@ -172,17 +171,13 @@ internal static class MapResourceChecks
             instances[i] = Instance(instanceType, path);
         }
 
-        Type suitableType = typeof(Func<, >).MakeGenericType(instanceType, typeof(bool));
-        ParameterExpression value = Expression.Parameter(instanceType, "value");
-        Delegate suitable = Expression.Lambda(suitableType, Expression.Constant(true), value).Compile();
         Type detail = Native.Field(typeof(PCL.GlassResourceDetailPage), "_detail").FieldType;
-        string cached = Path.Combine(fixture.Data, "downloads", "minecraft");
-        string Choose(object? target, object? selected) => (string)Native.Call(detail, "ChooseModDownloadFolder", null, target, selected, cached, suitable)!;
+        string Choose(object? target, object? selected) => (string)Native.Call(detail, "ChooseModDownloadFolder", null, target, selected)!;
         string expected = Path.Combine(fixture.Data, "downloads", "versions", "selected", "mods");
         Native.Check(string.Equals(Native.Full(Choose(instances[0], instances[1])), Native.Full(expected), StringComparison.OrdinalIgnoreCase), "Cache overrode the explicit instance mods directory.");
         expected = Path.Combine(fixture.Data, "downloads", "versions", "other", "mods");
         Native.Check(string.Equals(Native.Full(Choose(null, instances[1])), Native.Full(expected), StringComparison.OrdinalIgnoreCase), "A stale cache overrode the currently selected instance.");
-        Native.Check(Choose(null, null) == cached, "Unbound downloads lost deliberate custom-folder state.");
+        Native.Check(Choose(null, null) is null, "An unbound Mod install must not use a stale manual folder.");
         var field = Native.State(Native.Type("PCL.ModMinecraft"), "_McFolderSelected");
         object? previous = field.GetValue(null);
         try

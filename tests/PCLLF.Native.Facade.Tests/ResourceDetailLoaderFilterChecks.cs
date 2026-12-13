@@ -19,8 +19,9 @@ internal static class ResourceDetailLoaderFilterChecks
 {
     internal static void Run(FixtureEnvironment environment)
     {
-        CheckModern();
+        CheckModern(environment);
         CheckClassic();
+        CheckDownloadProgress();
         CheckModernVersionActions();
         CheckModernDeepScrollWallpaper();
         environment.AssertNoForbiddenIo();
@@ -151,7 +152,45 @@ internal static class ResourceDetailLoaderFilterChecks
         }
     }
 
-    private static void CheckModern()
+    private static void CheckDownloadProgress()
+    {
+        var version = Files<ResourceVersion>()[0];
+        Native.Check(ModDownloadInstaller.MatchesEnvironment(version, "1.21.1", ModLoaders.Forge) &&
+            !ModDownloadInstaller.MatchesEnvironment(version, "1.20.1", ModLoaders.Forge) &&
+            !ModDownloadInstaller.MatchesEnvironment(version, "1.21.1", ModLoaders.NeoForge),
+            "Basic compatibility must require both Minecraft and loader matches, including multi-loader files.");
+        try {
+            ModDownloadInstaller.ModTarget("mods", "../outside.jar");
+            throw new InvalidOperationException("Direct download accepted a path outside mods.");
+        } catch (IOException) { }
+
+        int runs = 0;
+        var view = new ModDownloadProgressView("Fixture", true, true, panel => {
+            runs++;
+            return Task.CompletedTask;
+        });
+        Native.Check(view.Children[0] is BlockCurveLoader { IsActive: true } && !view.Children.OfType<ProgressBar>().Any(),
+            "Modern Mod checks must reuse the workspace loading icon.");
+        var request = new ModMain.MyMsgBoxConverter { Title = "正在检测 Mod", Text = "",
+            Button1 = "跳过兼容性检测", Button2 = "取消下载", ContentFactory = () => view };
+        using var dialog = Native.Dialog(request);
+        view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        Native.Call(dialog.GetType(), "Invoke", dialog, 1);
+        Native.Check(runs == 0 && !request.IsExited && view.Compatibility.IsCancellationRequested &&
+            !view.Cancellation.IsCancellationRequested, "Skip dismissed prerequisite checks or blocked the first render.");
+        VisualAssetChecks.Pump(() => request.IsExited, "automatic download check dialog completion");
+        Native.Check(runs == 1 && view.Completed && view.Failure is null, "Skip must finish required checks exactly once.");
+        view.Detach();
+
+        var canceled = new ModDownloadProgressView("Canceled", false, true, _ => { runs++; return Task.CompletedTask; });
+        canceled.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        canceled.Detach();
+        VisualAssetChecks.Drain();
+        Native.Check(!canceled.Completed && canceled.Cancellation.IsCancellationRequested && runs == 1,
+            "A dismissed check started late or submitted a download.");
+    }
+
+    private static void CheckModern(FixtureEnvironment environment)
     {
         using var page = new GlassResourceDetailPage(null!, Arguments(new ResourceProject(ProjectMetadata())));
         page.Open(loadData: false);
@@ -173,6 +212,38 @@ internal static class ResourceDetailLoaderFilterChecks
         loader.Output.RemoveAll(file => file.Id == "older");
         Native.Call(controller.GetType(), "LoadOnFinish", controller);
         CheckSingleVersion(versions, loaders, (FrameworkElement)Native.Get(page, "_filterCard")!);
+        var downloads = (ResourceDetailDownloadHost<ModLoader.LoaderBase, ModNet.NetFile, ResourceVersion, ModMinecraft.McInstance>)
+            Native.Get(controller, "download")!;
+        var selected = BackupResourceChecks.Instance(Path.Combine(environment.Data, "versions", "selected"));
+        var target = BackupResourceChecks.Instance(Path.Combine(environment.Data, "versions", "target"));
+        var rows = new StackPanel { Tag = Files<ResourceVersion>() };
+        Native.Call(controller.GetType(), "InitializeStackResourceVersions", controller, rows);
+        var row = rows.Children.OfType<GlassResourceVersionRow>().First();
+        int picked = 0, blocked = 0, submitted = 0;
+        var installs = new List<ModMinecraft.McInstance?>();
+        downloads.SelectedInstance = () => selected;
+        downloads.InstallMod = (_, _, leaf, _, instance) => {
+            Native.Check(Path.GetFileName(leaf) == leaf && leaf.EndsWith(".jar"), "Expected a safe Mod leaf.");
+            installs.Add(instance);
+        };
+        downloads.CachedFolders = new ResourceDownloadFolderHistory();
+        string destination = Path.Combine(selected.PathIndie, "mods", "nested", "test.jar");
+        downloads.SaveFile = (_, _, _, _) => { picked++; return destination; };
+        downloads.Hint = (_, kind) => { if (kind == 1) blocked++; };
+        downloads.NetFile = (_, _, _, _, _) => { submitted++; throw new InvalidOperationException(); };
+        void Install() => ((Button)row.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Install();
+        Native.Set(controller, "DownloadTargetInstance", target);
+        Install();
+        Native.Check(picked == 0 && installs.SequenceEqual([selected, target]), "Click did not directly use the selected or explicit instance.");
+        row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseEnterEvent });
+        var save = row.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "另存为");
+        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        destination = Path.Combine(target.PathIndie, "MODS", "test.jar");
+        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Native.Check(picked == 2 && blocked == 2 && installs.Count == 2 && submitted == 0 &&
+            !ResourceDownloadFolderHistory.IsModDestination(Path.Combine(selected.PathIndie, "mods-old", "test.jar"),
+                Path.Combine(selected.PathIndie, "mods")), "Save As did not enforce the mods directory boundary.");
     }
 
     private static void CheckClassic()
@@ -189,6 +260,17 @@ internal static class ResourceDetailLoaderFilterChecks
             };
             classic::PCL.ModMain.FrmMain = window;
             var page = new classic::PCL.PageDownloadResourceDetail();
+            var translate = (FrameworkElement)page.FindName("BtnIntroTranslate");
+            var actions = (WrapPanel)translate.Parent;
+            var notes = actions.Children.OfType<classic::PCL.MyButton>().Single(button => button.Text == "资源备注");
+            foreach (int width in new[] { 850, 640 }) {
+                actions.Measure(new Size(width, double.PositiveInfinity));
+                actions.Arrange(new Rect(0, 0, width, actions.DesiredSize.Height));
+                var end = translate.TranslatePoint(new Point(translate.ActualWidth, translate.ActualHeight), actions);
+                var start = notes.TranslatePoint(new Point(), actions);
+                Native.Check(width == 850 ? start.X - end.X >= 19 : start.Y - end.Y >= 7,
+                    $"Translate and note actions are too close at width {width}.");
+            }
             var loader = (classic::PCL.ModLoader.LoaderTask<int, List<classic::PCL.ResourceVersion>>)Native.Get(page, "ResourceFileLoader")!;
             loader.Output = Files<classic::PCL.ResourceVersion>();
             object controller = Native.Property(page.GetType(), "Service").GetValue(page)!;
@@ -202,6 +284,25 @@ internal static class ResourceDetailLoaderFilterChecks
             loader.Output.RemoveAll(file => file.Id == "older");
             Native.Call(controller.GetType(), "LoadOnFinish", controller);
             CheckSingleVersion(page.PanFilter, loaders, page.CardFilter);
+            foreach (var type in new[] { ResourceTypes.Mod, ResourceTypes.Map, ResourceTypes.DataPack, ResourceTypes.Shader, ResourceTypes.ResourcePack, ResourceTypes.ModPack }) {
+                var file = Files<classic::PCL.ResourceVersion>()[0];
+                file.ResourceType = type;
+                var rows = new StackPanel { Tag = new List<classic::PCL.ResourceVersion> { file } };
+                Native.Set(controller, "TargetResourceType", type);
+                Native.Call(controller.GetType(), "InitializeStackResourceVersions", controller, rows);
+                var row = rows.Children.OfType<classic::PCL.MyVirtualizingElement<classic::PCL.MyListItem>>().First().Init();
+                Native.Check(row.Buttons.Single().ToolTip?.ToString() == "另存为", $"Classic {type} row lost Save As.");
+            }
+            var progress = new classic::PCL.ModDownloadProgressView("Fixture", true, true, _ => Task.CompletedTask);
+            Native.Check(progress.Children[0] is classic::PCL.MyLoading { ShowProgress: false } && !progress.Children.OfType<ProgressBar>().Any(),
+                "Classic Mod checks must reuse the classic loading icon.");
+            var request = new classic::PCL.ModMain.MyMsgBoxConverter { Title = "正在检测 Mod", Text = "",
+                Button1 = "跳过兼容性检测", Button2 = "取消下载", ContentFactory = () => progress };
+            var dialog = new classic::PCL.MyMsgText(request);
+            dialog.Btn1_Click();
+            Native.Check(!request.IsExited && progress.CompleteDialog is not null && progress.Compatibility.IsCancellationRequested &&
+                !progress.Cancellation.IsCancellationRequested, "Classic Skip must keep the prerequisite dialog active.");
+            progress.Detach();
         }
         finally {
             classic::PCL.ModMain.FrmMain = originalWindow;
@@ -253,5 +354,5 @@ internal static class ResourceDetailLoaderFilterChecks
 
     private static TVersion File<TVersion>(string id, string version, ModLoaders loaders) where TVersion : ResourceVersionModelData, new() =>
         new() { Id = id, FileName = id + ".jar", Display = id, GameVersions = [version], ModLoaders = loaders,
-            ResourceType = ResourceTypes.Mod, ReleaseDate = new DateTime(2026, 11, 20) };
+            ResourceType = ResourceTypes.Mod, ReleaseTypeCode = (int)ResourceReleaseTypes.Release, ReleaseDate = new DateTime(2026, 11, 20) };
 }

@@ -28,12 +28,15 @@ public sealed class TextureAtlas : IDisposable
     private readonly Rect[] _rects;
     private readonly Dictionary<string, (int Width, int Height)> _sizes;
     private readonly Dictionary<string, int> _tiles;
+    private readonly HashSet<string> _transparentTextures;
     private readonly BitmapSource?[] _tileImages;
 
     private TextureAtlas(SchematicAssets assets, BlockModelLoader models, BitmapSource image,
         Dictionary<string, int> tiles, Dictionary<string, (int Width, int Height)> sizes, Rect[] rects,
-        Dictionary<string, string> blockIcons, Dictionary<string, string[]> legacyFaces, int columns, HashSet<string> missing)
+        Dictionary<string, string> blockIcons, Dictionary<string, string[]> legacyFaces, int columns, HashSet<string> missing,
+        HashSet<string> transparentTextures)
     {
+        _transparentTextures = transparentTextures;
         _missing = missing;
         _assets = assets;
         Models = models;
@@ -54,6 +57,16 @@ public sealed class TextureAtlas : IDisposable
     public BlockModelLoader Models { get; }
 
     public void Dispose() => _assets.Dispose();
+
+    // 铜格栅等模型占满一格，但从贴图的孔洞仍能看见后面的面。仅在构建方块状态表时查询。
+    internal bool HasTransparentTexture(string name, BlockModel? model)
+    {
+        if (_transparentTextures.Count == 0) return false;
+        if (model is null) return GetLegacyFaces(name).Any(_transparentTextures.Contains);
+        if (model.UseFastPath) return _transparentTextures.Contains(model.TopTexture) ||
+            _transparentTextures.Contains(model.BottomTexture) || _transparentTextures.Contains(model.SideTexture);
+        return model.Quads.Any(face => _transparentTextures.Contains(face.Texture));
+    }
 
     /// <summary>
     ///     模组方块在原版和该实例的模组、KubeJS 资源里都找不到模型或贴图（通常是实例没装对应模组）。
@@ -145,6 +158,7 @@ public sealed class TextureAtlas : IDisposable
         var tilePixels = new List<byte[]>();
         var sizes = new Dictionary<string, (int Width, int Height)>(StringComparer.Ordinal);
         var tiles = new Dictionary<string, int>(StringComparer.Ordinal);
+        var transparentTextures = new HashSet<string>(StringComparer.Ordinal);
         var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // 0 号贴图留给无法识别的方块
@@ -163,6 +177,8 @@ public sealed class TextureAtlas : IDisposable
                 ? DecodeTile(entry, TintFor(texture))
                 : null;
             if (decoded is not { } value) return tiles[texture] = 0;
+            for (int i = 3; i < value.Pixels.Length; i += 4)
+                if (value.Pixels[i] != 255) { transparentTextures.Add(texture); break; }
             var index = tilePixels.Count;
             tilePixels.Add(value.Pixels);
             sizes[texture] = (value.Width, value.Height);
@@ -234,7 +250,7 @@ public sealed class TextureAtlas : IDisposable
 
         var bitmap = BitmapSource.Create(width, height, 96d, 96d, PixelFormats.Bgra32, null, atlas, width * 4);
         bitmap.Freeze();
-        return new TextureAtlas(assets, models, bitmap, tiles, sizes, rects, blockIcons, legacyFaces, columns, missing);
+        return new TextureAtlas(assets, models, bitmap, tiles, sizes, rects, blockIcons, legacyFaces, columns, missing, transparentTextures);
     }
 
     private static string PickIcon(IReadOnlyList<string> textures)
@@ -261,6 +277,12 @@ public sealed class TextureAtlas : IDisposable
             return "block/" + name[..^7] + "_wool";
         if (name is "chest" or "trapped_chest")
             return "block/oak_planks";
+        if (name.EndsWith("copper_chest", StringComparison.Ordinal))
+        {
+            string copper = name.Replace("waxed_", "", StringComparison.Ordinal)[..^6];
+            return "block/" + (copper == "copper" ? "copper_block" : copper);
+        }
+        if (name == "decorated_pot") return "block/terracotta";
         if (name == "ender_chest")
             return "block/obsidian";
         if (name.EndsWith("_wall_hanging_sign", StringComparison.Ordinal))
@@ -330,6 +352,10 @@ public sealed class TextureAtlas : IDisposable
     private static Color? TintFor(string texture)
     {
         if (texture.Contains(':')) return null;
+        // 没有游戏内实时红石信号和生物群系颜色时，给灰度底图一个可辨认的预览色。
+        if (texture is "block/redstone_dust_dot" or "block/redstone_dust_line0" or "block/redstone_dust_line1")
+            return Color.FromRgb(0xC8, 0x20, 0x12);
+        if (texture == "block/leaf_litter") return Color.FromRgb(0xB5, 0x85, 0x46);
         if (texture.StartsWith("block/grass_block_top") || texture == "block/grass_top")
             return Color.FromRgb(0x91, 0xBD, 0x59);
         if (texture.Contains("leaves") || texture is "block/vine" or "block/lily_pad")

@@ -28,7 +28,8 @@ internal sealed class GlassResourceProjectRow : Grid
 
     internal ResourceProject Project { get; }
 
-    internal GlassResourceProjectRow(ResourceProject project, GlassPageResources resources, bool showVersion, bool showLoader, Action? open)
+    internal GlassResourceProjectRow(ResourceProject project, GlassPageResources resources, bool showVersion, bool showLoader, Action? open,
+        bool showStatistics = true)
     {
         Project = project;
         MinHeight = RowHeight;
@@ -86,7 +87,7 @@ internal sealed class GlassResourceProjectRow : Grid
         metadata.Margin = new Thickness(0, 2, 0, 0);
         labels.Children.Add(metadata);
         // Trailing download count, as in the classic resource list.
-        if (open is not null && project.DownloadCount > 0)
+        if (showStatistics && open is not null && project.DownloadCount > 0)
         {
             // Popularity and freshness as a right-aligned figure: the count stands out, its caption and age below.
             var count = resources.Text(DownloadText(project.DownloadCount));

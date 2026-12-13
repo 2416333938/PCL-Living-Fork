@@ -8,6 +8,7 @@ namespace PCLLF.Native.Facade.Tests;
 
 internal static class ShellMusicHandoffChecks {
     internal static void Run(FixtureEnvironment environment) {
+        CheckModeButton();
         string path = Path.Combine(environment.Root, "music-handoff.wav");
         File.WriteAllBytes(path, []);
         var (position, duration) = (TimeSpan.FromSeconds(13), TimeSpan.FromSeconds(180));
@@ -17,13 +18,17 @@ internal static class ShellMusicHandoffChecks {
         var saved = new ShellMusicSnapshot(path, position, duration, ShellMusicState.Pause, tracks, queue, history, Task.CompletedTask);
         var modern = new Transport();
         var classic = new Transport();
+        bool repeat = true;
+        bool Setting(string key) => key == "UiMusicRepeatOne" && repeat;
         var modernRuntime = new MusicRuntime(new MusicHost {
+            BooleanSetting = Setting, Hint = (_, _, _) => { },
             All = () => modern.All, SetAll = value => modern.All = value,
             Waiting = () => modern.Queue, SetWaiting = value => modern.Queue = value,
             Playback = () => modern.Player, SetPlayback = value => modern.Player = value,
             Ui = _ => { }, Thread = work => work(), StartThread = (work, _, _) => modern.Workers.Enqueue(work)
         });
         var classicRuntime = new ClassicMusicRuntime(new ClassicMusicHost {
+            BooleanSetting = Setting, Hint = (_, _, _) => { },
             All = () => classic.All, SetAll = value => classic.All = value,
             Waiting = () => classic.Queue, SetWaiting = value => classic.Queue = value,
             Playback = () => classic.Player, SetPlayback = value => classic.Player = value,
@@ -69,7 +74,57 @@ internal static class ShellMusicHandoffChecks {
         classicRuntime.RestoreShellAudio(saved with { State = ShellMusicState.Stop });
         Native.Check(classic.Workers.Count == 0 && classicRuntime.CaptureShellAudio().State == ShellMusicState.Stop,
             "A stopped source started playing when the replacement interface loaded.");
+        modernRuntime.SetShellAudioActive(true);
+        CheckRepeat(modernRuntime, modernRuntime.RestoreShellAudio, modernRuntime.CaptureShellAudio, modernRuntime.ControlNext);
+        CheckRepeat(classicRuntime, classicRuntime.RestoreShellAudio, classicRuntime.CaptureShellAudio, classicRuntime.ControlNext);
+
+        void CheckRepeat(object runtime, Action<ShellMusicSnapshot> restore, Func<ShellMusicSnapshot> capture, Action next) {
+            repeat = true;
+            restore(saved with { State = ShellMusicState.Play });
+            void Finish(object request) => Native.Call(runtime.GetType(), "AdvanceAfterEnd", runtime, request);
+            var original = Native.Get(runtime, "playbackRequest")!;
+            Finish(original);
+            var replay = capture();
+            Native.Check(replay.Path == path && replay.Position == TimeSpan.Zero && replay.State == ShellMusicState.Play &&
+                replay.Queue.SequenceEqual(queue) && replay.History.SequenceEqual(history), "Repeat-one consumed the next song or altered history.");
+            next();
+            Finish(original);
+            Native.Check(capture().Path == queue[0], "Manual next or a retired completion unexpectedly repeated the old song.");
+            repeat = false;
+            restore(saved with { State = ShellMusicState.Play });
+            Finish(Native.Get(runtime, "playbackRequest")!);
+            Native.Check(capture().Path == queue[0], "Disabling repeat-one did not resume the queue.");
+        }
+        Console.WriteLine("PASS music mode cycle, natural repeat, manual skip and queue preservation in both players.");
         Console.WriteLine("PASS music handoff: both runtimes preserve track, position and queue, retire stale requests and keep stopped audio stopped.");
+    }
+
+    private static void CheckModeButton() {
+        var random = PCL.Settings.Get<bool>("UiMusicRandom");
+        var repeat = PCL.Settings.Get<bool>("UiMusicRepeatOne");
+        try {
+            PCL.Settings.Set("UiMusicRandom", false);
+            PCL.Settings.Set("UiMusicRepeatOne", false);
+            using var view = new PCLLF.Wpf.Glass.GlassLauncherView();
+            var player = new PCL.GlassMusicPlayer(view);
+            var button = (System.Windows.Controls.Button)Native.Get(player, "_modeButton")!;
+            var icons = new HashSet<string>();
+            void CheckMode(string label, bool shuffle, bool loop) {
+                Native.Check(button.ToolTip.ToString()!.StartsWith(label, StringComparison.Ordinal) &&
+                    PCL.Settings.Get<bool>("UiMusicRandom") == shuffle && PCL.Settings.Get<bool>("UiMusicRepeatOne") == loop,
+                    "Playback mode did not match its button: " + label);
+                icons.Add(((System.Windows.Shapes.Path)button.Content).Data.ToString());
+            }
+            void Click() => button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            CheckMode("顺序播放", false, false);
+            Click(); CheckMode("随机播放", true, false);
+            Click(); CheckMode("单曲循环", false, true);
+            Click(); CheckMode("顺序播放", false, false);
+            Native.Check(icons.Count == 3, "Each playback mode needs a distinct icon.");
+        } finally {
+            PCL.Settings.Set("UiMusicRandom", random);
+            PCL.Settings.Set("UiMusicRepeatOne", repeat);
+        }
     }
 
     private sealed class Transport {

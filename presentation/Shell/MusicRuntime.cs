@@ -193,8 +193,13 @@ public sealed class MusicRuntime {
     public void Reshuffle() {
         lock (startGate) {
             if (host.All() is null) return;
-            ListInit(false, current);
-            Waiting.Remove(current);
+            if (host.BooleanSetting("UiMusicRandom")) {
+                ListInit(false, current);
+                Waiting.Remove(current);
+            } else {
+                // Resume folder order after this track, including manual skips in repeat-one mode.
+                host.SetWaiting(All.Skip(All.IndexOf(current) + 1).ToList());
+            }
         }
     }
     private List<string> All => host.All()!;
@@ -442,10 +447,17 @@ public sealed class MusicRuntime {
         if (!IsCurrent(request)) return;
         if (failure is not null) HandlePlaybackFailure(request, failure);
         else {
-            lock (startGate) {
-                if (ended && ReferenceEquals(playbackRequest, request) && Count > 0) StartPlay(Dequeue());
-            }
+            if (ended) AdvanceAfterEnd(request);
             RefreshUi();
+        }
+    }
+
+    private void AdvanceAfterEnd(PlaybackRequest request) {
+        lock (startGate) {
+            if (!ReferenceEquals(playbackRequest, request) || Count == 0) return;
+            if (host.BooleanSetting("UiMusicRepeatOne") && !host.BooleanSetting("UiMusicRandom") && File.Exists(request.Path))
+                StartPlay(request.Path, remember: false);
+            else StartPlay(Dequeue());
         }
     }
 

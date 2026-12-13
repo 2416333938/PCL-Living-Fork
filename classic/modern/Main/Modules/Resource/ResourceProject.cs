@@ -29,11 +29,13 @@ namespace PCL
         {
             return ResourceCatalogRuntime.Pipeline.FromProjectIds(ProjectIds, Platform);
         }
-        public MyVirtualizingElement<MyResourceItem> ToResourceItem(bool ShowMcVersionDesc, bool ShowLoaderDesc, ResourceTypes? ResourceTypeContext = null)
+        public MyVirtualizingElement<MyResourceItem> ToResourceItem(bool ShowMcVersionDesc, bool ShowLoaderDesc, ResourceTypes? ResourceTypeContext = null,
+            bool ShowStatistics = true)
         {
             return new MyVirtualizingElement<MyResourceItem>(() => {
                 var Context = ResourcePresentation.ProjectContext(this, ShowMcVersionDesc, ShowLoaderDesc);
                 MyResourceItem Row = ResourcePresentation.ProjectRow(this, Context, CreateItemHost());
+                if (!ShowStatistics) HideStatistics(Row);
                 Row.ResourceTypeContext = ResourceTypeContext;
                 return Row;
             }) { Height = 64d };
@@ -90,6 +92,21 @@ namespace PCL
                     })
             };
         }
+        private static void HideStatistics(MyResourceItem row)
+        {
+            var footer = (Grid)row.PathSource.Parent;
+            int first = Grid.GetColumn(row.PathDownload);
+            int count = Grid.GetColumn(row.PathSource) - first;
+            footer.Children.Remove(row.PathDownload);
+            footer.Children.Remove(row.LabDownload);
+            footer.Children.Remove(row.PathTime);
+            footer.Children.Remove(row.LabTime);
+            footer.ColumnDefinitions.RemoveRange(first, count);
+            Grid.SetColumn(row.PathSource, first);
+            Grid.SetColumn(row.LabSource, first + 1);
+            if (row.LabVersion.Parent is not null) row.ColumnVersion3.Width = new GridLength(16);
+        }
+
         private static void HideVersion(MyResourceItem Row)
         {
             ((Grid)Row.PathVersion.Parent).Children.Remove(Row.PathVersion);

@@ -27,6 +27,16 @@ internal interface IGlassDialogConfirmation {
 }
 
 /// <summary>
+/// Content that relabels the dialog's own buttons as its state changes; an empty label hides that button.
+/// Raise <see cref="IGlassDialogConfirmation.ConfirmationChanged"/> whenever a label changes.
+/// </summary>
+internal interface IGlassDialogActions : IGlassDialogConfirmation {
+    string ConfirmText { get; }
+    string CancelText { get; }
+    string ThirdText { get; }
+}
+
+/// <summary>
 /// Content that walks through several steps inside one dialog. The primary button shows <see cref="ConfirmText"/>
 /// and calls <see cref="Advance"/>; the third button becomes "back" while <see cref="CanGoBack"/> is true.
 /// Raise <see cref="IGlassDialogConfirmation.ConfirmationChanged"/> whenever any of these change.
@@ -55,6 +65,7 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
     private readonly DialogContentHost? _nativeContentHost;
     private readonly IGlassDialogConfirmation? _confirmation;
     private readonly IGlassDialogFlow? _flow;
+    private readonly PCLCS.IDownloadCheckDialog? _downloadCheck;
     private readonly LegacyDeviceLoginDialog<ModMain.MyMsgBoxConverter>? _deviceLogin;
     private int? _selection;
     private bool _deviceLoginStarted, _removalQueued, _disposed;
@@ -116,6 +127,8 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
             width = dialogContent.PreferredWidth;
             _confirmation = customContent as IGlassDialogConfirmation;
             _flow = customContent as IGlassDialogFlow;
+            _downloadCheck = customContent as PCLCS.IDownloadCheckDialog;
+            if (_downloadCheck is not null) _downloadCheck.CompleteDialog = () => Invoke(2);
             _nativeContentHost = new DialogContentHost(customContent);
             _nativeContentHost.Resources[typeof(CheckBox)] = _resources.Style("GlassPresentationCheckBox");
             _nativeContentHost.Resources[typeof(ComboBox)] = _resources.Style("GlassPresentationComboBox");
@@ -282,9 +295,20 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
 
     private void OnConfirmationChanged(object? sender, EventArgs args) {
         _buttons[0].IsEnabled = _confirmation?.CanConfirm != false;
+        if (_confirmation is IGlassDialogActions actions) {
+            Relabel(_buttons[0], actions.ConfirmText);
+            Relabel(_buttons[1], actions.CancelText);
+            Relabel(_buttons[2], actions.ThirdText);
+            return;
+        }
         if (_flow is null) return;
         _buttons[0].Content = _flow.ConfirmText;
         _buttons[2].Visibility = _flow.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void Relabel(Button button, string text) {
+        button.Content = text;
+        button.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private Button CreateButton(string? text, int index) {
@@ -323,6 +347,10 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
 
     private void Invoke(int index) {
         if (_request.IsExited || _disposed || index == 1 && (!Validate() || !_buttons[0].IsEnabled || _confirmation?.CanConfirm == false)) return;
+        if (index == 1 && _downloadCheck?.SkipCompatibility() == true) {
+            _buttons[0].IsEnabled = false;
+            return;
+        }
         if (_flow is not null) {
             if (index == 3 && _flow.CanGoBack) { _flow.GoBack(); return; }
             if (index == 1 && !_flow.Advance()) return;

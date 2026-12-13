@@ -8,6 +8,12 @@ using MeloongCore;
 
 namespace PCLCS;
 
+// Hosted by each shell's own modal. Only this dialog can finish itself.
+public interface IDownloadCheckDialog {
+    Action? CompleteDialog { get; set; }
+    bool SkipCompatibility();
+}
+
 public sealed class DownloadNameValidator {
     public Func<string?, string> Validate = null!;
     public Func<string?, string?> Prompt = null!;
@@ -59,9 +65,9 @@ public sealed class ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TIns
     public ResourceDownloadFolderHistory CachedFolders = null!;
     public Func<string> MinecraftFolder = null!, RequestTempFolder = null!;
     public Func<TInstance?> SelectedInstance = null!;
-    public Func<IEnumerable<TInstance>> Instances = null!;
-    public Func<bool> InstanceListFinished = null!;
-    public Action LoadInstanceList = null!, RefreshDownload = null!, RibbleDownload = null!, TaskManager = null!, RefreshCurrentResources = null!;
+    public Func<TInstance, string[]> Worlds = null!;
+    public Func<string[], int?> ChooseWorld = null!;
+    public Action RefreshDownload = null!, RibbleDownload = null!, TaskManager = null!, RefreshCurrentResources = null!;
     public Func<int> TranslateSetting = null!;
     public Func<string, DownloadNameValidator> NameValidator = null!;
     public Func<TVersion, string, ResourceDownloadReason, string?, ModLoaders, TNetFile> NetFile = null!;
@@ -74,7 +80,8 @@ public sealed class ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TIns
     public Action<TLoader, bool> InterruptOnCancel = null!;
     public Action<TLoader> StateHint = null!;
     public Action<string, int> Hint = null!;
-    public Action<ResourceProjectModelData, TVersion, string, ResourceDownloadReason, TInstance?>? InstallMod;
+    // The third argument is a safe file name. Resolve the pinned instance directory after showing progress.
+    public Action<ResourceProjectModelData, TVersion, string, ResourceDownloadReason, TInstance> InstallMod = null!;
     public Func<string, bool>? ConfirmCompatibility;
     public Func<string?, string?, string, string?, string?> SaveFile = null!;
     public Action<string> Explorer = null!;

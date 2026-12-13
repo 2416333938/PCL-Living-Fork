@@ -350,7 +350,8 @@ public partial class PageResource {
             .Select(entry => (Entry: entry, Project: new ResourceProject(entry.ProjectJson))).ToArray();
         favoriteNotesButton.Visibility = projects.Length > 0 && ResourceNotes.HasAny(projects.Select(item => item.Project)) ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (entry, project) in projects) {
-            var row = project.ToResourceItem(FavoriteQuery.GameVersion is null, FavoriteQuery.Loader == ModLoaders.None, FavoriteCategory);
+            var row = project.ToResourceItem(FavoriteQuery.GameVersion is null, FavoriteQuery.Loader == ModLoaders.None,
+                FavoriteCategory, ShowStatistics: false);
             PanProjects.Children.Add(FavoriteRow(entry, row));
             if (showNotes && ResourceNotes.Get(project) is { } note) {
                 PanProjects.Children.Add(new TextBlock { Text = ResourceNotes.Quote(note), Margin = new Thickness(48 + FavoriteSelectionColumnWidth, 0, 16, 6),

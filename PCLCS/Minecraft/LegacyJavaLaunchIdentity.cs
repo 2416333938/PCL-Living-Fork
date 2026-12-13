@@ -40,14 +40,14 @@ internal sealed record LegacyJavaLaunchIdentity(Guid LaunchId, int WindowsSessio
         };
     }
 
-    internal static GameSessionProcessState ReadJournal(JObject journal, Process? completedEntry = null) {
+    internal static GameSessionProcessState ReadJournal(JObject journal, Process? completedEntry = null, bool forModUpdate = false) {
         if (journal[JournalField] is not { } recorded)
             return LocalGameDataStore.CheckProcess(journal["pid"]!.ToObject<int>(), journal["started"]!.ToObject<long>());
 
         if (recorded is not JObject marker ||
             marker["id"]?.Type != JTokenType.String || !Guid.TryParseExact((string?)marker["id"], "N", out Guid launchId) || launchId == Guid.Empty ||
             marker["windowsSession"]?.Type != JTokenType.Integer || !int.TryParse(marker["windowsSession"]!.ToString(), out int session) || session < 0 ||
-            marker["jobAssigned"]?.Type != JTokenType.Boolean ||
+            (!forModUpdate && marker["jobAssigned"]?.Type != JTokenType.Boolean) ||
             journal["pid"]?.Type != JTokenType.Integer || !int.TryParse(journal["pid"]!.ToString(), out int pid) || pid <= 0 ||
             journal["started"]?.Type != JTokenType.Integer || !long.TryParse(journal["started"]!.ToString(), out long started) || started <= 0)
             return GameSessionProcessState.Unknown;
@@ -62,7 +62,9 @@ internal sealed record LegacyJavaLaunchIdentity(Guid LaunchId, int WindowsSessio
         if (entry != GameSessionProcessState.Exited) return entry;
 
         var identity = new LegacyJavaLaunchIdentity(launchId, session);
-        if ((bool)marker["jobAssigned"]! &&
+        // A damaged job flag must not hide an identifiable live relay when
+        // checking a Mod update. Recovery above still requires the exact schema.
+        if ((marker["jobAssigned"]?.Type != JTokenType.Boolean || (bool)marker["jobAssigned"]!) &&
             MmcCommandOperations.TryGetCurrentProcessSessionId(out int currentSession) && currentSession == session) {
             switch (MmcSessionProcessTree.ObserveNamedJob(identity.JobName).State) {
                 case MmcNamedJobState.Active: return GameSessionProcessState.Active;

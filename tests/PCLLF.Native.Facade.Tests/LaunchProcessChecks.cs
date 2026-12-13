@@ -126,6 +126,24 @@ internal static class LaunchProcessChecks
                 "The launch log did not receive both watcher pipes.");
             Native.Check(scope.LiveLog.ExitedGameDirectory is null, "Running game exposed an exit-only log directory.");
             if (code != 0) scope.LiveLog.Close();
+            else {
+                string logs = Directory.CreateDirectory(Path.Combine(scope.ExpectedGameDirectory, "logs")).FullName;
+                using var file = new StreamWriter(Path.Combine(logs, "debug.log"));
+                file.WriteLine("first-file-line --accessToken file-secret");
+                file.WriteLine("\"accessToken\":");
+                file.WriteLine("    \"split-secret\"");
+                file.WriteLine("[Render thread/ERROR]: AuthorizationException: denied");
+                file.WriteLine("    at example.Game.enter(Game.java:42)");
+                string line = new('x', 1024);
+                for (int i = 0; i < 8300; i++) {
+                    file.WriteLine(line);
+                    scope.LiveLog.Write(line);
+                }
+                file.WriteLine("last-file-line");
+                scope.LiveLog.Write("Caused by: " + new string('y', 10000) + " last-console-line");
+                scope.LiveLog.Write("Authorization: Bearer private-value");
+                scope.LiveLog.Write("    private-continuation");
+            }
             Native.Check(ModWatcher.HasRunningMinecraft && scope.Hidden == 1 && scope.Restored == 0,
                 "Actual launch End/group visibility behavior changed before process exit.");
             Native.Check(Settings.Get<int>("SystemLaunchCount") == scope.InitialLaunchCount + 1, "Actual End did not persist exactly one launch-count increment.");
@@ -137,6 +155,25 @@ internal static class LaunchProcessChecks
             Native.Check(child.HasExited && child.ExitCode == code, "Owned process did not return its required real exit code.");
             if (code == 0) {
                 scope.Wait(() => scope.LiveLog.ExitedGameDirectory == scope.ExpectedGameDirectory, "log directory after normal exit");
+                string path = Path.Combine(scope.ExpectedGameDirectory, "export.zip");
+                var result = scope.LiveLog.ExportStackAsync(path).GetAwaiter().GetResult();
+                Native.Check(result.Success, result.Message);
+                using (var zip = System.IO.Compression.ZipFile.OpenRead(path)) {
+                    string Read(string name) {
+                        var entry = zip.GetEntry(name);
+                        Native.Check(entry is { Length: > 8 * 1024 * 1024 }, "Missing or truncated stack entry: " + name);
+                        using var input = new StreamReader(entry!.Open());
+                        return input.ReadToEnd();
+                    }
+                    string console = Read("运行输出.log");
+                    string debug = Read("logs/debug.log");
+                    Native.Check(console.Contains(scope.OutputMarker) && console.Contains(scope.ErrorMarker) &&
+                        console.Contains("last-console-line") && !console.Contains("private-value") && !console.Contains("private-continuation") &&
+                        debug.Contains("first-file-line") && debug.Contains("last-file-line") && debug.Contains("example.Game.enter") &&
+                        !debug.Contains("file-secret") && !debug.Contains("split-secret"),
+                        "The archive lost a stack frame or leaked a secret.");
+                }
+                Console.WriteLine("PASS full stack archive: both game pipes and debug.log beyond 8 MiB, long lines, folded header redaction.");
                 scope.LiveLog.Close();
             }
             Native.Check(ModLaunch.McLaunchWatcher.State == (code == 0 ? ModWatcher.Watcher.MinecraftState.Ended : ModWatcher.Watcher.MinecraftState.Crashed),

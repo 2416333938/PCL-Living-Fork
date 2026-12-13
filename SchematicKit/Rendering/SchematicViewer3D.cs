@@ -347,7 +347,8 @@ public sealed partial class SchematicViewer3D : UserControl
         var model = _textures.Models.Get(blockName, properties);
         var full = model?.IsFullCube ?? IsFullBlock(id, properties);
         var faces = model is { UseFastPath: true } cube ? GetCubeFaces(cube) : GetFaces(blockName, faceCache);
-        return new Voxel(blockName, id, properties, full && IsOpaque(id), model, faces);
+        bool opaque = full && IsOpaque(id) && !_textures.HasTransparentTexture(blockName, model);
+        return new Voxel(blockName, id, properties, opaque, model, faces);
     }
 
     private MeshGeometry3D? BuildDetailedMesh(int? topLayer, CancellationToken cancellationToken)
@@ -464,30 +465,36 @@ public sealed partial class SchematicViewer3D : UserControl
         var y1 = y + 1d;
         var z0 = z;
         var z1 = z + 1d;
-        const double eps = 0.002d;
-
-        // 告示牌、床、箱子由方块实体渲染，原版 JAR 里没有模型，这里按大致比例还原
-        if (id.EndsWith("_sign", StringComparison.Ordinal) || id.EndsWith("_hanging_sign", StringComparison.Ordinal))
+        // 旧版本告示牌只提供粒子贴图。壁挂牌靠近支撑面，吊牌不绘制落地立柱。
+        if (id.EndsWith("_sign", StringComparison.Ordinal))
         {
+            bool wall = id.Contains("_wall_", StringComparison.Ordinal);
+            bool hanging = id.EndsWith("_hanging_sign", StringComparison.Ordinal);
             var (fx, fz) = FacingVector(Prop(props, "facing"));
-            const double t = 0.0625d;
-            if (id.Contains("_wall_", StringComparison.Ordinal))
+            if (wall && !hanging)
             {
-                var by0 = y0 + 0.25d;
-                var by1 = y0 + 0.75d;
-                if (fx > 0) AddBox(mesh, x1 - t, by0, z0, x1, by1, z1, f);
-                else if (fx < 0) AddBox(mesh, x0, by0, z0, x0 + t, by1, z1, f);
-                else if (fz > 0) AddBox(mesh, x0, by0, z1 - t, x1, by1, z1, f);
-                else AddBox(mesh, x0, by0, z0, x1, by1, z0 + t, f);
+                AddMountedPanel(mesh, x, y + .25, z, .5, fx, fz, 1d / 12, f);
                 return true;
             }
 
-            // 立式告示牌：中间立柱 + 上半部分的牌子
-            AddBox(mesh, x0 + 0.4375d, y0, z0 + 0.4375d, x0 + 0.5625d, y0 + 0.5d, z0 + 0.5625d, f);
-            if (fx != 0)
-                AddBox(mesh, x0 + 0.4375d, y0 + 0.5d, z0, x0 + 0.5625d, y1, z1, f);
+            int start = mesh.PositionCount;
+            if (hanging)
+            {
+                AddBox(mesh, x + .0625, y, z + .4375, x + .9375, y + .625, z + .5625, f);
+                if (wall) AddBox(mesh, x, y + .875, z + .375, x1, y1, z + .625, f);
+                for (int i = 0; i < 2; i++)
+                {
+                    double left = x + .15625 + i * .625;
+                    AddBox(mesh, left, y + .625, z + .46875, left + .0625, y1, z + .53125, f);
+                }
+            }
             else
-                AddBox(mesh, x0, y0 + 0.5d, z0 + 0.4375d, x1, y1, z0 + 0.5625d, f);
+            {
+                AddBox(mesh, x + .46, y, z + .46, x + .54, y + .5, z + .54, f);
+                AddBox(mesh, x, y + .5, z + .46, x1, y1, z + .54, f);
+            }
+            int rotation = wall ? (fx == 0 ? 0 : 4) : ParseInt(Prop(props, "rotation"), 0) & 15;
+            if (rotation != 0) mesh.RotateY(start, x + .5, z + .5, -rotation * 22.5);
             return true;
         }
 
@@ -497,16 +504,58 @@ public sealed partial class SchematicViewer3D : UserControl
             return true;
         }
 
-        if (id is "chest" or "trapped_chest" or "ender_chest")
+        if (id.EndsWith("_banner", StringComparison.Ordinal))
         {
-            AddBox(mesh, x0 + 0.0625d, y0, z0 + 0.0625d, x1 - 0.0625d, y0 + 0.875d, z1 - 0.0625d, f);
+            if (id.EndsWith("_wall_banner", StringComparison.Ordinal))
+            {
+                var (fx, fz) = FacingVector(Prop(props, "facing"));
+                AddMountedPanel(mesh, x, y, z, 1, fx, fz, .0625, f);
+            }
+            else
+            {
+                int start = mesh.PositionCount;
+                AddBox(mesh, x + .46, y, z + .46, x + .54, y1, z + .54, f);
+                AddBox(mesh, x + .1875, y + .1875, z + .54, x + .8125, y1, z + .575, f);
+                mesh.RotateY(start, x + .5, z + .5, -(ParseInt(Prop(props, "rotation"), 0) & 15) * 22.5);
+            }
+            return true;
+        }
+
+        if (IsSkull(id))
+        {
+            bool wall = id.Contains("_wall_", StringComparison.Ordinal);
+            var (fx, fz) = FacingVector(Prop(props, "facing"));
+            double left = x + .25 - (wall ? fx * .25 : 0), back = z + .25 - (wall ? fz * .25 : 0);
+            double bottom = wall ? y + .25 : y;
+            int start = mesh.PositionCount;
+            AddBox(mesh, left, bottom, back, left + .5, bottom + .5, back + .5, f);
+            if (!wall) mesh.RotateY(start, x + .5, z + .5, -(ParseInt(Prop(props, "rotation"), 0) & 15) * 22.5);
+            return true;
+        }
+
+        if (id is "chest" or "trapped_chest" or "ender_chest" || id.EndsWith("copper_chest", StringComparison.Ordinal))
+        {
+            int side = Prop(props, "type") switch { "left" => 1, "right" => -1, _ => 0 };
+            var (fx, fz) = FacingVector(Prop(props, "facing"));
+            int dx = -fz * side, dz = fx * side;
+            AddBox(mesh, x + (dx < 0 ? 0 : .0625), y, z + (dz < 0 ? 0 : .0625),
+                x1 - (dx > 0 ? 0 : .0625), y + .875, z1 - (dz > 0 ? 0 : .0625), f);
+            return true;
+        }
+
+        if (id == "decorated_pot")
+        {
+            AddBox(mesh, x + .0625, y, z + .0625, x + .9375, y + .8125, z + .9375, f);
+            AddBox(mesh, x + .3125, y + .8125, z + .3125, x + .6875, y1, z + .6875, f);
             return true;
         }
 
         if (id is "chain" or "iron_chain" or "copper_chain" or "exposed_copper_chain" or "weathered_copper_chain"
             or "oxidized_copper_chain")
         {
-            AddBox(mesh, x0 + 0.4375d, y0, z0 + 0.4375d, x0 + 0.5625d, y1, z0 + 0.5625d, f);
+            var axis = Prop(props, "axis");
+            double ix = axis == "x" ? 0 : .4375, iy = axis is "x" or "z" ? .4375 : 0, iz = axis == "z" ? 0 : .4375;
+            AddBox(mesh, x + ix, y + iy, z + iz, x1 - ix, y1 - iy, z1 - iz, f);
             return true;
         }
 
@@ -531,32 +580,23 @@ public sealed partial class SchematicViewer3D : UserControl
 
         if (id.EndsWith("_stairs", StringComparison.Ordinal))
         {
-            var top = string.Equals(Prop(props, "half"), "top", StringComparison.OrdinalIgnoreCase);
+            bool top = Prop(props, "half") == "top";
             var (fx, fz) = FacingVector(Prop(props, "facing"));
-
-            // 台阶部分占据朝向一侧的半格；倒置楼梯的台阶在朝向的反侧
-            double sx0 = x0, sx1 = x1, sz0 = z0, sz1 = z1;
-            if (fx > 0) sx0 = x0 + 0.5d;
-            else if (fx < 0) sx1 = x0 + 0.5d;
-            if (fz > 0) sz0 = z0 + 0.5d;
-            else if (fz < 0) sz1 = z0 + 0.5d;
-
-            if (!top)
-            {
-                AddBox(mesh, x0, y0, z0, x1, y0 + 0.5d, z1, f);
-                AddBox(mesh, sx0, y0 + 0.5d - eps, sz0, sx1, y1, sz1, f);
-            }
+            string? shape = Prop(props, "shape");
+            // 倒置只翻转高度。转角楼梯的凸起分别占一格的 1/4、1/2 或 3/4。
+            double baseY = y + (top ? .5 : 0), stepY = y + (top ? 0 : .5);
+            AddBox(mesh, x, baseY, z, x1, baseY + .5, z1, f);
+            int side = shape is "inner_left" or "outer_left" ? 1 : -1;
+            int sx = fz * side, sz = -fx * side;
+            void Step(int dx, int dz) => AddBox(mesh,
+                x + (dx > 0 ? .5 : 0), stepY, z + (dz > 0 ? .5 : 0),
+                x1 - (dx < 0 ? .5 : 0), stepY + .5, z1 - (dz < 0 ? .5 : 0), f);
+            if (shape is "outer_left" or "outer_right") Step(fx + sx, fz + sz);
             else
             {
-                AddBox(mesh, x0, y0 + 0.5d, z0, x1, y1, z1, f);
-                double rx0 = x0, rx1 = x1, rz0 = z0, rz1 = z1;
-                if (fx > 0) rx1 = x0 + 0.5d;
-                else if (fx < 0) rx0 = x0 + 0.5d;
-                if (fz > 0) rz1 = z0 + 0.5d;
-                else if (fz < 0) rz0 = z0 + 0.5d;
-                AddBox(mesh, rx0, y0, rz0, rx1, y0 + 0.5d + eps, rz1, f);
+                Step(fx, fz);
+                if (shape is "inner_left" or "inner_right") Step(sx - fx, sz - fz);
             }
-
             return true;
         }
 
@@ -583,48 +623,36 @@ public sealed partial class SchematicViewer3D : UserControl
             return true;
         }
 
-        if (id.EndsWith("_fence", StringComparison.Ordinal))
+        bool fence = id.EndsWith("_fence", StringComparison.Ordinal);
+        bool wallBlock = id.EndsWith("_wall", StringComparison.Ordinal);
+        if (fence || wallBlock || id.EndsWith("_pane", StringComparison.Ordinal) || id == "iron_bars")
         {
-            AddBox(mesh, x0 + 0.375d, y0, z0 + 0.375d, x0 + 0.625d, y1, z0 + 0.625d, f);
-            AddFenceConnections(mesh, x, y, z, x0, y0, z0, x1, z1, f);
+            double post = fence ? .125 : wallBlock ? .25 : .0625;
+            bool hasPost = !wallBlock || Prop(props, "up") != "false";
+            if (hasPost) AddBox(mesh, x + .5 - post, y, z + .5 - post, x + .5 + post, y1, z + .5 + post, f);
+            Connect("east", 1, 0);
+            Connect("west", -1, 0);
+            Connect("south", 0, 1);
+            Connect("north", 0, -1);
             return true;
-        }
 
-        if (id.EndsWith("_wall", StringComparison.Ordinal))
-        {
-            AddBox(mesh, x0 + 0.25d, y0, z0 + 0.25d, x0 + 0.75d, y1, z0 + 0.75d, f);
-            if (HasBlock(mesh, x + 1, y, z)) AddBox(mesh, x0 + 0.5d, y0, z0 + 0.25d, x1, y0 + 0.75d, z0 + 0.75d, f);
-            if (HasBlock(mesh, x - 1, y, z)) AddBox(mesh, x0, y0, z0 + 0.25d, x0 + 0.5d, y0 + 0.75d, z0 + 0.75d, f);
-            if (HasBlock(mesh, x, y, z + 1)) AddBox(mesh, x0 + 0.25d, y0, z0 + 0.5d, x0 + 0.75d, y0 + 0.75d, z1, f);
-            if (HasBlock(mesh, x, y, z - 1)) AddBox(mesh, x0 + 0.25d, y0, z0, x0 + 0.75d, y0 + 0.75d, z0 + 0.5d, f);
-            return true;
-        }
-
-        if (id.EndsWith("_pane", StringComparison.Ordinal) || id == "iron_bars")
-        {
-            const double c0 = 0.4375d;
-            const double c1 = 0.5625d;
-            var connectX = HasBlock(mesh, x - 1, y, z) || HasBlock(mesh, x + 1, y, z);
-            var connectZ = HasBlock(mesh, x, y, z - 1) || HasBlock(mesh, x, y, z + 1);
-            if (connectX && connectZ)
+            void Connect(string direction, int dx, int dz)
             {
-                AddBox(mesh, x0, y0, z0 + c0, x1, y1, z0 + c1, f);
-                AddBox(mesh, x0 + c0, y0, z0, x0 + c1, y1, z1, f);
+                string? state = Prop(props, direction);
+                if (state is "none" or "false" || state is null && FindVoxel(mesh, x + dx, y, z + dz) is null) return;
+                double half = wallBlock ? .1875 : .0625;
+                double inset = hasPost ? post : 0;
+                double left = dx < 0 ? x : x + .5 + (dx > 0 ? inset : -half);
+                double right = dx > 0 ? x1 : x + .5 - (dx < 0 ? inset : -half);
+                double back = dz < 0 ? z : z + .5 + (dz > 0 ? inset : -half);
+                double front = dz > 0 ? z1 : z + .5 - (dz < 0 ? inset : -half);
+                if (fence)
+                {
+                    AddBox(mesh, left, y + .375, back, right, y + .5625, front, f);
+                    AddBox(mesh, left, y + .75, back, right, y + .9375, front, f);
+                }
+                else AddBox(mesh, left, y, back, right, wallBlock && state != "tall" ? y + .875 : y1, front, f);
             }
-            else if (connectX)
-            {
-                AddBox(mesh, x0, y0, z0 + c0, x1, y1, z0 + c1, f);
-            }
-            else if (connectZ)
-            {
-                AddBox(mesh, x0 + c0, y0, z0, x0 + c1, y1, z1, f);
-            }
-            else
-            {
-                AddBox(mesh, x0 + c0, y0, z0 + c0, x0 + c1, y1, z0 + c1, f);
-            }
-
-            return true;
         }
 
         if (id.EndsWith("_trapdoor", StringComparison.Ordinal))
@@ -640,10 +668,7 @@ public sealed partial class SchematicViewer3D : UserControl
             else
             {
                 var (fx, fz) = FacingVector(Prop(props, "facing"));
-                if (fx > 0) AddBox(mesh, x1 - t, y0, z0, x1, y1, z1, f);
-                else if (fx < 0) AddBox(mesh, x0, y0, z0, x0 + t, y1, z1, f);
-                else if (fz > 0) AddBox(mesh, x0, y0, z1 - t, x1, y1, z1, f);
-                else AddBox(mesh, x0, y0, z0, x1, y1, z0 + t, f);
+                AddMountedPanel(mesh, x, y, z, 1, fx, fz, t, f);
             }
 
             return true;
@@ -653,13 +678,9 @@ public sealed partial class SchematicViewer3D : UserControl
         {
             const double t = 0.1875d;
             var open = string.Equals(Prop(props, "open"), "true", StringComparison.OrdinalIgnoreCase);
-            var (_, fz) = FacingVector(Prop(props, "facing"));
-            var alongX = fz != 0;
-            if (open) alongX = !alongX;
-            if (alongX)
-                AddBox(mesh, x0, y0, z0 + 0.5d - t / 2d, x1, y1, z0 + 0.5d + t / 2d, f);
-            else
-                AddBox(mesh, x0 + 0.5d - t / 2d, y0, z0, x0 + 0.5d + t / 2d, y1, z1, f);
+            var (fx, fz) = FacingVector(Prop(props, "facing"));
+            if (open) (fx, fz) = Prop(props, "hinge") == "right" ? (fz, -fx) : (-fz, fx);
+            AddMountedPanel(mesh, x, y, z, 1, fx, fz, t, f);
             return true;
         }
 
@@ -699,12 +720,8 @@ public sealed partial class SchematicViewer3D : UserControl
 
         if (id == "ladder")
         {
-            const double t = 0.0625d;
             var (fx, fz) = FacingVector(Prop(props, "facing"));
-            if (fx > 0) AddBox(mesh, x1 - t, y0, z0, x1, y1, z1, f);
-            else if (fx < 0) AddBox(mesh, x0, y0, z0, x0 + t, y1, z1, f);
-            else if (fz > 0) AddBox(mesh, x0, y0, z1 - t, x1, y1, z1, f);
-            else AddBox(mesh, x0, y0, z0, x1, y1, z0 + t, f);
+            AddMountedPanel(mesh, x, y, z, 1, fx, fz, .0625, f);
             return true;
         }
 
@@ -739,40 +756,12 @@ public sealed partial class SchematicViewer3D : UserControl
         return false;
     }
 
-    /// <summary>栅栏的两个横杆；只有同一层存在邻居方块时才伸出横杆。</summary>
-    private void AddFenceConnections(MeshBuilder mesh, int x, int y, int z, double x0, double y0, double z0,
-        double x1, double z1, BlockFaces f)
+    private static void AddMountedPanel(MeshBuilder mesh, int x, double y, int z, double height,
+        int fx, int fz, double thickness, BlockFaces faces)
     {
-        const double c0 = 0.4375d;
-        const double c1 = 0.5625d;
-        const double r0 = 0.375d;
-        const double r1 = 0.5625d;
-        const double r2 = 0.75d;
-        const double r3 = 0.9375d;
-
-        if (HasBlock(mesh, x + 1, y, z))
-        {
-            AddBox(mesh, x0 + 0.5d, y0 + r0, z0 + c0, x1, y0 + r1, z0 + c1, f);
-            AddBox(mesh, x0 + 0.5d, y0 + r2, z0 + c0, x1, y0 + r3, z0 + c1, f);
-        }
-
-        if (HasBlock(mesh, x - 1, y, z))
-        {
-            AddBox(mesh, x0, y0 + r0, z0 + c0, x0 + 0.5d, y0 + r1, z0 + c1, f);
-            AddBox(mesh, x0, y0 + r2, z0 + c0, x0 + 0.5d, y0 + r3, z0 + c1, f);
-        }
-
-        if (HasBlock(mesh, x, y, z + 1))
-        {
-            AddBox(mesh, x0 + c0, y0 + r0, z0 + 0.5d, x0 + c1, y0 + r1, z1, f);
-            AddBox(mesh, x0 + c0, y0 + r2, z0 + 0.5d, x0 + c1, y0 + r3, z1, f);
-        }
-
-        if (HasBlock(mesh, x, y, z - 1))
-        {
-            AddBox(mesh, x0 + c0, y0 + r0, z0, x0 + c1, y0 + r1, z0 + 0.5d, f);
-            AddBox(mesh, x0 + c0, y0 + r2, z0, x0 + c1, y0 + r3, z0 + 0.5d, f);
-        }
+        double inset = 1 - thickness;
+        AddBox(mesh, x + (fx < 0 ? inset : 0), y, z + (fz < 0 ? inset : 0),
+            x + 1 - (fx > 0 ? inset : 0), y + height, z + 1 - (fz > 0 ? inset : 0), faces);
     }
 
     private int GetBlockId(int x, int y, int z) => _dense is { } dense
@@ -781,9 +770,6 @@ public sealed partial class SchematicViewer3D : UserControl
 
     private Voxel? FindVoxel(MeshBuilder mesh, int x, int y, int z) => mesh.IsPrototype ? null : _palette[GetBlockId(x, y, z)];
 
-    private bool HasBlock(MeshBuilder mesh, int x, int y, int z) => mesh.ShapeNeighbors is { } neighbors
-        ? neighbors(x, y, z)
-        : FindVoxel(mesh, x, y, z) is not null;
 
     /// <summary>只有实心的整格方块才挡得住邻居的面；玻璃、树叶、水这类透明方块不算。</summary>
     private bool IsVisibleOpaqueBlockAt(MeshBuilder mesh, int x, int y, int z, int? topLayer) =>
@@ -851,6 +837,9 @@ public sealed partial class SchematicViewer3D : UserControl
     private static bool IsPlant(string id) =>
         PlantIds.Contains(id) || id.EndsWith("_sapling", StringComparison.Ordinal);
 
+    private static bool IsSkull(string id) => id.EndsWith("_skull", StringComparison.Ordinal) ||
+        id != "piston_head" && id.EndsWith("_head", StringComparison.Ordinal);
+
     /// <summary>判断方块是否占据完整 1×1×1 空间，用于决定能否剔除相邻面。</summary>
     private static bool IsFullBlock(string id, string? props)
     {
@@ -858,7 +847,10 @@ public sealed partial class SchematicViewer3D : UserControl
         if (id.EndsWith("_slab", StringComparison.Ordinal))
             return string.Equals(Prop(props, "type") ?? Prop(props, "half"), "double",
                 StringComparison.OrdinalIgnoreCase);
-        if (id == "lily_pad" || IsPlant(id) || PartialSize(id) is not null) return false;
+        if (id == "lily_pad" || IsPlant(id) || PartialSize(id) is not null ||
+            id.EndsWith("_sign", StringComparison.Ordinal) || id.EndsWith("_bed", StringComparison.Ordinal) ||
+            id.EndsWith("_chain", StringComparison.Ordinal) || id.EndsWith("_banner", StringComparison.Ordinal) ||
+            id.EndsWith("copper_chest", StringComparison.Ordinal) || IsSkull(id) || id == "decorated_pot") return false;
 
         return !(id.EndsWith("_stairs", StringComparison.Ordinal) ||
                  id.EndsWith("_fence_gate", StringComparison.Ordinal) ||
@@ -1159,7 +1151,14 @@ public sealed partial class SchematicViewer3D : UserControl
 
         public bool OverBudget { get; private set; }
         public bool IsPrototype { get; init; }
-        public Func<int, int, int, bool>? ShapeNeighbors { get; set; }
+        public int PositionCount => _positions.Count;
+
+        public void RotateY(int start, double x, double z, double degrees)
+        {
+            var rotation = Matrix3D.Identity;
+            rotation.RotateAt(new Quaternion(new Vector3D(0, 1, 0), degrees), new Point3D(x, 0, z));
+            for (int i = start; i < _positions.Count; i++) _positions[i] = rotation.Transform(_positions[i]);
+        }
 
         private bool HasRoom()
         {
