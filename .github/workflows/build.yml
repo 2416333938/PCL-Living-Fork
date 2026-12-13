@@ -1,23 +1,78 @@
 name: Build
 
 on:
-  push:
-    branches: [main, migration/csharp-modern-dotnet]
   pull_request:
     branches: [main, migration/csharp-modern-dotnet]
   merge_group:
     types: [checks_requested]
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
+
+# Only superseded PR runs may be cancelled. Release receipts belong to a single SHA.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  native-product:
-    # One canonical genuine Native build and complete original LF acceptance.
-    name: LF CSharp NET10 WPF product and original consumer acceptance
+  scope:
+    # Retain the exact status names required by the main ruleset.
+    name: Migration validation gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      wpf: ${{ steps.plan.outputs.wpf }}
+      cnb: ${{ steps.plan.outputs.cnb }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # PRs compare the actual merge result with its base. Push needs all version tags.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          filter: blob:none
+      - id: plan
+        run: python3 scripts/Select-OnlineChecks.py
+      - if: steps.plan.outputs.docs == 'true'
+        run: python3 scripts/Check-Documentation.py
+
+  wpf:
+    name: Modern WPF gate
+    needs: scope
+    if: needs.scope.outputs.wpf == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile the actual launcher and both interfaces once
+        run: dotnet build modern/Main/PCL-Living-Fork.Modern.csproj -c Release -p:ContinuousIntegrationBuild=true --disable-build-servers -m:1 -v:q -clp:ErrorsOnly
+
+  cnb:
+    name: Validate synthetic stable and preview mirroring
+    needs: scope
+    if: needs.scope.outputs.cnb == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 scripts/Test-CnbMirror.py
+      - run: python3 scripts/Test-CnbTrigger.py
+
+  release:
+    needs: scope
+    if: needs.scope.outputs.release == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
       actions: read
@@ -25,3 +80,32 @@ jobs:
     secrets:
       CLIENT_ID: ${{ secrets.CLIENT_ID }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+
+  gate:
+    name: LF CSharp NET10 WPF product and original consumer acceptance / Native product gate
+    needs: [scope, wpf, cnb, release]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/Check-CiGate.py
+          sparse-checkout-cone-mode: false
+      - name: Require every selected job to have succeeded
+        env:
+          SELECTION_RESULT: ${{ needs.scope.result }}
+          WPF_SELECTED: ${{ needs.scope.outputs.wpf }}
+          WPF_RESULT: ${{ needs.wpf.result }}
+          CNB_SELECTED: ${{ needs.scope.outputs.cnb }}
+          CNB_RESULT: ${{ needs.cnb.result }}
+          RELEASE_SELECTED: ${{ needs.scope.outputs.release }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+        run: |
+          set -eu
+          for job in WPF CNB RELEASE; do
+            selected=${job}_SELECTED
+            result=${job}_RESULT
+            VALIDATION_SELECTED="${!selected}" VALIDATION_RESULT="${!result}" python3 scripts/Check-CiGate.py
+          done

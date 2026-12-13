@@ -17,10 +17,14 @@ internal static class InstanceResourcePathTests {
             yield return ("resource Windows boundary rejects sibling prefixes and normalized traversal", ScopeBoundary);
             yield return ("resource Windows boundary adds no directory or existence requirement for root", UncheckedRootKind);
             yield return ("resource Windows drive-root traversal retains original null-reference failure", DriveRoot);
-            yield return ("resource Windows boundary rejects linked directory and linked inner ancestor", InnerDirectoryLink);
-            yield return ("resource Windows boundary trusts root links and links above root", TrustedRootLinks);
-            yield return ("resource Windows boundary rejects a linked file without changing its target", LinkedFile);
+            foreach (var test in WindowsLinkCases()) yield return test;
         }
+    }
+
+    internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() {
+        yield return ("resource Windows boundary rejects linked directory and linked inner ancestor", InnerDirectoryLink);
+        yield return ("resource Windows boundary trusts root links and links above root", TrustedRootLinks);
+        yield return ("resource Windows boundary rejects a linked file without changing its target", LinkedFile);
     }
 
     private static void NormalizeCallback() {

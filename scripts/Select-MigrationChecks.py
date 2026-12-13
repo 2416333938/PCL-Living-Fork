@@ -545,18 +545,18 @@ def choose(paths: list[str], full: bool = False, reason: str = "changed paths") 
         else:
             unknown.append(name)
     if native_only_change:
-        reasons.append("native launcher/tooling changes run in native-main.yml without a legacy VB rebuild")
+        reasons.append("native launcher/tooling changes use the local native suite")
     if cnb_tooling_change:
-        reasons.append("CNB release tooling changes run in cnb-checks.yml without network publication")
+        reasons.append("CNB release tooling changes use the synthetic mirror checks")
     if modern_test_change:
-        reasons.append("modern WPF test/workflow changes run in modern-wpf.yml")
+        reasons.append("modern WPF changes use the local wpf suite")
     if unknown:
         full = True
         reasons.append("unclassified/shared change: " + ", ".join(unknown))
     if full:
         groups, scripts = set(GROUPS), set(SCRIPTS)
         oracle = inventory = product = native = True
-    # Any product build retains credential, legacy-update build/handoff and artifact gates in build.yml.
+    # This is the regression inventory. Hosted routing lives in Select-OnlineChecks.py.
     selected_scripts = [name for name in SCRIPTS if name in scripts]
     return {"full": full, "docs_only": docs_only, "native_run": native, "product_build": product, "migration_run": bool(groups or oracle or inventory),
             "groups": [name for name in GROUPS if name in groups], "windows_scripts": selected_scripts,
@@ -626,13 +626,11 @@ def main() -> int:
         except (KeyError, OSError, ValueError, UnicodeError):
             paths, full, reason = [], True, "event unavailable: complete checkpoint"
     plan = choose(paths, full, reason)
-    # A main code change already selects the product graph. Preserve its real
-    # diff so only packaging changes (or an unavailable diff) build the slim pair.
+    # Keep the historical fields for local movement/coverage comparisons.
+    # Only Select-OnlineChecks.py decides which jobs run on GitHub.
     plan["public_slim_run"] = plan["native_run"] and (
         args.full or not paths or any(path in PUBLIC_SLIM_PATHS or path.startswith(PUBLIC_SLIM_PREFIXES) for path in paths)
     )
-    # Pushes still prove the exact main-branch package on a clean Windows host.
-    # Only an actual, completely classified PR or merge-queue diff can skip it.
     plan["native_upgrade_run"] = plan["native_run"] and (
         plan["public_slim_run"] or bool(args.path) or os.environ.get("GITHUB_EVENT_NAME") not in {"pull_request", "merge_group"}
         or any(not (is_documentation_path(path) or (

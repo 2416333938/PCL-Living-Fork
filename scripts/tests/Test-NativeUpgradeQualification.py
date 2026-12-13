@@ -22,6 +22,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workflow',type=Path,default=repository/'.github/workflows/native-main.yml')
     parser.add_argument('--powershell',default='pwsh')
+    parser.add_argument('--junction-fallback', action='store_true',
+                        help='On Windows without symlink privilege, require rejection of a directory junction instead')
     parser.add_argument('--allow-missing-symlink-privilege', action='store_true',
                         help='Local Windows diagnostics only: report the symlink case PENDING on WinError 1314; CI remains strict by default')
     args=parser.parse_args()
@@ -157,18 +159,32 @@ def main():
         try:
             run('evidence-reparse-symlink',symlinkReceipt,False)
         except OSError as error:
-            if not args.allow_missing_symlink_privilege or os.name!='nt' or getattr(error,'winerror',None)!=1314:
+            if os.name!='nt' or getattr(error,'winerror',None)!=1314:
                 raise
-            pending.append('evidence-reparse-symlink')
-            print('PENDING evidence-reparse-symlink: local Windows token lacks symbolic-link privilege; default CI does not defer this case')
+            if args.junction_fallback:
+                def junction(d,e):
+                    directory=d/'smoke'
+                    saved=d/'original-smoke'
+                    directory.rename(saved)
+                    subprocess.run([ps,'-NoProfile','-Command',
+                        '$ErrorActionPreference="Stop"; New-Item -ItemType Junction -Path $env:LINK -Target $env:TARGET | Out-Null'],
+                        env=e|{'LINK':str(directory),'TARGET':str(saved)},check=True,timeout=30)
+                    assert directory.is_dir() and directory.samefile(saved)
+                run('evidence-reparse-junction',junction,False)
+                print('PASS directory junction rejected (file symlinks unavailable on this Windows account)')
+            elif args.allow_missing_symlink_privilege:
+                pending.append('evidence-reparse-symlink')
+                print('PENDING evidence-reparse-symlink: Windows token lacks symbolic-link privilege')
+            else:
+                raise
         # Static GitHub dependency/condition contract, not an Actions runner simulation.
-        condition=w['jobs']['native-upgrade']['if'];assert "!cancelled()" in condition and "needs.native.result == 'failure'" in condition and "needs.native.result == 'success'" in condition
+        assert w['jobs']['native-upgrade']['needs']=='native' and 'if' not in w['jobs']['native-upgrade']
         assert 'continue-on-error' not in w['jobs']['native'] and not any(s.get('continue-on-error') for s in w['jobs']['native']['steps'])
-        upload=next(s for s in w['jobs']['native']['steps'] if s.get('with',{}).get('name')=='native-main-${{ matrix.configuration }}-${{ github.run_attempt }}');assert upload['if'] in ('${{ always() }}', 'always()')
+        upload=next(s for s in w['jobs']['native']['steps'] if s.get('with',{}).get('name')=='native-main-Release-${{ github.run_attempt }}');assert upload['if'] in ('${{ always() }}', 'always()')
         qualification=next(s for s in w['jobs']['native']['steps'] if s.get('id')=='upgrade_qualification');assert all('steps.'+n+".outcome == 'success'" in qualification['if'] for n in q['requiredSteps'])
         assert w['jobs']['native']['steps'].index(qualification)<next(i for i,s in enumerate(w['jobs']['native']['steps']) if s['name'].startswith('Verify real Registry'))
         consumerIndex=next(i for i,s in enumerate(w['jobs']['native-upgrade']['steps']) if s.get('id')=='upgrade_inputs');legacyIndex=next(i for i,s in enumerate(w['jobs']['native-upgrade']['steps']) if s['name']=='Verify the fixed archived legacy product fixture');assert consumerIndex<legacyIndex
-        producer_name=upload['with']['name'].replace('${{ matrix.configuration }}','Release')
+        producer_name=upload['with']['name']
         consumer_name=next(s for s in w['jobs']['native-upgrade']['steps'] if s.get('uses','').startswith('actions/download-artifact@'))['with']['name']
         assert producer_name==consumer_name
         first=producer_name.replace('${{ github.run_attempt }}','1');second=producer_name.replace('${{ github.run_attempt }}','2')
@@ -178,7 +194,7 @@ def main():
         summary={'scope':'Actual workflow producer/consumer blocks and explicitly NON-EXECUTABLE offline fixtures only; no Windows product/bridge acceptance claimed','cases':cases,'counts':{'qualified':sum(c['expected']=='qualified' for c in cases),'rejected':sum(c['expected']!='qualified' for c in cases)}}
         summary['pending']=pending
         assert summary['counts']=={'qualified':2,'rejected':33-len(pending)},summary
-        assert w['jobs']['native']['strategy']['fail-fast'] is False
+        assert 'strategy' not in w['jobs']['native']
         upgrade=w['jobs']['native-upgrade']['steps']
         assert not w['jobs']['native-upgrade'].get('continue-on-error') and not upgrade[consumerIndex].get('continue-on-error')
         download=next(step for step in upgrade if step.get('uses','').startswith('actions/download-artifact@'))
@@ -190,7 +206,7 @@ def main():
             assert fixed in legacy['run']
         entry=next(step for step in upgrade if step['name']=='Require genuine old bridge and actual Native entry protocol cases')
         assert consumerIndex<legacyIndex<upgrade.index(entry) and not legacy.get('if') and not entry.get('if')
-        assert "matrix.configuration == 'Release'" in qualification['if']
+        assert w['jobs']['native']['env']['NATIVE_CONFIGURATION']=='Release'
         print('PASS offline native-upgrade qualification: '+json.dumps(summary,ensure_ascii=False))
 
 

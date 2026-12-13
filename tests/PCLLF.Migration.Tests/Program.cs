@@ -94,6 +94,12 @@ internal static class Program {
             return 0;
         }
 
+        bool onlyLinks = args is ["--windows-links-only"];
+        bool deferLinks = args is ["--defer-windows-links", ..];
+        if (onlyLinks && !OperatingSystem.IsWindows()) return SelectionError("Windows link checks require Windows.");
+        if (onlyLinks) args = ["--group", "resource-paths", "--group", "resource-files", "--group", "mmc-backend",
+            "--group", "local-data", "--group", "keybindings", "--group", "personal-options"];
+        if (deferLinks) args = args[1..];
         HashSet<string> selected = new(StringComparer.Ordinal);
         if (args.Length == 0) {
             selected.UnionWith(groups.Select(group => group.Key));
@@ -115,6 +121,19 @@ internal static class Program {
 
         var selectedGroups = groups.Where(group => selected.Contains(group.Key)).ToArray();
         (string Name, Action Run)[] tests = selectedGroups.SelectMany(group => group.Cases()).ToArray();
+        if (onlyLinks || deferLinks) {
+            var links = InstanceResourcePathTests.WindowsLinkCases()
+                .Concat(InstanceResourcePipelineTests.WindowsLinkCases())
+                .Concat(MmcInstanceBackendTests.WindowsLinkCases())
+                .Concat(LocalGameDataTests.WindowsLinkCases())
+                .Concat(InstanceKeybindingFileTests.WindowsLinkCases())
+                .Concat(PersonalOptionsFileTests.WindowsLinkCases())
+                .Select(test => test.Name).ToHashSet(StringComparer.Ordinal);
+            if (onlyLinks && !links.IsSubsetOf(tests.Select(test => test.Name))) return SelectionError("Windows link fixtures unavailable.");
+            if (deferLinks)
+                foreach (var test in tests.Where(test => links.Contains(test.Name))) Console.WriteLine($"DEFER to Windows release: {test.Name}");
+            tests = tests.Where(test => links.Contains(test.Name) == onlyLinks).ToArray();
+        }
         if (tests.Length == 0) return SelectionError("The migration test selection contains no cases.");
         Console.WriteLine($"Selected migration groups ({selectedGroups.Length}/{groups.Length}): {string.Join(", ", selectedGroups.Select(group => group.Key))}.");
         Console.WriteLine("Only selected groups are executed; unselected groups are not counted as passed.");
@@ -134,7 +153,7 @@ internal static class Program {
 
     private static int SelectionError(string message) {
         Console.Error.WriteLine(message);
-        Console.Error.WriteLine("Use --list-groups to see exact keys; repeat --group to select multiple groups. No arguments runs all groups.");
+        Console.Error.WriteLine("Use --list-groups, [--defer-windows-links] [--group KEY ...], or --windows-links-only. No arguments runs all groups.");
         return 2;
     }
 

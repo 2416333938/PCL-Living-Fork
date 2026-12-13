@@ -46,8 +46,14 @@ internal static partial class MmcInstanceBackendTests {
         return true;
     }
 
-    private static IEnumerable<(string Name, Action Run)> PrivatePayloadPathCases() {
-        foreach (string mode in new[] { "source-link", "source-leaf-junction", "source-parent-link", "target-parent-link", "target-claimed", "source-changed", "existing-source-link", "existing-source-leaf-junction" }) {
+    internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() =>
+        PayloadCases(["source-link", "existing-source-link"]);
+
+    private static IEnumerable<(string Name, Action Run)> PrivatePayloadPathCases() =>
+        WindowsLinkCases().Concat(PayloadCases(["source-leaf-junction", "source-parent-link", "target-parent-link", "target-claimed", "source-changed", "existing-source-leaf-junction"]));
+
+    private static IEnumerable<(string Name, Action Run)> PayloadCases(string[] modes) {
+        foreach (string mode in modes) {
             string attack = mode;
             yield return ("MMC private payload refuses " + attack + " without adopting unknown bytes", () => PrivatePayloadPathInterferenceAsync(attack).GetAwaiter().GetResult());
         }

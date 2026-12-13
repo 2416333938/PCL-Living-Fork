@@ -22,9 +22,7 @@ internal static class PersonalOptionsFileTests {
         yield return ("personal option file cache callback observes committed and unlocked files", CacheAfterCommit);
         yield return ("personal option file cache callback failure propagates after commit", CacheFailure);
         if (CanCreateSymbolicLinks()) {
-            yield return ("personal option file read rejects linked options", LinkedRead);
-            yield return ("personal option file apply rejects destination replaced by link", LinkedWrite);
-            yield return ("personal option file apply protects linked backup", LinkedBackup);
+            foreach (var test in WindowsLinkCases()) yield return test;
         }
         if (OperatingSystem.IsWindows()) {
             yield return ("personal option file read keeps Windows sharing behavior", WindowsReadSharing);
@@ -294,6 +292,12 @@ internal static class PersonalOptionsFileTests {
         } finally {
             File.SetAttributes(fixture.File, FileAttributes.Normal);
         }
+    }
+
+    internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() {
+        yield return ("personal option file read rejects linked options", LinkedRead);
+        yield return ("personal option file apply rejects destination replaced by link", LinkedWrite);
+        yield return ("personal option file apply protects linked backup", LinkedBackup);
     }
 
     private static bool CanCreateSymbolicLinks() {
