@@ -26,8 +26,7 @@ internal static class InstanceKeybindingFileTests {
         yield return ("keybinding save cache runs after commit inside original Monitor", CacheOrder);
         yield return ("keybinding save cache exception propagates without rolling back commit", CacheFailure);
         if (CanCreateSymbolicLinks()) {
-            yield return ("keybinding save does not replace a linked destination", LinkedDestination);
-            yield return ("keybinding save does not overwrite linked backup", LinkedBackup);
+            foreach (var test in WindowsLinkCases()) yield return test;
         }
         if (OperatingSystem.IsWindows()) {
             yield return ("keybinding save Windows sharing failure leaves original intact", WindowsSharing);
@@ -301,6 +300,11 @@ internal static class InstanceKeybindingFileTests {
             Equal(false, File.Exists(fixture.Backup));
             NoStaging(fixture);
         } finally { File.SetAttributes(fixture.File, FileAttributes.Normal); }
+    }
+
+    internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() {
+        yield return ("keybinding save does not replace a linked destination", LinkedDestination);
+        yield return ("keybinding save does not overwrite linked backup", LinkedBackup);
     }
 
     private static bool CanCreateSymbolicLinks() {

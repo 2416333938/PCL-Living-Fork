@@ -80,29 +80,51 @@ pwsh -NoProfile -File scripts/Build-Release.ps1 -Slim -OfficialRelease -Configur
 
 不带 `-Slim` 的 Native 自包含包保留给内部 CI、诊断和旧桥资格验证。其 `NativeRelease.Artifacts.json` 中的 `native-exe`、`native-zip`、`legacy-bridge`、`checksums` 是内部角色，不能直接当作公开附件清单上传。构建脚本只生成文件，不发布 Release。
 
-## 主分支 CI 门禁
+## 本地 CI 与主分支检查
 
-`main` 的代码、项目、构建脚本、工作流或未知路径变更执行产品合并检查、迁移及 WPF 验证。日常产品与 WPF 检查使用 Release，验证资源、凭据、更新桥、真实启动与正常关闭后重开，并运行启动、账号、工作台、更新、实例和资源的核心回归。纯文档变更按选择器的明确白名单执行轻量校验，并返回必需检查状态。
+常规回归在本地执行，入口为 `scripts/Test-LocalCi.py`。从仓库根目录运行，使用 Python 3.10+、.NET 10 SDK、PowerShell 7 与 Windows PowerShell 5.1。首次执行前初始化固定版本的子模块，并安装 YAML 校验依赖。已安装 PyYAML 的环境可以省去第二条命令。
 
-旧版到新版的升级实测使用独立 Windows runner。`main` 的产品构建、手动全量检查，以及涉及更新链路、打包或未识别路径的 PR 与合并队列都会执行。仅修改白名单中的模组依赖、整合包或下载页面源码时，PR 与合并队列仍做 Release、更新桥和启动验证，可跳过这次额外的跨版本实测。
-
-文档与代码混合修改仍走合并检查。`docs/` 下的脚本和 JSON 数据、产品图片、运行时资源及代理指令文件不属于文档白名单。重命名检查同时考虑旧路径和新路径。事件、比较基线或路径无法可靠取得时，选择器启用产品、迁移及 WPF 验证。
-
-`Native product gate`、`Migration validation gate`、`Modern WPF gate` 核对真实选择结果：选中的验证必须成功，失败、取消和意外跳过不能通过。CNB 检查只处理离线合成数据，不触发公开发布。
-
-需要全量 Windows 回归时，在 Actions 手动运行 **Build**。手动构建同时检查 Debug、Release，还验证 Debug 打包和 facade、Release 连续界面操作、历史构建工具、可选 LegacyLink 编译及精简打包。手动运行 **Modern .NET 10 WPF** 也会覆盖两个配置。针对单项功能，可以在 Windows 本地运行对应分组。 [Native facade 命令与环境要求](../tests/PCLLF.Native.Facade.Tests/README.md)
-
-打包脚本、校验器、相关工作流及版本构建配置有变更时，合并检查会验证精简 EXE 和 ZIP。公开预发布附件在 `main` 的发布构建中生成。
-
-本地验证选择器和门禁（Python 需有 PyYAML 6.0.2）：
-
-```text
-python scripts/Check-Documentation.py
-python scripts/tests/Test-MainCiGates.py
-python scripts/tests/Test-MigrationSelection.py
+```powershell
+git submodule update --init MeloongCore
+python -m pip install --target artifacts/local-ci/python PyYAML==6.0.2
+python scripts/Test-LocalCi.py
 ```
 
-CI 规则本身的修改不享受纯文档快速路径。实际产品、旧版升级与发布资格仍以对应提交的干净 CI 和隔离 Windows 证据为准。
+默认只运行快速检查。下面的命令可按需选择。常规提交前推荐 `review`，发布前推荐 `all`。
+
+```powershell
+python scripts/Test-LocalCi.py --suite review
+python scripts/Test-LocalCi.py --suite all
+python scripts/Test-LocalCi.py --group world-backups --group legacy-java
+python scripts/Test-LocalCi.py --facade-group resource-updates --facade-group glass-shell
+python scripts/Test-LocalCi.py --suite wpf --config both
+```
+
+| 选项 | 本地执行内容 |
+| --- | --- |
+| `quick` | 文档、许可证、工作流选路与失败状态、CNB 合成数据测试 |
+| `tools` | 迁移选择器、文档检测器、MMC 离线审计、升级凭据与归档拒绝用例 |
+| `migration` | 按宿主注册表运行全部迁移组，Java 进程交接组单独运行。Linux 也能执行本平台适用的迁移用例 |
+| `wpf` | 严格编译 WPF 测试工程并执行 STA 资源与交互检查 |
+| `native` | 严格编译依赖与构建工具，编译真实启动器，检查资源、MMC 导出和可选 LegacyLink |
+| `facade` | 从真实 Main 测试宿主枚举本地分组，逐组启动隔离子进程，另含四个显式启动用例 |
+| `history` | 固定历史源清单、CLR4 路径对照、VB 编译器定位和历史凭据回归 |
+| `package` | 无密钥本机打包、凭据读取和更新桥身份校验，Release 另验证精简包 |
+| `review` | quick、tools、migration、wpf、native 和原日常 26 个核心宿主组及 4 个显式组 |
+| `all` | 以上所有单项，默认覆盖 Release 和 Debug，使用完整本地宿主分组 |
+
+多项 `--suite` 可组合。可用 `--dotnet` 指定 SDK 可执行文件，或设置 `DOTNET_ROOT`。宿主启动测试需要 Java 8、JDK 17 和 Java 21，优先读取 `PCLLF_MMC_TEST_JAVA8`、`PCLLF_MMC_TEST_JAVA17`、`PCLLF_MMC_TEST_JAVA21` 指向的 java.exe，然后查找对应的 `JAVA_HOME_<版本>_X64` 和标准安装目录。历史工具和打包另需 Visual Studio Build Tools 与 .NET Framework 4.8。测试宿主只使用合成账号和受控输入。
+
+本地入口会在子进程环境中移除发布密钥。主程序测试输出在 `bin/local-ci`，各项日志在 `artifacts/local-ci/`。打包用临时目录，完成后不保留发布附件。失败返回非零退出码。没有 Windows 符号链接权限时，脚本会标记延后检查的范围，发布机再运行真实链接用例与 CLR4 对照。升级离线夹具此时使用目录联接验证重解析点拒绝逻辑。不要伪造 hosted 环境变量。
+
+### GitHub Actions
+
+主分支四个必需状态名称保持不变。Build 统一检查固定子模块与变更范围，再核对所有选中任务的结果。失败、取消或意外跳过都会阻止通过。
+
+- 代码 PR 和合并队列只编译一次 Windows Release，覆盖新旧界面。纯文档改动校验本地链接，纯 CNB 工具改动只跑镜像合成测试。没有可靠差异时同时执行编译及 CNB 检查。
+- 发布机使用 `--windows-links-only` 执行文件和目录符号链接用例，覆盖本机资料、个人选项、按键、实例资源和 MMC 私有文件，并执行 CLR4 路径对照。缺少这些测试所需的权限会让发布检查失败。
+- 合入 main 后，已打标签的版本跳过重复编译和打包。未打标签的新版本在干净的 Windows 环境生成正式候选包、校验密钥与更新桥、冷启动、注册表迁移和独立机器上的旧版升级。制品和回执仍绑定同一次运行。此流程不会自动创建 GitHub Release。
+- 在 main 手动运行 Build 可执行干净环境的发布验收及连续交互检查。其他分支手动运行时只做 Release 编译和合成镜像检查。发布后的 CNB 同步与 README 日历更新保持独立。
 
 旧版升级验证使用仓库中长期保存的 [固定历史归档](../tests/fixtures/legacy-upgrade/README.md)，继续核对原始 ZIP 与 EXE 的长度、SHA256 和包内结构，不依赖会过期的 Actions 附件，也不改用漂移的最新版本。历史 VB 测试的编译器依次通过显式 `-VbcPath`、`PATH`、`vswhere` 定位，支持不同 Visual Studio 版本及自定义安装路径；可运行 `scripts/tests/Test-VbCompilerDiscovery.ps1` 验证定位逻辑。
 

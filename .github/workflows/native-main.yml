@@ -9,78 +9,23 @@ on:
       CURSEFORGE_API_KEY:
         description: Optional CurseForge API key for the original LF build credential contract.
         required: false
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Called only for a new main release or a manual clean-host qualification.
 jobs:
-  select:
-    name: Select native product inputs
-    runs-on: ubuntu-latest
-    outputs:
-      native_run: ${{ steps.scope.outputs.native_run }}
-      native_upgrade_run: ${{ steps.scope.outputs.native_upgrade_run }}
-      public_slim_run: ${{ steps.scope.outputs.public_slim_run }}
-    steps:
-      - name: Checkout selection source and diff history
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify the actual selector and preserved routing scopes
-        run: |
-          python3 scripts/tests/Test-MigrationSelection.py
-          python3 scripts/tests/Test-Documentation.py
-      - name: Select native checks using actual changed paths
-        id: scope
-        run: python3 scripts/Select-MigrationChecks.py --event-file "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT" --report artifacts/native-main/check-selection.json
-      - name: Validate documentation-only changes without running the product
-        if: steps.scope.outputs.docs_only == 'true'
-        run: python3 scripts/Check-Documentation.py
-      - name: Setup Python for isolated native build-tool regressions
-        if: steps.scope.outputs.native_upgrade_run == 'true'
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Verify actual native upgrade qualification blocks with offline fixtures
-        if: steps.scope.outputs.native_upgrade_run == 'true'
-        run: |
-          python -m pip install --disable-pip-version-check PyYAML==6.0.2
-          python scripts/tests/Test-MainCiGates.py
-          pwsh -NoLogo -NoProfile -NonInteractive -Command 'if ($PSVersionTable.PSEdition -cne "Core" -or $PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 Core is required." }; $PSVersionTable.PSVersion.ToString()'
-          python scripts/tests/Test-NativeUpgradeQualification.py --powershell pwsh
-      - name: Upload the native selection evidence
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-selected-checks
-          path: artifacts/native-main/check-selection.json
-          if-no-files-found: error
-          retention-days: 7
-
   native:
-    needs: select
-    if: needs.select.outputs.native_run == 'true'
-    name: Native Main (${{ matrix.configuration }})
+    name: Qualify the actual Release package
     runs-on: windows-latest
     timeout-minutes: 40
-    # Only a selected real build acquires this group. A selector-only push must
-    # not cancel a previous real package/runtime verification on the branch.
-    concurrency:
-      group: native-product-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'changes' }}-${{ matrix.configuration }}
-      cancel-in-progress: true
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Debug","Release"]' || '["Release"]') }}
     defaults:
       run:
         shell: pwsh
     env:
       DOTNET_NOLOGO: 'true'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-      NATIVE_CONFIGURATION: ${{ matrix.configuration }}
-      NATIVE_FULL_VALIDATION: ${{ github.event_name == 'workflow_dispatch' }}
+      NATIVE_CONFIGURATION: Release
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_CLI_USE_MSBUILD_SERVER: '0'
 
@@ -92,61 +37,17 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      - name: Verify fixed historical sources without product VB files
-        # Full Git history stays explicit; Desktop preflight builds no old Main.
-        if: matrix.configuration == 'Release' && env.NATIVE_FULL_VALIDATION == 'true'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & powershell -NoProfile -File scripts/tests/Test-FixedLfSource.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Fixed historical source baseline preflight failed after product VB retirement.' }
-
-      - name: Verify compiler discovery across PowerShell editions
-        if: matrix.configuration == 'Release' && env.NATIVE_FULL_VALIDATION == 'true'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & pwsh -NoProfile -File scripts/tests/Test-VbCompilerDiscovery.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 compiler discovery regression failed.' }
-          & powershell -NoProfile -File scripts/tests/Test-VbCompilerDiscovery.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell compiler discovery regression failed.' }
-
-      - name: Verify original historical credential failure and lock samples
-        # Explicit CLR4 credential-only Git fixture, never Main/bridge/apphost.
-        # Keep original exit23/invalid-input/source-cleanup/exclusive-lock cases.
-        if: matrix.configuration == 'Release' && env.NATIVE_FULL_VALIDATION == 'true'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & powershell -NoProfile -File scripts/native-smoke/Test-HistoricalCredentialFailures.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Preserved historical credential failure and lock regression failed.' }
-
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
 
-      - name: Install controlled JVMs for startup acceptance
-        if: matrix.configuration == 'Release' || env.NATIVE_FULL_VALIDATION == 'true'
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          architecture: x64
-          java-version: |
-            8
-            17
-            21
-          set-default: false
+      - name: Check real Windows links on the disposable release host
+        run: dotnet run --project tests/PCLLF.Migration.Tests -c Release -- --windows-links-only
 
-      - name: Bind the launch fixture JVM paths
-        if: matrix.configuration == 'Release' || env.NATIVE_FULL_VALIDATION == 'true'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($major in @(8, 17, 21)) {
-            $jdk = [Environment]::GetEnvironmentVariable("JAVA_HOME_${major}_X64")
-            if ([string]::IsNullOrWhiteSpace($jdk)) { throw "Test JDK $major is missing." }
-            $java = Join-Path $jdk 'bin/java.exe'
-            if (-not [IO.File]::Exists($java)) { throw "Test JVM $major is missing." }
-            "PCLLF_MMC_TEST_JAVA$major=$java" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          }
-          "PCLLF_GLASS_INTERACTIVE=0" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compare CLR4 and .NET 10 resource paths including dangling symlinks
+        shell: powershell
+        run: ./scripts/Test-MigrationResourcePaths.ps1 -Mode RequireEquivalent -ReportPath artifacts/native-main/Release/resource-paths.json
 
       - name: Record the actual source and toolchain
         run: |
@@ -168,9 +69,8 @@ jobs:
             targetFramework = 'net10.0-windows'
             packageRuntime = 'win-x64'
             credentials = 'Optional original LF build inputs; empty public fallback is valid. Exact packaged Main/bundle checked; no external publication.'
-            coldEntry = if ($env:NATIVE_CONFIGURATION -eq 'Release') { 'Required: genuine native startup, normal WM_CLOSE and reopen.' } else { 'Not executed: the current bounded smoke accepts LF BuildType 0/50; Debug BuildType 100 remains a separate runtime gap.' }
-            mainWarningPolicy = 'Main conversion warnings remain visible; zero errors required. Core/Presentation/tools/facade tests keep warnings-as-errors.'
-            facade = if ($env:NATIVE_FULL_VALIDATION -eq 'true') { 'Full facade regression.' } elseif ($env:NATIVE_CONFIGURATION -eq 'Release') { 'Core launcher, WPF, account, update and game/instance paths.' } else { 'Debug compilation and resources.' }
+            coldEntry = 'Required: genuine native startup, normal WM_CLOSE and reopen.'
+            mainWarningPolicy = 'Main conversion warnings remain visible; zero errors required. Strict dependency builds run locally.'
           } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $logDirectory 'context.json')
 
       - name: Stamp only the original Main CommitHash constant
@@ -192,23 +92,6 @@ jobs:
             Tee-Object -FilePath (Join-Path $env:NATIVE_LOG_DIRECTORY 'restore.log')
           if ($LASTEXITCODE -ne 0) { throw 'The complete native Main/facade graph did not restore.' }
 
-      - name: Require strict Core Presentation and build-helper compilation
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $builds = @(
-            @{ Name = 'core'; Project = 'modern/Core/PCLLF.Core.csproj'; Configuration = $env:NATIVE_CONFIGURATION },
-            @{ Name = 'wpf'; Project = 'PCLLF.WPF.Core/PCLLF.WPF.Core.csproj'; Configuration = $env:NATIVE_CONFIGURATION },
-            @{ Name = 'presentation'; Project = 'modern/Presentation/PCLLF.Presentation.Modern.csproj'; Configuration = $env:NATIVE_CONFIGURATION },
-            @{ Name = 'resources'; Project = 'modern/BuildResources/ResourceGenerator.csproj'; Configuration = $env:NATIVE_CONFIGURATION },
-            @{ Name = 'events'; Project = 'modern/BuildEvents/filter-task/Lf.Build.Tasks.csproj'; Configuration = 'Release' }
-          )
-          foreach ($build in $builds) {
-            & dotnet build $build.Project --configuration $build.Configuration --verbosity minimal -warnaserror -p:ContinuousIntegrationBuild=true --disable-build-servers -nodeReuse:false -m:1 2>&1 |
-              Tee-Object -FilePath (Join-Path $env:NATIVE_LOG_DIRECTORY ("strict-" + $build.Name + '.log'))
-            if ($LASTEXITCODE -ne 0) { throw ('Strict native dependency/helper compilation failed: ' + $build.Name) }
-          }
-
       - name: Build the complete CSharp WPF launcher and retain its diagnostics
         id: main
         run: |
@@ -228,7 +111,6 @@ jobs:
 
       - name: Build the isolated actual Main facade checks
         id: facade
-        if: matrix.configuration == 'Release' || env.NATIVE_FULL_VALIDATION == 'true'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -238,7 +120,7 @@ jobs:
 
       - name: Package the real native product and its legacy update bridge
         id: package
-        if: ${{ !cancelled() && steps.main.outcome == 'success' && (matrix.configuration == 'Release' || env.NATIVE_FULL_VALIDATION == 'true') }}
+        if: ${{ !cancelled() && steps.main.outcome == 'success' }}
         env:
           PCL_MS_CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PCL_CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
@@ -314,9 +196,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dotnet = (Get-Command dotnet).Source
-          if ($env:NATIVE_CONFIGURATION -eq 'Release') {
-            & ./scripts/tests/Test-CSharpCredentialFactories.ps1 -DotNetPath $dotnet
-          }
           $mainOutput = "modern/Main/bin/$env:NATIVE_CONFIGURATION/net10.0-windows/win-x64"
           & ./scripts/tests/Test-NativeBuildCredentials.ps1 -ManagedMainPath "$mainOutput/LivingPCL.dll" -NativeExecutablePath "$env:NATIVE_EXE" -DotNetPath $dotnet
 
@@ -332,7 +211,7 @@ jobs:
         id: cold_entry
         # Run first, before any data-only host could affect the fresh CI profile.
         # Pending/unknown dialogs and forced cleanup remain nonzero failures.
-        if: ${{ !cancelled() && matrix.configuration == 'Release' && steps.package_roles.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.package_roles.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           & powershell -NoProfile -STA -File scripts/Test-NativeLauncherSmoke.ps1 -ExecutablePath "$env:NATIVE_EXE" -WorkspaceRoot "$env:GITHUB_WORKSPACE" -EvidenceRoot (Join-Path $env:NATIVE_LOG_DIRECTORY 'smoke') 2>&1 |
@@ -340,17 +219,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Actual native cold startup/WM_CLOSE/reopen is failed or pending; inspect the retained evidence.' }
 
       - name: Upload small actual native startup evidence
-        if: always() && matrix.configuration == 'Release'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-startup-evidence-${{ matrix.configuration }}-${{ github.run_attempt }}
+          name: native-startup-evidence-Release-${{ github.run_attempt }}
           path: |
-            artifacts/native-main/${{ matrix.configuration }}/smoke.log
-            artifacts/native-main/${{ matrix.configuration }}/smoke/**/evidence.json
-            artifacts/native-main/${{ matrix.configuration }}/smoke/**/*-diagnostics.json
-            artifacts/native-main/${{ matrix.configuration }}/smoke/**/PCL/Log*.txt
-            artifacts/native-main/${{ matrix.configuration }}/smoke/**/startup-*.log
-            artifacts/native-main/${{ matrix.configuration }}/smoke/**/main-*.png
+            artifacts/native-main/Release/smoke.log
+            artifacts/native-main/Release/smoke/**/evidence.json
+            artifacts/native-main/Release/smoke/**/*-diagnostics.json
+            artifacts/native-main/Release/smoke/**/PCL/Log*.txt
+            artifacts/native-main/Release/smoke/**/startup-*.log
+            artifacts/native-main/Release/smoke/**/main-*.png
           if-no-files-found: warn
           compression-level: 9
           retention-days: 7
@@ -359,7 +238,7 @@ jobs:
         id: upgrade_qualification
         # Data-only facade failures remain workflow failures, but do not revoke
         # a package whose required product gates actually succeeded in this run.
-        if: ${{ !cancelled() && needs.select.outputs.native_upgrade_run == 'true' && matrix.configuration == 'Release' && steps.main.outcome == 'success' && steps.resources.outcome == 'success' && steps.package.outcome == 'success' && steps.package_roles.outcome == 'success' && steps.credentials.outcome == 'success' && steps.metadata_identity.outcome == 'success' && steps.cold_entry.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.main.outcome == 'success' && steps.resources.outcome == 'success' && steps.package.outcome == 'success' && steps.package_roles.outcome == 'success' && steps.credentials.outcome == 'success' && steps.metadata_identity.outcome == 'success' && steps.cold_entry.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $root = [IO.Path]::GetFullPath($env:NATIVE_LOG_DIRECTORY)
@@ -396,7 +275,7 @@ jobs:
         id: interaction
         # Independent fresh profile/fixture after the original cold receipt.
         # Surface real UI failures before the longer isolated facade suite.
-        if: ${{ !cancelled() && matrix.configuration == 'Release' && env.NATIVE_FULL_VALIDATION == 'true' && steps.cold_entry.outcome == 'success' && steps.package_roles.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.cold_entry.outcome == 'success' && steps.package_roles.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           & powershell -NoProfile -STA -File scripts/native-smoke/interaction/Test-NativeLauncherInteraction.ps1 -ExecutablePath "$env:NATIVE_EXE" -WorkspaceRoot "$env:GITHUB_WORKSPACE" -EvidenceRoot (Join-Path $env:NATIVE_LOG_DIRECTORY 'interaction') 2>&1 |
@@ -404,17 +283,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Actual Main continuous interaction is failed or pending; original cold qualification retains its independent outcome.' }
 
       - name: Upload small actual Main interaction evidence
-        if: always() && matrix.configuration == 'Release' && env.NATIVE_FULL_VALIDATION == 'true'
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: native-interaction-evidence-${{ matrix.configuration }}-${{ github.run_attempt }}
+          name: native-interaction-evidence-Release-${{ github.run_attempt }}
           path: |
-            artifacts/native-main/${{ matrix.configuration }}/interaction.log
-            artifacts/native-main/${{ matrix.configuration }}/interaction/**/evidence.json
-            artifacts/native-main/${{ matrix.configuration }}/interaction/**/interaction-*.json
-            artifacts/native-main/${{ matrix.configuration }}/interaction/**/interaction-*.png
-            artifacts/native-main/${{ matrix.configuration }}/interaction/**/startup-*.log
-            artifacts/native-main/${{ matrix.configuration }}/interaction/**/PCL/Log*.txt
+            artifacts/native-main/Release/interaction.log
+            artifacts/native-main/Release/interaction/**/evidence.json
+            artifacts/native-main/Release/interaction/**/interaction-*.json
+            artifacts/native-main/Release/interaction/**/interaction-*.png
+            artifacts/native-main/Release/interaction/**/startup-*.log
+            artifacts/native-main/Release/interaction/**/PCL/Log*.txt
           if-no-files-found: warn
           compression-level: 9
           retention-days: 7
@@ -422,7 +301,7 @@ jobs:
       - name: Verify real Registry account migration in a fresh owned namespace
         # Explicit solo family uses real Main/Windows stores and refuses unknown
         # existing keys. The genuine cold entry runs first and cleans its profile.
-        if: ${{ !cancelled() && matrix.configuration == 'Release' && steps.facade.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.facade.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -430,86 +309,9 @@ jobs:
             Tee-Object -FilePath (Join-Path $env:NATIVE_LOG_DIRECTORY 'registry-data-runtime.log')
           if ($LASTEXITCODE -ne 0) { throw 'Real Native Registry migration failed or fresh-profile ownership was not established.' }
 
-      - name: Run actual Main facade feature groups in separate isolated STA children
-        # A package/cold-entry failure stays failed but must not hide this
-        # independent, already-built data/adapter acceptance result.
-        if: ${{ !cancelled() && steps.facade.outcome == 'success' }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $failedGroups = @()
-          # Isolated hosts create their own GUID directories; a short runner
-          # temp base keeps the real native-loader path budget intact.
-          if (-not [IO.Directory]::Exists($env:RUNNER_TEMP)) { throw 'Runner temp base is missing.' }
-          $env:TEMP = $env:RUNNER_TEMP
-          $env:TMP = $env:RUNNER_TEMP
-          $facadeExe = Join-Path $env:GITHUB_WORKSPACE "tests/PCLLF.Native.Facade.Tests/bin/$env:NATIVE_CONFIGURATION/net10.0-windows/PCLLF.Native.Facade.Tests.exe"
-          if (-not [IO.File]::Exists($facadeExe)) { throw 'The compiled native facade apphost is missing.' }
-          $registeredJson = & $facadeExe --list-groups
-          if ($LASTEXITCODE -ne 0) { throw 'The real facade host did not enumerate its registered groups.' }
-          $registered = @(($registeredJson -join "`n") | ConvertFrom-Json)
-          if ($registered.Count -eq 0 -or $registered -notcontains 'registry-data' -or @($registered | Where-Object { $_ -notmatch '^[a-z0-9-]+$' }).Count -ne 0 -or @($registered | Select-Object -Unique).Count -ne $registered.Count) { throw 'The facade group registry is empty or invalid.' }
-          $coreGroups = @(
-            'application-services', 'launcher-lifecycle', 'launch-dependencies', 'launch-process',
-            'glass-shell', 'glass-window', 'glass-context-navigation', 'glass-presentation',
-            'glass-projection-regressions', 'glass-reported-regressions', 'glass-modal-lifecycle',
-            'theme-transition', 'workbench-commands', 'account-ui', 'glass-account-ui',
-            'skin-site-authentication', 'skin-library', 'updater', 'launcher-update-page',
-            'classic-shell', 'onboarding-backend', 'resource-detail-loader-filters',
-            'pack-root-install', 'mmc-managed-import', 'modpack-update', 'resource-updates'
-          )
-          $missingCore = @($coreGroups | Where-Object { $_ -cnotin $registered })
-          if ($missingCore.Count -ne 0) { throw ('Missing required facade groups: ' + ($missingCore -join ', ')) }
-          $explicitGroups = @('glass-onboarding-tour', 'launch-relaunch', 'mmc-launch-replay', 'mmc-phase2-launch')
-          $explicitJson = & $facadeExe --list-explicit-groups
-          if ($LASTEXITCODE -ne 0) { throw 'The installed-JVM group registry could not be read.' }
-          $explicit = @(($explicitJson -join "`n") | ConvertFrom-Json)
-          if (@($explicitGroups | Where-Object { $_ -notin $explicit }).Count -ne 0) { throw 'A required explicit facade case is missing.' }
-          # Registry data owns its dedicated fresh-profile step above.
-          $groups = if ($env:NATIVE_FULL_VALIDATION -eq 'true') { @($registered | Where-Object { $_ -ne 'registry-data' }) } else { $coreGroups }
-          $groups += $explicitGroups
-          Write-Output ("Running $($groups.Count) isolated facade groups (full=$env:NATIVE_FULL_VALIDATION).")
-          foreach ($group in $groups) {
-            # Every family owns its real STA child and temporary state. A
-            # failed theme family must not hide file/dependency acceptance.
-            & $facadeExe --groups $group 2>&1 |
-              Tee-Object -FilePath (Join-Path $env:NATIVE_LOG_DIRECTORY ("facade-" + $group + '.log'))
-            if ($LASTEXITCODE -ne 0) { $failedGroups += $group }
-          }
-          if ($failedGroups.Count -ne 0) { throw ('Actual native Main acceptance failed: ' + ($failedGroups -join ', ')) }
-
-      - name: Verify managed MMC export through the genuine production graph
-        if: ${{ !cancelled() && steps.facade.outcome == 'success' }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          & dotnet restore tests/PCLLF.Mmc.Export.Tests/PCLLF.Mmc.Export.Tests.csproj --verbosity minimal "-p:Configuration=$env:NATIVE_CONFIGURATION"
-          if ($LASTEXITCODE -ne 0) { throw 'Managed MMC export production graph restore failed.' }
-          & dotnet build tests/PCLLF.Mmc.Export.Tests/PCLLF.Mmc.Export.Tests.csproj --configuration $env:NATIVE_CONFIGURATION --no-restore --verbosity minimal -warnaserror -p:BuildProjectReferences=false --disable-build-servers -nodeReuse:false -m:1
-          if ($LASTEXITCODE -ne 0) { throw 'Managed MMC export production graph build failed.' }
-          & dotnet run --project tests/PCLLF.Mmc.Export.Tests/PCLLF.Mmc.Export.Tests.csproj --configuration $env:NATIVE_CONFIGURATION --no-build 2>&1 |
-            Tee-Object -FilePath (Join-Path $env:NATIVE_LOG_DIRECTORY 'mmc-export-runtime.log')
-          if ($LASTEXITCODE -ne 0) { throw 'Managed MMC export/import roundtrip or ownership/cancellation acceptance failed.' }
-
-      - name: Compile the original optional LegacyLink mode without running services
-        id: legacy_link_compile
-        if: ${{ !cancelled() && env.NATIVE_FULL_VALIDATION == 'true' && steps.main.outcome == 'success' }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          # The default-mode package/cold entry/facade checks are complete above.
-          # Compile the preserved optional source graph only; never start a link
-          # service or replace those already-published default-mode artifacts.
-          & dotnet build modern/Main/PCL-Living-Fork.Modern.csproj --configuration $env:NATIVE_CONFIGURATION --no-restore -p:EnableLegacyLink=true -p:ContinuousIntegrationBuild=true --verbosity minimal --disable-build-servers -nodeReuse:false -m:1 2>&1 |
-            Tee-Object -FilePath (Join-Path $env:NATIVE_LOG_DIRECTORY 'legacy-link-build.log')
-          if ($LASTEXITCODE -ne 0) { throw 'The original optional LegacyLink mode failed Windows compilation.' }
-          Write-Output 'Compiled EnableLegacyLink=true only; optional network services were not executed. Main warnings remain in legacy-link-build.log.'
-
       - name: Require public slim EXE legacy identity and exact ZIP payload
         id: public_slim
-        if: matrix.configuration == 'Release' && (needs.select.outputs.public_slim_run == 'true' || env.NATIVE_FULL_VALIDATION == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         env:
-          VALIDATE_PUBLIC_SLIM: ${{ needs.select.outputs.public_slim_run }}
           PCL_MS_CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PCL_CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
@@ -534,7 +336,6 @@ jobs:
               }
             }
           }
-          if (-not $publishPackage -and $env:VALIDATE_PUBLIC_SLIM -ne 'true' -and $env:NATIVE_FULL_VALIDATION -ne 'true') { return }
           & ./scripts/Build-SlimRelease.ps1 -ProjectPath modern/Main/PCL-Living-Fork.Modern.csproj -OutputPath $output -Configuration Release -DotNetPath (Get-Command dotnet).Source -OfficialRelease
           $index = Get-Content -LiteralPath (Join-Path $output 'SlimRelease.Artifacts.json') -Raw | ConvertFrom-Json
           if ($index.productVersion -cne $version) { throw 'Official package identity does not match the source version.' }
@@ -602,27 +403,24 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-main-${{ matrix.configuration }}-${{ github.run_attempt }}
+          name: native-main-Release-${{ github.run_attempt }}
           path: |
-            artifacts/native-main/${{ matrix.configuration }}/
-            !artifacts/native-main/${{ matrix.configuration }}/public-prerelease/**
-            !artifacts/native-main/${{ matrix.configuration }}/public-release/**
-            !artifacts/native-main/${{ matrix.configuration }}/interaction/**/Install with spaces/*.exe
-            !artifacts/native-main/${{ matrix.configuration }}/interaction/**/BundleExtract/**
+            artifacts/native-main/Release/
+            !artifacts/native-main/Release/public-prerelease/**
+            !artifacts/native-main/Release/public-release/**
+            !artifacts/native-main/Release/interaction/**/Install with spaces/*.exe
+            !artifacts/native-main/Release/interaction/**/BundleExtract/**
           if-no-files-found: warn
           compression-level: 0
           retention-days: 7
 
   native-upgrade:
     name: Genuine legacy to native update entry
-    needs: [select, native]
-    # Keep the matrix/workflow red on any failure. Only this separate fresh-host
-    # acceptance may proceed, after same-run qualified Release bytes are checked.
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.native_upgrade_run == 'true' && (needs.native.result == 'success' || needs.native.result == 'failure') }}
+    needs: native
     runs-on: windows-latest
     timeout-minutes: 20
-    # A separate hosted machine/profile: never reuse a matrix job that ran Main
-    # or a facade. Only this cross-run legacy download needs actions:read.
+    # A separate hosted machine/profile: never reuse a job that ran Main
+    # or a facade. Only the artifact download needs actions:read.
     permissions:
       contents: read
       actions: read
@@ -665,7 +463,7 @@ jobs:
             sourcePolicy = 'Actual producer Native Main and fixed published old Main; no old rebuild or replacement test entry.'
           } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $evidence 'context.json')
 
-      - name: Download the Release matrix artifact from this exact run regardless of independent data results
+      - name: Download the qualified Release artifact from this exact run
         uses: actions/download-artifact@v4
         with:
           name: native-main-Release-${{ github.run_attempt }}
@@ -677,8 +475,7 @@ jobs:
         id: upgrade_inputs
         run: |
           $ErrorActionPreference = 'Stop'
-          # Fail closed before downloading/running the old product: the native
-          # matrix may be red only because an independent acceptance group failed.
+          # Validate provenance and exact bytes before running the old product.
           $root = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE 'inputs/native-upgrade/current-release'))
           $qualificationPath = Join-Path $root 'native-upgrade-qualification.json'
           if (-not [IO.File]::Exists($qualificationPath) -or (Get-Item -LiteralPath $qualificationPath).Length -gt 65536 -or ((Get-Item -LiteralPath $qualificationPath).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Missing, oversized or nonordinary Release upgrade qualification; no product entry is allowed.' }
@@ -803,27 +600,3 @@ jobs:
             artifacts/native-upgrade/runtime/**/PCL/Log*.txt
           if-no-files-found: warn
           retention-days: 7
-
-  gate:
-    name: Native product gate
-    if: always()
-    needs: [select, native, native-upgrade]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Require the actual selected validation result
-        env:
-          SELECTION_RESULT: ${{ needs.select.result }}
-          VALIDATION_SELECTED: ${{ needs.select.outputs.native_run }}
-          VALIDATION_RESULT: ${{ needs.native.result }}
-        run: python scripts/Check-CiGate.py
-      - name: Require genuine legacy to native upgrade acceptance
-        env:
-          SELECTION_RESULT: ${{ needs.select.result }}
-          VALIDATION_SELECTED: ${{ needs.select.outputs.native_upgrade_run }}
-          VALIDATION_RESULT: ${{ needs.native-upgrade.result }}
-        run: python scripts/Check-CiGate.py

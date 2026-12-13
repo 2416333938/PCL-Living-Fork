@@ -1,79 +1,108 @@
 #!/usr/bin/env python3
-"""Validate integration workflow triggers and execute the real fail-closed gates offline."""
-from __future__ import annotations
-
+"""Exercise hosted job selection, branch rules and release boundaries offline."""
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATION = "migration/csharp-modern-dotnet"
-MANUAL_DEBUG_MATRIX = '''${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Debug","Release"]' || '["Release"]') }}'''
+WORKFLOWS = ROOT / ".github/workflows"
+decide = runpy.run_path(str(ROOT / "scripts/Select-OnlineChecks.py"))["decide"]
 
 
-def main() -> None:
-    checks = 0
-    for name in ("build.yml", "migration-validation.yml", "modern-wpf.yml", "cnb-checks.yml"):
-        workflow = yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        events = workflow["on"]
-        for event in ("push", "pull_request"):
-            assert set(events[event]["branches"]) == {"main", MIGRATION}, (name, event, "missing integration branch")
-            assert "paths" not in events[event] and "paths-ignore" not in events[event], (name, event, "required gate can remain pending on filtered paths")
+def workflow(name):
+    return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("CI assertions require Python without -O")
+    build = workflow("build.yml")
+    events = build["on"]
+    assert set(events) == {"pull_request", "push", "merge_group", "workflow_dispatch"}
+    assert events["pull_request"]["branches"] == ["main", "migration/csharp-modern-dotnet"]
+    assert events["merge_group"] == {"types": ["checks_requested"], "branches": ["main"]}
+    assert events["push"]["branches"] == ["main"]
+    assert not any("paths" in trigger or "paths-ignore" in trigger for trigger in events.values())
+    jobs = build["jobs"]
+    names = {"scope": "Migration validation gate", "wpf": "Modern WPF gate",
+             "cnb": "Validate synthetic stable and preview mirroring",
+             "gate": "LF CSharp NET10 WPF product and original consumer acceptance / Native product gate"}
+    for key, expected in names.items():
+        assert jobs[key]["name"] == expected, "main ruleset requires " + expected
+    assert set(jobs) == {*names, "release"}
+    assert "if" not in jobs["scope"] and jobs["gate"]["if"] == "always()"
+    assert "&& '0' || '2'" in jobs["scope"]["steps"][0]["with"]["fetch-depth"], "Push needs all version tags"
+    assert set(jobs["gate"]["needs"]) == set(jobs) - {"gate"}
+    assert sum(job.get("runs-on") == "windows-latest" for job in jobs.values()) == 1
+    assert not any("strategy" in job or "continue-on-error" in job for job in jobs.values())
+    assert jobs["wpf"]["runs-on"] == "windows-latest"
+    commands = [step["run"] for step in jobs["wpf"]["steps"] if "run" in step]
+    assert len(commands) == 1 and "dotnet build modern/Main/PCL-Living-Fork.Modern.csproj -c Release" in commands[0]
+    assert not any("secrets" in job for key, job in jobs.items() if key != "release")
+    release = jobs["release"]
+    assert release["uses"] == "./.github/workflows/native-main.yml"
+    assert "refs/heads/main" in release["if"] and "github.event_name == 'push'" in release["if"]
+    guard = jobs["gate"]["steps"][-1]
+    assert guard["env"]["SELECTION_RESULT"] == "${{ needs.scope.result }}"
+    assert "scripts/Check-CiGate.py" in guard["run"] and "for job in WPF CNB RELEASE" in guard["run"]
+    for job in ("wpf", "cnb", "release"):
+        assert jobs[job]["needs"] == "scope"
+        assert "needs.scope.outputs." + job + " == 'true'" in jobs[job]["if"]
+        assert guard["env"][job.upper()+"_SELECTED"] == "${{ needs.scope.outputs."+job+" }}"
+        assert guard["env"][job.upper()+"_RESULT"] == "${{ needs."+job+".result }}"
+    checks = len(names)
+    main_ref = "refs/heads/main"
+    for event in ("pull_request", "merge_group"):
+        for paths, expected in (
+            (["README.md", "docs/assets/card.svg"], {"docs"}),
+            (["scripts/Sync-CnbRelease.py"], {"cnb"}),
+            (["docs/example.md", "modern/Main/FormMain.xaml.cs"], {"wpf"}),
+            (["global.json", "scripts/Test-CnbTrigger.py"], {"wpf", "cnb"}),
+            (["arbitrary/unknown"], {"wpf"}),
+            (["docs/tool.py"], {"wpf"}),
+            ([".github/workflows/build.yml"], {"wpf"}),
+            ([], {"wpf", "cnb"}),
+        ):
+            result = decide(event, main_ref, paths, False)
+            assert {key for key, value in result.items() if value} == expected, (event, paths, result)
             checks += 1
-        assert events["merge_group"]["types"] == ["checks_requested"] and events["merge_group"]["branches"] == ["main"], name
-        assert "workflow_dispatch" in events and "pull_request_target" not in events, name
-        for job in workflow["jobs"].values():
-            condition = job.get("if", "")
-            assert not (MIGRATION in condition and "main" not in condition.replace(MIGRATION, "")), (name, "migration-only job condition")
-        checks += 2
-    reusable = yaml.load((ROOT / ".github/workflows/native-main.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    assert "workflow_call" in reusable["on"] and "workflow_dispatch" in reusable["on"]
-    assert "if" not in reusable["jobs"]["select"], "Reusable entry still skips main or manual feature-branch callers"
-    assert all("--allow-missing-symlink-privilege" not in step.get("run", "") for step in reusable["jobs"]["select"]["steps"]), "CI must not defer symbolic-link security coverage"
-    assert reusable["jobs"]["native"]["strategy"]["matrix"]["configuration"] == MANUAL_DEBUG_MATRIX
-    assert set(reusable["jobs"]["gate"]["needs"]) == set(reusable["jobs"]) - {"gate"}, "Native gate omits an independent validation job"
-    facade = next(step for step in reusable["jobs"]["native"]["steps"] if step.get("name", "").startswith("Run actual Main facade feature groups"))
-    assert "--list-groups" in facade["run"] and "'registry-data'" in facade["run"] and "$groups = @('map-details'" not in facade["run"], "CI feature coverage must use the real host registry"
-    assert any("--groups registry-data" in step.get("run", "") for step in reusable["jobs"]["native"]["steps"]), "Dedicated Registry group disappeared"
-    checks += 3
+    assert not any(decide("push", main_ref, [], True).values())
+    assert decide("push", main_ref, [], False)["release"]
+    assert decide("workflow_dispatch", main_ref, [], True)["release"]
+    assert not decide("workflow_dispatch", "refs/heads/topic", [], False)["release"]
+    checks += 4
+    reusable = workflow("native-main.yml")
+    assert set(reusable["on"]) == {"workflow_call"}
+    assert set(reusable["jobs"]) == {"native", "native-upgrade"}
     native = reusable["jobs"]["native"]
-    assert native["env"]["NATIVE_FULL_VALIDATION"] == "${{ github.event_name == 'workflow_dispatch' }}"
-    steps_by_id = {step["id"]: step for step in native["steps"] if "id" in step}
-    assert "if" not in steps_by_id["main"], "Every selected configuration must compile Main."
-    for step in ("facade", "package"):
-        condition = steps_by_id[step]["if"]
-        assert "matrix.configuration == 'Release' || env.NATIVE_FULL_VALIDATION == 'true'" in condition, step
-    for step in ("cold_entry", "upgrade_qualification"):
-        assert "NATIVE_FULL_VALIDATION" not in steps_by_id[step]["if"], step
-    assert "env.NATIVE_FULL_VALIDATION == 'true'" in steps_by_id["interaction"]["if"]
-    assert "env.NATIVE_FULL_VALIDATION == 'true'" in steps_by_id["legacy_link_compile"]["if"]
-    core_groups = re.search(r"\$coreGroups = @\((.*?)\)", facade["run"], re.S)
-    assert core_groups and set(re.findall(r"'([a-z0-9-]+)'", core_groups[1])) >= {
-        "launcher-lifecycle", "launch-process", "account-ui", "glass-window", "updater", "pack-root-install",
-        "classic-shell", "onboarding-backend", "resource-detail-loader-filters",
-    }
-    explicit_groups = re.search(r"\$explicitGroups = @\((.*?)\)", facade["run"], re.S)
-    assert explicit_groups and set(re.findall(r"'([a-z0-9-]+)'", explicit_groups[1])) >= {
-        "glass-onboarding-tour", "launch-relaunch", "mmc-launch-replay", "mmc-phase2-launch",
-    }
-    assert "else { $coreGroups }" in facade["run"] and "$groups += $explicitGroups" in facade["run"]
-    assert reusable["jobs"]["select"]["outputs"]["native_upgrade_run"] == "${{ steps.scope.outputs.native_upgrade_run }}"
-    upgrade = reusable["jobs"]["native-upgrade"]
-    assert set(upgrade["needs"]) == {"select", "native"}
-    assert "needs.select.outputs.native_upgrade_run == 'true'" in upgrade["if"]
-    assert "needs.select.outputs.native_upgrade_run == 'true'" in steps_by_id["upgrade_qualification"]["if"]
-    assert reusable["jobs"]["select"]["outputs"]["public_slim_run"] == "${{ steps.scope.outputs.public_slim_run }}"
-    assert "needs.select.outputs.public_slim_run == 'true'" in steps_by_id["public_slim"]["if"]
-    package = steps_by_id["public_slim"]["run"]
-    assert "-OfficialRelease" in package and "if ($publishPackage)" in package
-    assert "'public-prerelease'" in package and "'public-release'" in package and "'refs/heads/main'" in package
-    package_upload = next(step for step in native["steps"] if step.get("with", {}).get("name") == "${{ steps.public_slim.outputs.package_name }}-${{ github.run_attempt }}")
-    assert package_upload["if"] == "steps.public_slim.outputs.ready == 'true'"
-    assert package_upload["with"]["path"] == "artifacts/native-main/Release/${{ steps.public_slim.outputs.package_name }}/"
-    checks += 6
+    assert native["env"]["NATIVE_CONFIGURATION"] == "Release" and "strategy" not in native
+    steps = {step["id"]: step for step in native["steps"] if "id" in step}
+    assert "if" not in steps["main"]
+    assert "workflow_dispatch" in steps["interaction"]["if"]
+    assert "Run actual Main facade feature groups" not in str(native)
+    assert "--groups registry-data" in str(native)
+    assert "--windows-links-only" in str(native) and "Test-MigrationResourcePaths.ps1" in str(native)
+    assert "actions/setup-java" not in str(native)
+    local = runpy.run_path(str(ROOT / "scripts/Test-LocalCi.py"))
+    assert {"launcher-lifecycle", "launch-process", "account-ui", "glass-window", "updater", "pack-root-install",
+            "classic-shell", "onboarding-backend", "resource-detail-loader-filters"}.issubset(local["REVIEW"])
+    assert set(local["EXPLICIT"]) == {"glass-onboarding-tour", "launch-relaunch", "mmc-launch-replay", "mmc-phase2-launch"}
+    assert "registry-data" not in local["REVIEW"]
+    checks += 5
+    assert reusable["jobs"]["native-upgrade"]["needs"] == "native"
+    package = steps["public_slim"]["run"]
+    for term in ("-OfficialRelease", "if ($publishPackage)", "'public-prerelease'", "'public-release'",
+                 "'refs/heads/main'", "release-receipt.json", "nativePayloadSha256"):
+        assert term in package, term
+    upload = next(s for s in native["steps"] if s.get("with", {}).get("name") == "${{ steps.public_slim.outputs.package_name }}-${{ github.run_attempt }}")
+    assert upload["if"] == "steps.public_slim.outputs.ready == 'true'"
+    assert upload["with"]["path"] == "artifacts/native-main/Release/${{ steps.public_slim.outputs.package_name }}/"
+    checks += 1
     ps5_scripts = {
         path
         for job in reusable["jobs"].values()
@@ -85,41 +114,6 @@ def main() -> None:
         raw = (ROOT / path).read_bytes()
         assert raw.isascii() or raw.startswith(b"\xef\xbb\xbf"), (path, "Windows PowerShell 5.1 needs a UTF-8 BOM for non-ASCII source")
         checks += 1
-    for workflow_name, gate_name, selection, validation in (
-        ("native-main.yml", "gate", "select", "native"),
-        ("migration-validation.yml", "gate", "select", "validate"),
-        ("modern-wpf.yml", "gate", "select", "modern-wpf"),
-    ):
-        workflow = yaml.load((ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        gate = workflow["jobs"][gate_name]
-        assert gate["if"] in ("always()", "${{ always() }}"), workflow_name
-        validations = {validation, "native-upgrade"} if workflow_name == "native-main.yml" else {validation}
-        assert set(gate["needs"]) == (validations | {selection} if selection else validations), workflow_name
-        steps = [step for step in gate["steps"] if step.get("run") == "python scripts/Check-CiGate.py"]
-        assert len(steps) == len(validations), workflow_name
-        assert {step["env"]["VALIDATION_RESULT"] for step in steps} == {"${{ needs." + job + ".result }}" for job in validations}, workflow_name
-        if selection:
-            assert all(step["env"]["SELECTION_RESULT"] == "${{ needs.select.result }}" for step in steps), workflow_name
-        checks += 1
-    # Required check names still complete for docs-only PRs. Only the real
-    # product matrices are skipped; each selection job validates documentation.
-    modern = yaml.load((ROOT / ".github/workflows/modern-wpf.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    assert modern["jobs"]["modern-wpf"]["strategy"]["matrix"]["configuration"] == MANUAL_DEBUG_MATRIX
-    assert modern["jobs"]["modern-wpf"]["if"] == "needs.select.outputs.docs_only != 'true'"
-    assert "concurrency" not in modern and "concurrency" in modern["jobs"]["modern-wpf"], "Docs-only selection must not cancel real WPF work"
-    assert modern["jobs"]["gate"]["steps"][-1]["env"]["VALIDATION_SELECTED"] == "${{ needs.select.outputs.docs_only != 'true' }}"
-    for name in ("native-main.yml", "migration-validation.yml", "modern-wpf.yml"):
-        workflow = yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        steps = workflow["jobs"]["select"]["steps"]
-        assert any(step.get("if") == "steps.scope.outputs.docs_only == 'true'" and "Check-Documentation.py" in step.get("run", "") for step in steps), name
-        assert any(step.get("with", {}).get("fetch-depth") == "0" for step in steps), (name, "Docs-only detection needs complete diff history")
-        checks += 1
-    cnb = yaml.load((ROOT / ".github/workflows/cnb-checks.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    cnb_steps = cnb["jobs"]["check"]["steps"]
-    assert any(step.get("with", {}).get("fetch-depth") == "0" for step in cnb_steps)
-    assert any(step.get("if") == "steps.scope.outputs.docs_only == 'true'" and "Check-Documentation.py" in step.get("run", "") for step in cnb_steps)
-    assert all(step.get("if") == "steps.scope.outputs.docs_only != 'true'" for step in cnb_steps if step.get("run", "").startswith("python scripts/Test-Cnb"))
-    checks += 1
     for selection, selected, validation, passed in (
         ("success", "true", "success", True),
         ("success", "true", "failure", False),
@@ -139,30 +133,7 @@ def main() -> None:
         result = subprocess.run([sys.executable, str(ROOT / "scripts/Check-CiGate.py")], env=environment, capture_output=True, text=True, timeout=10)
         assert (result.returncode == 0) is passed, (selection, selected, validation, result.stdout, result.stderr)
         checks += 1
-    native_steps = [step for step in reusable["jobs"]["gate"]["steps"] if step.get("run") == "python scripts/Check-CiGate.py"]
-    for build_result, upgrade_result, build_selected, upgrade_selected, passed in (
-        ("success", "success", "true", "true", True),
-        ("success", "failure", "true", "true", False),
-        ("success", "cancelled", "true", "true", False),
-        ("success", "skipped", "true", "true", False),
-        ("failure", "success", "true", "true", False),
-        ("skipped", "skipped", "false", "false", True),
-        ("success", "skipped", "true", "false", True),
-        ("failure", "skipped", "true", "false", False),
-        ("success", "success", "true", "false", False),
-        ("success", "skipped", "true", "", False),
-    ):
-        bindings = {"${{ needs.select.result }}": "success", "${{ needs.select.outputs.native_run }}": build_selected,
-                    "${{ needs.select.outputs.native_upgrade_run }}": upgrade_selected,
-                    "${{ needs.native.result }}": build_result, "${{ needs.native-upgrade.result }}": upgrade_result}
-        results = []
-        for step in native_steps:
-            environment = os.environ | {name: bindings[value] for name, value in step["env"].items()}
-            result = subprocess.run([sys.executable, str(ROOT / step["run"].split()[1])], env=environment, capture_output=True, text=True, timeout=10)
-            results.append(result.returncode == 0)
-        assert all(results) is passed, (build_result, upgrade_result, build_selected, upgrade_selected, results)
-        checks += 1
-    print(f"PASS {checks} integration CI trigger, matrix and actual fail-closed result checks; no network, publication or product execution.")
+    print(f"PASS {checks} hosted CI routing, required status and release gate checks.")
 
 
 if __name__ == "__main__":

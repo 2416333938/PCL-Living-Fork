@@ -29,9 +29,13 @@ internal static class InstanceResourcePipelineTests {
             yield return ("resource Windows bulk operations validate every source before any mutation", BulkPreflight);
             yield return ("resource Windows canceled imports and exports remove only owned temporary output", CanceledTransactions);
             yield return ("resource Windows world import keeps nested layout and rejects unsafe archives", WorldImportBoundary);
-            yield return ("resource Windows links and foreign staging directories retain original protections", LinkAndStageProtection);
+            foreach (var test in WindowsLinkCases()) yield return test;
             yield return ("resource Windows pack metadata permits a live writer and rename during decode", WindowsMetadataSharing);
         }
+    }
+
+    internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() {
+        yield return ("resource Windows links and foreign staging directories retain original protections", LinkAndStageProtection);
     }
 
     private static void DirectoryPackOrder() {

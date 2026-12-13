@@ -27,8 +27,7 @@ internal static class LocalGameDataTests {
         yield return ("atomic backup failure preserves original and removes staging", BackupFailure);
         yield return ("local data process matching checks process identity and start time", ProcessIdentity);
         if (CanCreateSymbolicLinks()) {
-            yield return ("atomic replacement refuses a linked destination", LinkedDestination);
-            yield return ("atomic replacement protects linked backup only when requested", LinkedBackup);
+            foreach (var test in WindowsLinkCases()) yield return test;
         }
         if (OperatingSystem.IsWindows()) {
             yield return ("atomic replacement respects Windows destination sharing lock", LockedDestination);
@@ -318,6 +317,11 @@ internal static class LocalGameDataTests {
         } finally {
             File.SetAttributes(path, FileAttributes.Normal);
         }
+    }
+
+    internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() {
+        yield return ("atomic replacement refuses a linked destination", LinkedDestination);
+        yield return ("atomic replacement protects linked backup only when requested", LinkedBackup);
     }
 
     private static bool CanCreateSymbolicLinks() {
