@@ -1,3 +1,4 @@
+extern alias classic;
 using System.Collections;
 using System.IO.Compression;
 using System.Net.Http;
@@ -9,12 +10,44 @@ using System.Windows.Media;
 using Newtonsoft.Json.Linq;
 using PCL;
 using PCLCS;
+using Application = System.Windows.Application;
 
 namespace PCLLF.Native.Facade.Tests;
 
 internal static partial class ModFavoriteChecks {
+    private static bool HasStatistics(GlassResourceProjectRow row) {
+        var content = row.Children.OfType<Button>().Select(button => button.Content).OfType<Grid>().Single();
+        var labels = content.Children.OfType<StackPanel>().Single(panel => Grid.GetColumn(panel) == 1);
+        var metadata = labels.Children.OfType<TextBlock>().Last();
+        Native.Check(metadata.Text.Contains(row.Project.Platform.ToString()), "Resource source label was lost.");
+        return content.Children.OfType<StackPanel>().Any(panel => Grid.GetColumn(panel) == 2);
+    }
+
+    private static void CheckListStatistics(ResourceProject project, GlassResourceBrowserPage page) {
+        Native.Check(HasStatistics(new GlassResourceProjectRow(project, new GlassPageResources(page), true, true, () => { })),
+            "Online search rows lost their download statistics.");
+        var resources = Application.Current.Resources;
+        try {
+            Application.Current.Resources = new classic::PCL.ClassicApplicationResources();
+            var item = new classic::PCL.ResourceProject(project.ToJson());
+            var online = item.ToResourceItem(true, true).Init();
+            Native.Check(online.LabDownload.Parent is Grid && online.LabTime.Parent is Grid,
+                "Classic online search rows lost their download statistics.");
+            foreach (bool showVersion in new[] { true, false }) {
+                var saved = item.ToResourceItem(showVersion, showVersion, ShowStatistics: false).Init();
+                Native.Check(saved.LabDownload.Parent is null && saved.LabTime.Parent is null &&
+                    saved.PathDownload.Parent is null && saved.PathTime.Parent is null &&
+                    saved.LabSource.Text == item.Platform.ToString() && saved.LabSource.Parent is Grid &&
+                    (saved.LabVersion.Parent is not null) == showVersion, "Classic favorite metadata layout is incorrect.");
+            }
+        } finally { Application.Current.Resources = resources; }
+    }
+
     internal static void BrowseManyFavorites(FixtureEnvironment environment) {
         using var scope = new Scope(environment);
+        // This scroll test needs all 24 fixtures on one page, regardless of the user default.
+        int pageSize = Settings.Get<int>(LauncherResourceBrowser.PageSizeSetting);
+        Native.Cache(LauncherResourceBrowser.PageSizeSetting, 30);
         using var page = new GlassResourceBrowserPage(null!, null);
         var window = new Window { Content = page, ShowActivated = false, ShowInTaskbar = false,
             Width = 620, Height = 380, Left = -26000, Top = -26000 };
@@ -29,6 +62,7 @@ internal static partial class ModFavoriteChecks {
             Wait(() => Pending == 0 && rows.Children.Count == scope.Store.Snapshot.Count && rows.Children.Count >= projects.Length &&
                 page.Scroll.ViewportHeight > 0);
             Native.Check(projects.All(ResourceFavorites.IsFavorite), "Rapid favorites were lost before the view read them.");
+            CheckListStatistics(projects[0], page);
 
             var realized = new HashSet<string>(StringComparer.Ordinal);
             double step = Math.Max(1, page.Scroll.ViewportHeight / 2);
@@ -37,7 +71,10 @@ internal static partial class ModFavoriteChecks {
                 page.Scroll.ScrollToVerticalOffset(position);
                 Wait(() => Math.Abs(page.Scroll.VerticalOffset - position) < 1 && !viewportTimer.IsEnabled);
                 foreach (var slot in rows.Children.OfType<Grid>())
-                    if (slot.Children[0] is GlassResourceProjectRow row) realized.Add(row.Project.Id!);
+                    if (slot.Children[0] is GlassResourceProjectRow row) {
+                        Native.Check(!HasStatistics(row), "A saved project displayed stale download statistics.");
+                        realized.Add(row.Project.Id!);
+                    }
                 if (position >= page.Scroll.ScrollableHeight - 1) break;
             }
             Native.Check(projects.All(project => realized.Contains(project.Id!)), "Scrolling the favorites page left saved projects as placeholders.");
@@ -55,7 +92,7 @@ internal static partial class ModFavoriteChecks {
             double savedOffset = page.Scroll.ScrollableHeight / 2;
             page.Scroll.ScrollToVerticalOffset(savedOffset);
             Wait(() => Math.Abs(page.Scroll.VerticalOffset - savedOffset) < 1);
-            var beforeDetail = Native.Get(page, "_favorites");
+            var beforeDetail = scope.Store.Snapshot.Select(entry => entry.Identity).ToArray();
             page.Leave();
             Native.Check(RealizedRows() == icons.Length, "Leaving removed the rows before the outgoing page was detached.");
             window.Content = new Border(); // Show another route before returning to the cached list.
@@ -66,8 +103,10 @@ internal static partial class ModFavoriteChecks {
             page.Open(null, null);
             window.Content = page;
             Wait(() => page.IsLoaded && Native.Get(page, "_readingFavorites") is false &&
-                !ReferenceEquals(beforeDetail, Native.Get(page, "_favorites")) &&
+                ReferenceEquals(scope.Store.Snapshot, Native.Get(page, "_favorites")) &&
                 ReferenceEquals(Native.Get(page, "_displayed"), Native.Get(page, "_pending")));
+            Native.Check(scope.Store.Snapshot.Select(entry => entry.Identity).SequenceEqual(beforeDetail),
+                "Returning from a detail changed the favorite list or its ordering.");
             window.UpdateLayout();
             Native.Check(Math.Abs(page.Scroll.VerticalOffset - savedOffset) < 1,
                 $"Returning from a detail must keep the favorites scroll position. Expected {savedOffset:0.0}, got {page.Scroll.VerticalOffset:0.0}.");
@@ -95,6 +134,7 @@ internal static partial class ModFavoriteChecks {
             Native.Check(query.Text.Length == 0 && result.Length == 12 && result.All(entry => entry.Identity.Platform == ResourcePlatforms.CurseForge),
                 "Clearing the favorites search did not restore all matches for the selected source.");
         } finally {
+            Native.Cache(LauncherResourceBrowser.PageSizeSetting, pageSize);
             window.Content = null;
             window.Close();
             Drain();

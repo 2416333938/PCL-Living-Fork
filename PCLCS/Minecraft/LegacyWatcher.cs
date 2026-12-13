@@ -169,6 +169,7 @@ public sealed class LegacyWatcher<TWatcher, TInstance, TLoader, TState>
         }
         journalRunId = GameRunJournal.AttachWatcher(entryProcess);
         if (LiveLog is { } log) {
+            log.RunId = journalRunId;
             string? directory = null;
             try { directory = host.IndiePath(Instance); }
             catch (Exception error) { Logger.Warn(error, "读取本次游戏日志目录失败"); }

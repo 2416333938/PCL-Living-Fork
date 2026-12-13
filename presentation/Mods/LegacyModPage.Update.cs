@@ -18,7 +18,7 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
         if (host.HistoryBusy()) { host.Hint("请等待环境还原操作完成。", 0, true); return; }
         TInstance? snapshot = host.Instance();
         if (snapshot is null) return;
-        if (host.GameActive(snapshot)) { host.Hint("请先关闭游戏并等待启动任务完成，再更新 Mod。", 1, true); return; }
+        if (host.GameBlockReason(snapshot) is { } blocked) { host.Hint(blocked, 1, true); return; }
         if (host.UpdateRefusal(snapshot) is { } refusal) { host.Hint(refusal, 1, true); return; }
         var selected = mods.ToList();
         string gameFolder = host.GameFolder(snapshot);
@@ -39,8 +39,7 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
             if (plan.Files.Count == 0) return;
             LegacyModUpdateJob loader = host.CreateUpdateJob(() => "Mod 更新：" + host.InstanceName(snapshot), plan.Files, plan.Files.Count * 1.5,
                 token => host.WithUpdateLock(snapshot, () => {
-                    if (host.GameActive(snapshot) || host.HistoryBusy())
-                        throw new IOException("游戏已启动或正在还原实例，已保留原有 Mod。");
+                    EnsureUpdateAllowed();
                     if (!PathUtils.IsSame(gameFolder, host.GameFolder(snapshot)))
                         throw new IOException("游戏目录已变化，请重新检查更新。");
                     string stamp = DependencyStamp(gameFolder);
@@ -77,10 +76,13 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
                         if (!PathUtils.IsSame(gameFolder, host.GameFolder(snapshot)) || DependencyStamp(gameFolder) != stamp ||
                             origin?.IsPack == true && origin.Refresh(token).Fingerprint != origin.Fingerprint)
                             throw new IOException("检查期间 Mod 文件或游戏目录已变化，请重新检查更新。");
-                        if (host.GameActive(snapshot) || host.HistoryBusy())
-                            throw new IOException("游戏已启动或正在还原实例，已保留原有 Mod。");
+                        EnsureUpdateAllowed();
                     }, token);
                 }));
+            void EnsureUpdateAllowed() {
+                if (host.GameBlockReason(snapshot) is { } reason) throw new IOException(reason + "已保留原有 Mod。");
+                if (host.HistoryBusy()) throw new IOException("正在还原实例，已保留原有 Mod。");
+            }
             loader.SetOnStateChanged(Finished);
             Logger.Info($"开始更新 {plan.Files.Count} 个 Mod：{string.Join("，", selected.Select(mod => mod.File.Name))}");
             host.UpdatingFolders().Add(pathMods);

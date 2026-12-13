@@ -11,12 +11,19 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Newtonsoft.Json.Linq;
 using PCLCS;
+using PCLLF.Wpf.Glass;
 
 namespace PCL;
 
 internal enum ModDependencyDownloadChoice { Cancel, PrimaryOnly, WithDependencies }
-internal sealed class ModDownloadDependencyView : StackPanel, IGlassDialogContent {
+internal class ModDownloadDependencyView : StackPanel, IGlassDialogContent {
     public double PreferredWidth => 720;
+
+    protected static FrameworkElement CreateCheckLoader() {
+        var loader = new BlockCurveLoader { Width = 40, Height = 40 };
+        loader.SetResourceReference(BlockCurveLoader.ForegroundProperty, "GlassPresentationAccent");
+        return loader;
+    }
 }
 
 internal static class ModDownloadDependencies {
@@ -62,11 +69,14 @@ internal static class ModDownloadDependencies {
         }.Resolve(project, version, minecraft, loader, token);
     }
 
+    /// <summary>The choice made without asking (opt-in automatic installation or a test hook); null when the user must choose.</summary>
+    internal static ModDependencyDownloadChoice? Preset(ModDownloadDependencyPlan<ResourceVersion> plan) =>
+        plan.CanInstall && Settings.Get<bool>("ToolDownloadModDependenciesSkipConfirmation") ? ModDependencyDownloadChoice.WithDependencies
+        : Select?.Invoke(plan);
+
     internal static ModDependencyDownloadChoice Confirm(ModDownloadDependencyPlan<ResourceVersion> plan) {
+        if (Preset(plan) is { } preset) return preset;
         bool installable = plan.CanInstall;
-        if (installable && Settings.Get<bool>("ToolDownloadModDependenciesSkipConfirmation"))
-            return ModDependencyDownloadChoice.WithDependencies;
-        if (Select is not null) return Select(plan);
         bool missing = plan.Dependencies.Any(item => !item.Installed);
         int result = ModMain.MyMsgBoxConfirmContent(
             Summary(plan), "下载 Mod 与必需前置", !installable ? "仅下载此模组" : missing ? "安装并补全" : "下载此模组", () => CreateView(plan),
@@ -160,7 +170,7 @@ internal static class ModDownloadDependencies {
         if (image.CanFreeze) image.Freeze();
         return fallbackIcon = image;
     }
-    private static string Summary(ModDownloadDependencyPlan<ResourceVersion> plan) => !plan.CanInstall
+    internal static string Summary(ModDownloadDependencyPlan<ResourceVersion> plan) => !plan.CanInstall
         ? "部分必需前置无法自动安装，可取消后手动核对，或仅下载当前模组。"
         : plan.Dependencies.Count == 0 ? "此版本未声明必需前置，可以直接下载。"
         : plan.Dependencies.All(item => item.Installed) ? "必需前置均已安装，只需下载当前模组。"

@@ -33,24 +33,19 @@ internal static class ClassicFavoriteBatch {
         var entries = FavoriteModBatch.Selected(favorites, type);
         if (entries.Length == 0) return;
         try {
-            var (candidates, counts) = await Task.Run(() => {
-                var found = FavoriteModBatch.Candidates(type);
-                IReadOnlyDictionary<Instance, int>? mods = type == ResourceTypes.Mod ? found.ToDictionary(instance => instance, CountMods) : null;
-                return (found, mods);
-            });
-            if (candidates.Length == 0) {
-                ModMain.Hint(type == ResourceTypes.Mod ? "当前游戏文件夹里没有装了模组加载器的实例。" : "当前游戏文件夹里没有可用的实例。", ModMain.HintType.Red);
-                return;
-            }
+            await Task.Yield();
             if (type == ResourceTypes.Mod && !ModModpackMode.ConfirmModAction("批量安装收藏 Mod")) return;
             Instance? target = ModMinecraft.McInstanceSelected;
             string? world = null;
             while (true) {
                 // Step 1: where to install. Nothing is checked until this is confirmed.
                 ClassicFavoriteTargetView? pick = null;
-                if (ModMain.MyMsgBoxConfirmContent("", "选择安装" + kind + "的实例", "开始检测",
-                        () => pick = new ClassicFavoriteTargetView(type, candidates, counts, target, world), "取消", IsWarn: false) != 1 ||
-                    pick?.Selected is not { } chosen) return;
+                int selection;
+                try {
+                    selection = ModMain.MyMsgBoxConfirmContent("", "选择安装" + kind + "的实例", "开始检测",
+                        () => pick = new ClassicFavoriteTargetView(type, target, world), "取消", IsWarn: false);
+                } finally { pick?.Stop(); }
+                if (selection != 1 || pick?.Selected is not { } chosen) return;
                 target = chosen;
                 world = pick.World;
                 // Step 2: match versions and prerequisites for that instance; "上一步" returns to step 1.
@@ -71,12 +66,6 @@ internal static class ClassicFavoriteBatch {
         }
     }
 
-    private static int CountMods(Instance instance) {
-        try {
-            string mods = Path.Combine(instance.PathIndie, "mods");
-            return Directory.Exists(mods) ? Directory.EnumerateFiles(mods, "*.jar").Count() : 0;
-        } catch (Exception) { return -1; }
-    }
 
     internal static string Environment(Instance instance) {
         var loaders = instance.Version.ModLoaderVersions
@@ -94,7 +83,10 @@ internal static class ClassicFavoriteBatch {
 /// <summary>Step 1: the instances of the current game folder as original list items, the selected instance checked.</summary>
 internal sealed class ClassicFavoriteTargetView : StackPanel, IClassicDialogBody {
     private readonly ResourceTypes _type;
-    private readonly MyComboBox? _worlds;
+    private MyComboBox? _worlds;
+    private readonly StackPanel _list = new();
+    private readonly TextBlock _readingMore = ClassicFavoriteBatch.Label("正在读取其他实例……", top: 4);
+    private readonly CancellationTokenSource _scan = new();
     private string[] _worldPaths = [];
     private string? _initialWorld;
     public double PreferredWidth => 560;
@@ -103,29 +95,50 @@ internal sealed class ClassicFavoriteTargetView : StackPanel, IClassicDialogBody
     internal Instance? Selected { get; private set; }
     internal string? World => _worlds is { SelectedIndex: >= 0 } worlds && worlds.SelectedIndex < _worldPaths.Length ? _worldPaths[worlds.SelectedIndex] : null;
 
-    internal ClassicFavoriteTargetView(ResourceTypes type, Instance[] candidates, IReadOnlyDictionary<Instance, int>? modCounts, Instance? preferred, string? world) {
+    internal ClassicFavoriteTargetView(ResourceTypes type, Instance? preferred, string? world) {
         _type = type;
         _initialWorld = world;
         Width = PreferredWidth - 60;
+        Children.Add(new MyLoading { Text = "正在读取游戏实例……", ShowProgress = false, AutoRun = false,
+            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 26, 0, 26),
+            State = new MyLoadingStateSimulator { LoadingState = MyLoading.MyLoadingState.Run } });
+        Loaded += LoadTargets;
+        Unloaded += (_, _) => Stop();
+
+        async void LoadTargets(object sender, RoutedEventArgs args) {
+            Loaded -= LoadTargets;
+            var token = _scan.Token;
+            try {
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                token.ThrowIfCancellationRequested();
+                await FavoriteModBatch.ReadTargetsAsync(type, preferred, AppendTargets, token);
+                if (!token.IsCancellationRequested && Selected is null) {
+                    Children.Clear();
+                    Children.Add(ClassicFavoriteBatch.Label(FavoriteModBatch.NoTargets(type)));
+                }
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            } catch (Exception error) {
+                if (token.IsCancellationRequested) return;
+                Logger.Warn(error, "读取批量下载实例失败");
+                if (Selected is not null) { ModMain.Hint("部分实例读取失败，仍可使用已列出的实例。"); return; }
+                Children.Clear();
+                Children.Add(ClassicFavoriteBatch.Label("读取实例失败：" + error.Message, "ColorBrushRedLight"));
+            } finally {
+                _readingMore.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    internal void Stop() => _scan.Cancel();
+
+    private void BuildList(ResourceTypes type) {
+        Children.Clear();
         Children.Add(ClassicFavoriteBatch.Label(type == ResourceTypes.Mod
             ? "只列出当前游戏文件夹中装有模组加载器的实例。确认后会挑选合适的版本，并检查必需前置和已启用的 Mod。"
             : type == ResourceTypes.DataPack ? "数据包不需要模组加载器，装在存档里：选好实例后再选一个存档。确认后会按游戏版本挑选文件。"
             : ClassicFavoriteBatch.Spaced(FavoriteModBatch.KindName(type)).Trim() + "不需要模组加载器，当前游戏文件夹里的实例都可以选。确认后会按它的游戏版本挑选合适的文件。",
             bottom: 10));
-        var list = new StackPanel();
-        Instance initial = candidates.FirstOrDefault(instance => instance == preferred) ?? candidates[0];
-        foreach (var instance in candidates) {
-            MyListItem item = instance.ToListItem().Init();
-            item.Type = MyListItem.CheckType.RadioBox;
-            string info = ClassicFavoriteBatch.Environment(instance);
-            if (modCounts?.TryGetValue(instance, out int mods) == true && mods >= 0) info += mods == 0 ? " · 还没有 Mod" : $" · 已有 {mods} 个 Mod";
-            if (instance == ModMinecraft.McInstanceSelected) info += " · 当前实例";
-            item.Info = info;
-            item.Checked = instance == initial;
-            item.Check += (_, _) => Choose(instance);
-            list.Children.Add(item);
-        }
-        Children.Add(new MyScrollViewer { Content = list, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        Children.Add(new MyScrollViewer { Content = new StackPanel { Children = { _list, _readingMore } }, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         if (type == ResourceTypes.DataPack) {
             _worlds = new MyComboBox { Height = 30, Margin = new Thickness(0, 4, 0, 0) };
@@ -138,7 +151,36 @@ internal sealed class ClassicFavoriteTargetView : StackPanel, IClassicDialogBody
             row.Children.Add(_worlds);
             Children.Add(row);
         }
-        Choose(initial);
+    }
+
+    private void AppendTargets(Instance[] instances) {
+        if (_scan.IsCancellationRequested) return;
+        if (_list.Children.Count == 0) BuildList(_type);
+        int first = _list.Children.Count;
+        foreach (var instance in instances) {
+            MyListItem item = instance.ToListItem().Init();
+            item.Type = MyListItem.CheckType.RadioBox;
+            item.Info = ClassicFavoriteBatch.Environment(instance) + (instance == ModMinecraft.McInstanceSelected ? " · 当前实例" : "");
+            item.Check += (_, _) => Choose(instance);
+            _list.Children.Add(item);
+            if (_list.Children.Count == 1) {
+                item.Checked = true;
+                if (Selected is null) Choose(instance);
+            }
+        }
+        if (_type == ResourceTypes.Mod) ShowCounts(first, instances, _scan.Token);
+    }
+
+    private async void ShowCounts(int first, Instance[] instances, CancellationToken token) {
+        try {
+            var counts = await Task.Run(() => instances.Select(instance => FavoriteModBatch.CountMods(instance, token)).ToArray(), token);
+            if (token.IsCancellationRequested) return;
+            for (int i = 0; i < counts.Length; i++) {
+                if (counts[i] >= 0 && _list.Children[first + i] is MyListItem item)
+                    item.Info += counts[i] == 0 ? " · 还没有 Mod" : $" · 已有 {counts[i]} 个 Mod";
+            }
+        } catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) { Logger.Warn(error, "读取实例 Mod 数量失败"); }
     }
 
     private void Choose(Instance instance) {

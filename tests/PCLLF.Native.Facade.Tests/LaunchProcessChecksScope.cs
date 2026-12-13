@@ -46,7 +46,7 @@ internal sealed partial class LaunchProcessChecksScope : IDisposable
     internal bool LastHealthy;
     internal readonly int InitialLaunchCount;
     internal string OutputMarker { get; }
-    internal MinecraftLaunchLog LiveLog { get; } = new();
+    internal MinecraftLaunchLog LiveLog { get; } = new(recordForExport: true);
     internal string ExpectedGameDirectory => instance.PathIndie;
     internal string ErrorMarker { get; }
     internal Process Child => owned.Keys.Single();

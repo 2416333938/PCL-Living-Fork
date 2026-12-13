@@ -112,7 +112,7 @@ public sealed class LegacyPageSetupUIController {
         catch (Exception error) { Logger.Error(error, "重载个性化设置时出错"); }
     }
     public void Reset() {
-        try { Common.ResetSettings(View.Page()); Common.Reset("UiLauncherTheme"); Logger.Info("已初始化个性化设置！"); Common.Hint("已初始化个性化设置", LegacySetupHint.Green, false); }
+        try { Common.ResetSettings(View.Page()); Common.Reset("UiMusicRepeatOne"); Common.Reset("UiLauncherTheme"); Logger.Info("已初始化个性化设置！"); Common.Hint("已初始化个性化设置", LegacySetupHint.Green, false); }
         catch (Exception error) { Logger.Error(error, "初始化个性化设置失败", LogBehavior.Alert); }
         Refresh();
     }

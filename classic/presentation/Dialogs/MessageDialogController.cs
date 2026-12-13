@@ -169,6 +169,7 @@ public sealed class MessageTextController<TKind, TValidation> : MessageDialogCon
         text.CaptionText().Text = Converter.Text;
         if (Converter.ContentFactory is not null) {
             text.Caption().Content = Converter.ContentFactory();
+            if (text.Caption().Content is PCLCS.IDownloadCheckDialog check) check.CompleteDialog = Button2Click;
             text.Caption().VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             text.Caption().Padding = new Thickness(0); Parts.Root.MinWidth = 0;
             RefreshContentBounds();
@@ -211,6 +212,10 @@ public sealed class MessageTextController<TKind, TValidation> : MessageDialogCon
     protected override string LogText() => $"普通弹窗：{Parts.Title().Text}\r\n{text.CaptionText().Text}";
     public override void Button1Click() {
         if (Converter.IsExited || !Parts.Button1().IsEnabled) return;
+        if (text.Caption().Content is PCLCS.IDownloadCheckDialog check && check.SkipCompatibility()) {
+            Parts.Button1().IsEnabled = false;
+            return;
+        }
         if (Converter.Button1Action is not null) Converter.Button1Action();
         else { Converter.IsExited = true; Converter.Result = 1; Close(true); }
     }

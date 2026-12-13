@@ -91,11 +91,89 @@ internal static partial class ModFavoriteChecks {
     internal static void Batch(FixtureEnvironment environment) {
         BatchCompatibleFiles();
         BatchSelectionPaging();
+        BatchPickerDuringScan(environment);
         BatchInstalledCompatibility(environment);
         ReadOnlyDeclarationRanges();
         DownloadCompatibilityControls();
         environment.AssertNoForbiddenIo();
         Console.WriteLine("PASS favorite batch selection across pages and exact compatible release selection.");
+    }
+
+    private static void BatchPickerDuringScan(FixtureEnvironment environment) {
+        var previous = ModMinecraft.McInstanceListLoader;
+        var instances = ModMinecraft.McInstanceList;
+        var selection = Native.State(typeof(ModMinecraft), "_McInstanceSelected");
+        var selected = selection.GetValue(null);
+        var resources = Application.Current.Resources;
+        var current = BackupResourceChecks.Instance(Path.Combine(environment.Data, "picker", "current"));
+        var other = BackupResourceChecks.Instance(Path.Combine(environment.Data, "picker", "other"));
+        foreach (var item in new[] { current, other }) {
+            item.IsLoaded = true;
+            item.Version = new McVersion("1.21.1", true);
+            item.Version.ModLoaderVersions[ModLoaders.Fabric] = "0.16.1";
+        }
+        var scan = new ModLoader.LoaderTask<string, int>("Held instance scan", _ => throw new Exception("Restarted the instance scan"));
+        GlassFavoriteBatchView? picker = null;
+        try {
+            selection.SetValue(null, current);
+            ModMinecraft.McInstanceList = new() { [ModMinecraft.McInstanceCardType.API] = [current, other, other] };
+            ModMinecraft.McInstanceListLoader = scan;
+            scan.State = ModBase.LoadState.Loading;
+            var entry = ResourceFavorite.FromMetadata(Project("BatchPicker").ToJson(), DateTime.UtcNow);
+            picker = new GlassFavoriteBatchView([entry], ResourceTypes.Mod);
+            var panel = (Grid)Native.Get(picker, "_pickPage")!;
+            var list = (StackPanel)Native.Get(picker, "_instances")!;
+            Native.Check(!picker.CanConfirm && panel.Children[0] is StackPanel loading &&
+                loading.Children[0] is PCLLF.Wpf.Glass.BlockCurveLoader, "Missing loading icon before the instance scan.");
+            var watch = Stopwatch.StartNew();
+            picker.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            VisualAssetChecks.Pump(() => picker.CanConfirm, "current target selectable during instance scan", 3500);
+            long modernMs = watch.ElapsedMilliseconds;
+            Native.Check(scan.State == ModBase.LoadState.Loading && list.Children.Count == 1 &&
+                ReferenceEquals(Native.Get(picker, "_target"), current), "Picker waited for or restarted the full list.");
+            scan.State = ModBase.LoadState.Finished;
+            VisualAssetChecks.Pump(() => list.Children.Count == 2, "append instances", 3500);
+            Native.Check(ReferenceEquals(Native.Get(picker, "_target"), current), "Late results displaced the selection.");
+            picker.Close();
+            var canceled = new GlassFavoriteBatchView([entry], ResourceTypes.Mod);
+            canceled.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            canceled.Close();
+            VisualAssetChecks.Drain();
+            Native.Check(!canceled.CanConfirm, "Canceled instance scan reopened the picker.");
+            Application.Current.Resources = new classic::PCL.ClassicApplicationResources();
+            var classicPicker = new classic::PCL.ClassicFavoriteTargetView(ResourceTypes.Mod, null, null);
+            Native.Check(!classicPicker.CanConfirm && classicPicker.Children[0] is classic::PCL.MyLoading,
+                "Classic batch download did not show the loading state.");
+            classicPicker.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            classicPicker.Stop();
+            VisualAssetChecks.Drain();
+            Native.Check(!classicPicker.CanConfirm, "Classic picker ran after cancellation.");
+            var oldLoader = classic::PCL.ModMinecraft.McInstanceListLoader;
+            var classicScan = new classic::PCL.ModLoader.LoaderTask<string, int>("Held classic scan", _ => throw new Exception("Restarted the classic instance scan"));
+            var preferred = new classic::PCL.ModMinecraft.McInstance(current.PathVersion) { IsLoaded = true, Version = current.Version };
+            var first = new classic::PCL.ClassicFavoriteTargetView(ResourceTypes.Mod, preferred, null);
+            try {
+                classic::PCL.ModMinecraft.McInstanceListLoader = classicScan;
+                classicScan.State = classic::PCL.ModBase.LoadState.Loading;
+                watch.Restart();
+                first.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                VisualAssetChecks.Pump(() => first.CanConfirm, "classic current target selectable during instance scan", 3500);
+                Native.Check(ReferenceEquals(first.Selected, preferred) && classicScan.State == classic::PCL.ModBase.LoadState.Loading,
+                    "Classic picker waited on a held scan or lost the preferred target.");
+                Console.WriteLine($"DIAG held scan, Loaded to current target ready: modern {modernMs} ms, classic {watch.ElapsedMilliseconds} ms.");
+            } finally {
+                first.Stop();
+                classicScan.State = classic::PCL.ModBase.LoadState.Finished;
+                classic::PCL.ModMinecraft.McInstanceListLoader = oldLoader;
+            }
+            Console.WriteLine("PASS current instance selectable before held scan completes, deduplication and both shell loading states.");
+        } finally {
+            picker?.Close();
+            Application.Current.Resources = resources;
+            ModMinecraft.McInstanceListLoader = previous;
+            ModMinecraft.McInstanceList = instances;
+            selection.SetValue(null, selected);
+        }
     }
 
     private static void DownloadCompatibilityControls() {
@@ -232,7 +310,12 @@ internal static partial class ModFavoriteChecks {
 
     private static void ReadOnlyDeclarationRanges() {
         byte[] bytes = Archive("range_mod", "1.0.0", payload: true);
-        using var handler = new ArchiveRanges(bytes);
+        CheckRanges(bytes, delayed: false);
+        CheckRanges(bytes, delayed: true);
+    }
+
+    private static void CheckRanges(byte[] bytes, bool delayed) {
+        using var handler = new ArchiveRanges(bytes, delayed);
         using var client = new HttpClient(handler);
         var constructor = typeof(ModArchiveRangeStream).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
             [typeof(HttpClient), typeof(string), typeof(long), typeof(CancellationToken)], null)!;
@@ -243,7 +326,15 @@ internal static partial class ModFavoriteChecks {
             handler.BytesRead <= 3 * 32 * 1024, $"Reading Mod metadata fetched {handler.BytesRead} bytes including unrelated payload.");
     }
 
-    private sealed class ArchiveRanges(byte[] archive) : HttpMessageHandler {
+    private sealed class DelayedRange(byte[] data, int offset, int count) : MemoryStream(data, offset, count, false) {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) {
+            // HTTP headers can arrive before the body, and the first read can be short.
+            await Task.Delay(10, token).ConfigureAwait(false);
+            return Read(buffer.Span[..Math.Min(buffer.Length, 8192)]);
+        }
+    }
+
+    private sealed class ArchiveRanges(byte[] archive, bool delayed) : HttpMessageHandler {
         internal int Requests, BytesRead;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
             token.ThrowIfCancellationRequested();
@@ -253,7 +344,8 @@ internal static partial class ModFavoriteChecks {
             Requests++;
             BytesRead += end - start + 1;
             var response = new HttpResponseMessage(HttpStatusCode.PartialContent) {
-                Content = new ByteArrayContent(archive, start, end - start + 1)
+                Content = delayed ? new StreamContent(new DelayedRange(archive, start, end - start + 1))
+                    : new ByteArrayContent(archive, start, end - start + 1)
             };
             response.Headers.ETag = new EntityTagHeaderValue("\"unchanged\"");
             response.Content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, archive.Length);

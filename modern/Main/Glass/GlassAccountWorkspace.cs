@@ -71,7 +71,9 @@ internal sealed class GlassAccountWorkspace : IDisposable
     private readonly Button _skin, _edit, _exit, _libraryButton;
     private const string WardrobeGlyph = "M9,4 L12,6 L15,4 L20,7 L18,11 L16,10 V20 H8 V10 L6,11 L4,7 Z";
     private readonly Grid _deck = new() { ClipToBounds = false };
-    private readonly StackPanel _dots = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+    private readonly StackPanel _dots = new() { Orientation = Orientation.Horizontal };
+    private Button _previousCard = null!, _nextCard = null!;
+    private double _dragStep = 160;
     private readonly List<FrameworkElement> _cards = new();
     private readonly SpringMotion _deckMotion;
     private string _typeSignature = string.Empty, _deckSignature = string.Empty;
@@ -348,7 +350,6 @@ internal sealed class GlassAccountWorkspace : IDisposable
         var deckColumn = new Grid();
         deckColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         deckColumn.RowDefinitions.Add(new RowDefinition());
-        deckColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var deckHeader = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(4, 6, 0, 18) };
         deckHeader.Children.Add(new GlassSurface { Style = (Style)_view.FindResource("GlassPageTitleFrost") });
         _deckTitle = Text("切换账号", 22, FontWeights.SemiBold);
@@ -361,14 +362,37 @@ internal sealed class GlassAccountWorkspace : IDisposable
         _deck.PreviewMouseLeftButtonUp += OnDeckRelease;
         _deck.LostMouseCapture += (_, _) => { if (_dragStart is not null) { _dragStart = null; SetFront((int)Math.Round(_deckPosition)); } };
         _deck.SizeChanged += (_, _) => LayoutDeck();
-        Grid.SetRow(_deck, 1); deckColumn.Children.Add(_deck);
-        var pager = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
-        pager.Children.Add(IconButton(ChevronLeft, "上一个", () => Swipe(-1), 30));
-        _dots.Margin = new Thickness(12, 0, 12, 0); _dots.VerticalAlignment = VerticalAlignment.Center;
-        pager.Children.Add(_dots);
-        pager.Children.Add(IconButton(ChevronRight, "下一个", () => Swipe(1), 30));
-        Grid.SetRow(pager, 2); deckColumn.Children.Add(pager);
+        // Keep the controls outside the moving cards, even at the minimum window size.
+        var stage = new Grid { MaxHeight = DeckMaxHeight + 2 * DeckInset };
+        stage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
+        stage.ColumnDefinitions.Add(new ColumnDefinition());
+        stage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
+        Grid.SetRow(stage, 1); deckColumn.Children.Add(stage);
+        _deck.Margin = new Thickness(0, DeckInset, 0, DeckInset);
+        Grid.SetColumn(_deck, 1); stage.Children.Add(_deck);
+        // The position indicator sits in the heading row, centred over the deck (the arrow columns are symmetric).
+        var indicator = Card(new Thickness(8, 6, 8, 6));
+        indicator.CornerRadius = new CornerRadius(11);
+        indicator.HorizontalAlignment = HorizontalAlignment.Center;
+        indicator.VerticalAlignment = VerticalAlignment.Center;
+        indicator.Margin = deckHeader.Margin with { Left = 0 };
+        indicator.Child = _dots;
+        deckColumn.Children.Add(indicator);
+        _previousCard = AddArrow(0, ChevronLeft, "上一个", -1);
+        _nextCard = AddArrow(2, ChevronRight, "下一个", 1);
         return deckColumn;
+
+        Button AddArrow(int column, string glyph, string label, int direction)
+        {
+            var button = IconButton(glyph, label, () => Swipe(direction), 40);
+            var frame = Card(new Thickness());
+            frame.CornerRadius = new CornerRadius(21);
+            frame.HorizontalAlignment = HorizontalAlignment.Center;
+            frame.VerticalAlignment = VerticalAlignment.Center;
+            frame.Child = button;
+            Grid.SetColumn(frame, column); stage.Children.Add(frame);
+            return button;
+        }
     }
 
     // ---------- State ----------
@@ -815,6 +839,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
     {
         _inUse.Remove(card);
         if (_presence.Remove(card, out Presence? state)) { state.Leaving = true; state.Motion.Dispose(); }
+        _pictureCards.Remove(card);
         _deck.Children.Remove(card);
     }
 
@@ -887,46 +912,136 @@ internal sealed class GlassAccountWorkspace : IDisposable
         _deckMotion.Retarget(_front, !MotionPreferences.AllowsAnimation);
     }
 
-    // Two-sided stack: the front card is centred; earlier cards tuck in behind it on the left and later ones on the
-    // right, each step back moving 44 px outwards, shrinking 7 % towards its outer edge and dimming. Positions follow the
-    // continuous deck spring, so swiping slides every card smoothly between the two sides.
+    // The deck curves away on both sides like a shallow arc seen from its centre.
+    // Every step back shrinks a card, by less each time, and the strip it shows beyond
+    // its inner neighbour narrows by StripRatio: the two nearest accounts lie almost
+    // side by side, while the outer layers stack up ever more tightly.
+    private const double DeckDepth = 4, StripRatio = .4, FarScale = .6, ScaleRatio = .65;
+    // The front card takes about two fifths of the deck, up to 380 × 540.
+    private const double DeckMaxWidth = 380, DeckMaxHeight = 540, DeckInset = 12;
+
+    private static double DepthScale(double depth) => FarScale + (1 - FarScale) * Math.Pow(ScaleRatio, depth);
+
+    /// <summary>
+    /// Distance from the deck centre to the centre of a card at <paramref name="depth"/>. <paramref name="first"/>
+    /// is the strip the nearest layer shows beyond the front card; the outermost layer reaches <paramref name="spread"/>.
+    /// </summary>
+    private static double DepthShift(double depth, double width, double first, double spread)
+    {
+        double edge = depth <= 1
+            ? first * (1 - Math.Pow(StripRatio, depth)) / (1 - StripRatio)
+            : first + (spread - first) * (1 - Math.Pow(StripRatio, depth - 1)) / (1 - Math.Pow(StripRatio, DeckDepth - 1));
+        return width / 2 + edge - DepthScale(depth) * width / 2;
+    }
+
     private void LayoutDeck()
     {
-        const double step = 44;
-        double width = Math.Min(340, Math.Max(220, _deck.ActualWidth - 2 * step * 2 - 20));
-        double left = Math.Max(0, (_deck.ActualWidth - width) / 2);
+        double available = _deck.ActualWidth;
+        if (available < 1 || _deck.ActualHeight < 1) return;
+        // The viewport alone determines the size, including during account changes.
+        double width = Math.Min(available, Math.Clamp((available - 12) / 2.5, 192, DeckMaxWidth));
+        double height = Math.Min(_deck.ActualHeight, Math.Clamp(width * 1.45, 388, DeckMaxHeight));
+        double centre = (available - width) / 2;
+        double spread = Math.Clamp(available / 2 - width / 2 - 6, 0, width * 1.2);
+        // Without the room for an even taper, the nearest layer keeps its portrait
+        // clear of the front card and the outer layers stack closer.
+        double near = DepthScale(1);
+        double nearStrip = Math.Min(spread, Math.Max(spread * (1 - StripRatio) / (1 - Math.Pow(StripRatio, DeckDepth)),
+            near * (width + DeckAvatarSize) / 2 + 8));
+        double neighbour = DepthShift(1, width, nearStrip, spread);
+        _dragStep = Math.Clamp(neighbour, 92, 266);
         int foregroundIndex = (int)Math.Clamp(Math.Round(_deckPosition, MidpointRounding.AwayFromZero), 0, Math.Max(0, _cards.Count - 1));
         for (int index = 0; index < _cards.Count; index++)
         {
             FrameworkElement card = _cards[index];
+            if (card.Width != width) card.Width = width;
+            if (card.Height != height) card.Height = height;
             double rank = index - _deckPosition, distance = Math.Abs(rank);
-            card.Width = width;
-            card.RenderTransformOrigin = new Point(rank >= 0 ? 1 : 0, .5); // shrink towards the outer, visible edge
-            var group = (TransformGroup)card.RenderTransform;
-            var scale = (ScaleTransform)group.Children[0];
-            var shift = (TranslateTransform)group.Children[1];
-            scale.ScaleX = scale.ScaleY = 1 - .07 * Math.Min(distance, 3);
-            shift.X = left + Math.Sign(rank) * step * Math.Min(distance, 3);
-            shift.Y = 0;
             double presence = PresenceOf(card);
-            ((TranslateTransform)group.Children[2]).Y = 120 * (1 - presence);
-            card.Opacity = Math.Clamp(1 - .22 * distance, 0, 1) * (distance > 3 ? Math.Clamp(4 - distance, 0, 1) : 1) * presence;
-            Panel.SetZIndex(card, 1000 - (int)Math.Round(distance * 10));
-            card.IsHitTestVisible = distance < 3.5;
+            // Cards past the last layer wait exactly behind it and fade on the way.
+            double opacity = Math.Clamp(DeckDepth + 1 - distance, 0, 1) * presence;
+            if (opacity <= .01)
+            {
+                if (card.Visibility != Visibility.Hidden) card.Visibility = Visibility.Hidden;
+                continue;
+            }
+
+            // All cards share one layout size. The render scale about the card centre
+            // gives the receding layers their perspective, top and bottom alike.
+            double depth = Math.Min(distance, DeckDepth);
+            var transforms = ((TransformGroup)card.RenderTransform).Children;
+            var scale = (ScaleTransform)transforms[0];
+            scale.ScaleX = scale.ScaleY = DepthScale(depth);
+            var shift = (TranslateTransform)transforms[1];
+            shift.X = centre + Math.Sign(rank) * DepthShift(depth, width, nearStrip, spread);
+            ((TranslateTransform)transforms[2]).Y = 120 * (1 - presence);
+            card.Visibility = Visibility.Visible;
+            card.Opacity = opacity;
+            Panel.SetZIndex(card, index == foregroundIndex ? 1001 : 1000 - (int)Math.Round(distance * 100));
+            card.IsHitTestVisible = distance < DeckDepth + .5;
+            // Rear layers sink into a faint shade so overlapping glass edges stay apart.
+            if (card is Border { Child: Grid { Children.Count: 2 } frame } && frame.Children[1] is UIElement shade)
+            {
+                double shadow = .06 * Math.Min(depth, 3);
+                shade.Opacity = shadow;
+                shade.Visibility = shadow > .005 ? Visibility.Visible : Visibility.Collapsed;
+            }
             if (card.Tag is Grid body)
+            {
                 body.IsHitTestVisible = index == foregroundIndex;
-            card.Visibility = card.Opacity <= .01 ? Visibility.Hidden : Visibility.Visible;
+                UpdatePreviewOpacity(body, rank, neighbour - width / 2);
+            }
         }
+        _previousCard.IsEnabled = _front > 0;
+        _nextCard.IsEnabled = _front + 1 < _cards.Count;
+        _previousCard.Opacity = _previousCard.IsEnabled ? 1 : .36;
+        _nextCard.Opacity = _nextCard.IsEnabled ? 1 : .36;
+        int first = Math.Clamp(_front - 5, 0, Math.Max(0, _dots.Children.Count - 11));
         for (int index = 0; index < _dots.Children.Count; index++)
-            ((Ellipse)_dots.Children[index]).Opacity = index == _front ? .95 : .3;
+        {
+            var dot = _dots.Children[index];
+            dot.Visibility = index >= first && index < first + 11 ? Visibility.Visible : Visibility.Collapsed;
+            dot.Opacity = index == _front ? 1 : .36;
+        }
+    }
+
+    // Never move an identity relative to its own card. Fade it out when the
+    // foreground card would cover most of the portrait in a narrow window.
+    // Rank is the signed distance from the front (negative on the left).
+    private static void UpdatePreviewOpacity(Grid content, double rank, double clearance)
+    {
+        if (content.Children.Count == 0) return;
+        FrameworkElement root = (FrameworkElement)content.Children[0];
+        var profile = root as StackPanel ?? root.Tag as StackPanel;
+        if (profile is null) return;
+        double distance = Math.Abs(rank);
+        double side = Math.Min(1, distance);
+        double focus = Math.Clamp(1 - distance * 2, 0, 1);
+        double room = Math.Clamp(clearance / (DeckAvatarSize / 2), 0, 1);
+        if (profile is not DeckProfile) profile.Children[2].Opacity = focus;
+        profile.Opacity = Math.Clamp(3 - 2 * distance, 0, 1) * (1 - side * (1 - room));
+        // All three card types begin with a portrait, name and subtitle.
+        for (int i = 3; i < profile.Children.Count; i++) profile.Children[i].Opacity = focus;
+        if (root is not Grid layers) return;
+        // The corner buttons belong to the front card. The UUID stays with the identity,
+        // sliding to the bottom right as the card moves to the right of the deck.
+        for (int i = layers.Children.IndexOf(profile) + 1; i < layers.Children.Count; i++)
+        {
+            if (layers.Children[i] is DeckFooter footer)
+            {
+                footer.Opacity = profile.Opacity;
+                footer.Side = Math.Clamp(rank, 0, 1);
+            }
+            else layers.Children[i].Opacity = focus;
+        }
     }
 
     private void OnDeckPress(object sender, MouseButtonEventArgs args)
     {
-        // A card at the side brings itself to the front instead of acting; the topmost card under the pointer wins.
         Point at = args.GetPosition(_deck);
         FrameworkElement? hitCard = _cards
-            .Where(card => card.Visibility == Visibility.Visible && card.Opacity > .05 && CardBounds(card).Contains(at))
+            .Where(card => card.IsVisible && card.IsHitTestVisible && card.Opacity > .05 &&
+                new Rect(card.RenderSize).Contains(_deck.TranslatePoint(at, card)))
             .OrderByDescending(Panel.GetZIndex).FirstOrDefault();
         if (hitCard is null) return;
         int index = _cards.IndexOf(hitCard);
@@ -939,19 +1054,13 @@ internal sealed class GlassAccountWorkspace : IDisposable
         if (ReferenceEquals(args.OriginalSource, _deck)) args.Handled = true;
     }
 
-    private Rect CardBounds(FrameworkElement card)
-    {
-        try { return card.TransformToVisual(_deck).TransformBounds(new Rect(card.RenderSize)); }
-        catch (InvalidOperationException) { return Rect.Empty; }
-    }
-
     private void OnDeckDrag(object sender, MouseEventArgs args)
     {
         if (_dragStart is not Point start || args.LeftButton != MouseButtonState.Pressed) return;
         double dx = args.GetPosition(_deck).X - start.X;
         if (Math.Abs(dx) < 8) return;
         if (!_deck.IsMouseCaptured) _deck.CaptureMouse();
-        _deckMotion.Snap(Math.Clamp(_dragOrigin - dx / 160, -.4, _cards.Count - .6));
+        _deckMotion.Snap(Math.Clamp(_dragOrigin - dx / _dragStep, -.4, _cards.Count - .6));
     }
 
     private void OnDeckRelease(object sender, MouseButtonEventArgs args)
@@ -1037,10 +1146,10 @@ internal sealed class GlassAccountWorkspace : IDisposable
         var shade = new Border { Background = new LinearGradientBrush(new GradientStopCollection {
             new GradientStop(Color.FromArgb(0x26, 0, 0, 0), 0), new GradientStop(Color.FromArgb(0x4D, 0, 0, 0), .45), new GradientStop(Color.FromArgb(0xBF, 0, 0, 0), 1) },
             new Point(0, 0), new Point(0, 1)) };
-        // Matches the deck card: its padding (22, 26, 22, 24) and its 18px corners inside a 1px edge.
+        // Match the deck card padding and its 18px corners inside a 1px edge.
         // A faint light veil gives the frosted glass its milkiness over the blurred picture.
         var veil = new Border { Background = new SolidColorBrush(Color.FromArgb(0x1A, 255, 255, 255)) };
-        var layer = new Grid { Margin = new Thickness(-22, -26, -22, -24), IsHitTestVisible = false, Children = { image, veil, shade } };
+        var layer = new Grid { Margin = new Thickness(-22, -25, -22, -25), IsHitTestVisible = false, Children = { image, veil, shade } };
         var clip = new RectangleGeometry { RadiusX = 17, RadiusY = 17 };
         layer.Clip = clip;
         layer.SizeChanged += (_, args) => clip.Rect = new Rect(args.NewSize);
@@ -1056,18 +1165,48 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     private readonly Dictionary<FrameworkElement, (string Key, Action<bool, ImageSource?> Update)> _inUse = new(ReferenceEqualityComparer.Instance);
 
+    private const double DeckAvatarSize = 84;
+
+    // Account and role cards: portrait, name and kind, then the action, centred together.
+    private sealed class DeckProfile : StackPanel
+    {
+        internal DeckProfile() => VerticalAlignment = VerticalAlignment.Center;
+    }
+
+    // The UUID footer across the bottom of an account card. Side runs from 0 (bottom
+    // left, its place on the front card) to 1 (bottom right), so a card on the right of
+    // the deck, whose left part lies under the front card, shows it on its exposed edge.
+    private sealed class DeckFooter : Decorator
+    {
+        private double _side;
+
+        internal double Side
+        {
+            get => _side;
+            set { if (_side == value) return; _side = value; InvalidateArrange(); }
+        }
+
+        protected override Size ArrangeOverride(Size size)
+        {
+            if (Child is not { } child) return size;
+            double width = Math.Min(child.DesiredSize.Width, size.Width);
+            child.Arrange(new Rect(_side * (size.Width - width), 0, width, size.Height));
+            return size;
+        }
+    }
+
     private FrameworkElement AccountBody(string name, string method, bool current, Action use, Action delete, bool microsoft, Func<System.Threading.Tasks.Task<System.Windows.Media.Imaging.BitmapSource?>>? head, bool deletable, ImageSource? picture, Action? choosePicture, Action? clearPicture, string? uuid, out LayeredHead? inUseHead)
     {
-        var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var body = new DeckProfile();
         inUseHead = null;
         if (current && microsoft)
         {
-            inUseHead = new LayeredHead(84);
+            inUseHead = new LayeredHead(DeckAvatarSize);
             body.Children.Add(inUseHead);
         }
         else
         {
-            var initial = AvatarPlaceholder(84, name.Length > 0 ? name[..1].ToUpperInvariant() : "?");
+            var initial = AvatarPlaceholder(DeckAvatarSize, name.Length > 0 ? name[..1].ToUpperInvariant() : "?");
             body.Children.Add(initial);
             // Local players and skin-site characters resolve the head for this card's own identity.
             if (head is not null) _ = ShowFetchedHead(initial, head);
@@ -1086,18 +1225,17 @@ internal sealed class GlassAccountWorkspace : IDisposable
         var action = Pill(current ? "正在使用" : "使用此账号", current ? PillKind.Selected : PillKind.Primary, () => { if (!current) { use(); Refresh(); } });
         action.HorizontalAlignment = HorizontalAlignment.Center; action.Margin = new Thickness(0, 22, 0, 0); action.IsEnabled = !current;
         body.Children.Add(action);
-        var layered = new Grid();
+        var layered = new Grid { Tag = body };
         if (picture is not null) layered.Children.Add(CardPicture(picture));
         layered.Children.Add(body);
         if (AccountCardPictures.ShortUuid(uuid) is { } shortUuid)
         {
             // The profile UUID, shortened, at the bottom left; hover shows it whole.
             var uuidText = new TextBlock { Text = "UUID  " + shortUuid, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
-                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-4, 0, 0, -12),
                 ToolTip = uuid, Background = Brushes.Transparent };
             if (picture is not null) uuidText.Foreground = new SolidColorBrush(Color.FromArgb(0xB3, 255, 255, 255));
             else uuidText.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
-            layered.Children.Add(uuidText);
+            layered.Children.Add(new DeckFooter { Child = uuidText, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-4, 0, -4, -12) });
         }
         if (choosePicture is not null)
         {
@@ -1211,15 +1349,25 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     private FrameworkElement DeckCard(FrameworkElement body, string name)
     {
-        var card = Card(new Thickness(22, 26, 22, 24));
+        var card = Card(new Thickness(22, 25, 22, 25));
+        // Rounding the border and its padding separately can move the centre
+        // by half a device pixel at fractional DPI. Keep the full card symmetric.
+        card.UseLayoutRounding = false;
         card.Style = (Style)_view.FindResource("GlassAccountDeckCard");
         card.SetValue(GlassLauncherView.PreventWindowDragProperty, true);
         var content = new Grid { Children = { body } };
-        card.Child = content;
+        // Depth shade over the whole face, inside the 1px edge like a card picture; LayoutDeck sets its strength.
+        var shade = new Border { Background = Brushes.Black, Margin = new Thickness(-22, -25, -22, -25), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        var shadeClip = new RectangleGeometry { RadiusX = 17, RadiusY = 17 };
+        shade.Clip = shadeClip;
+        shade.SizeChanged += (_, args) => shadeClip.Rect = new Rect(args.NewSize);
+        card.Child = new Grid { Children = { content, shade } };
         card.Tag = content;
         card.HorizontalAlignment = HorizontalAlignment.Left;
         card.VerticalAlignment = VerticalAlignment.Stretch;
-        card.MaxHeight = 440;
+        card.MaxHeight = DeckMaxHeight;
+        // Depth scale, position along the deck, then the enter/leave lift.
+        card.RenderTransformOrigin = new Point(.5, .5);
         card.RenderTransform = new TransformGroup { Children = { new ScaleTransform(1, 1), new TranslateTransform(), new TranslateTransform() } };
         card.Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Direction = 270, Opacity = .22, Color = Colors.Black, RenderingBias = RenderingBias.Performance };
         AutomationProperties.SetName(card, name);
@@ -1426,8 +1574,8 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     private FrameworkElement ChoiceCard(SkinSiteCharacter character, CancellationToken cancellationToken)
     {
-        var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var slot = AvatarPlaceholder(84);
+        var body = new DeckProfile();
+        var slot = AvatarPlaceholder(DeckAvatarSize);
         _ = ShowFetchedHead(slot, () => GlassSkinSites.Head(character.Site.Server, character.Profile.Id, cancellationToken), cancellationToken);
         body.Children.Add(slot);
         var title = Text(character.Profile.Name, 19, FontWeights.SemiBold); title.HorizontalAlignment = HorizontalAlignment.Center; title.Margin = new Thickness(0, 16, 0, 0); title.TextTrimming = TextTrimming.CharacterEllipsis;

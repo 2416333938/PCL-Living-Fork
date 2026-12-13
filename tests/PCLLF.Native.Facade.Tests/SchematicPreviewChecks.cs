@@ -53,6 +53,8 @@ internal static class SchematicPreviewChecks
         Native.Check(Directory.EnumerateFiles(root).Count() == 4, "Preview created a sidecar beside the original files.");
 
         CheckViewer(lite);
+        CheckRotatedFaces(jarPath);
+        CheckPartialBlocks(jarPath);
         CheckNativeEntry(environment, structure, lite);
         CheckLargeViewer(root, jarPath, sparse: false);
         CheckLargeViewer(root, jarPath, sparse: true);
@@ -73,6 +75,49 @@ internal static class SchematicPreviewChecks
         string path = Path.Combine(root, "fixture.jar");
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
         WriteTexture(archive, "assets/minecraft/textures/block/stone.png", Colors.White, Colors.Red);
+        WriteTexture(archive, "assets/minecraft/textures/block/grate.png", Colors.White, Colors.Transparent);
+        WriteJson(archive, "assets/minecraft/blockstates/detail.json", """
+            {"multipart":[
+                {"when":{"north":"up|side"},"apply":{"model":"block/ramp"}},
+                {"when":{"east":"!none|false"},"apply":{"model":"block/quarter","y":90,"uvlock":true}}
+            ]}
+            """);
+        WriteJson(archive, "assets/minecraft/models/block/ramp.json", """
+            {"textures":{"line":{"sprite":"block/stone","force_translucent":true}},
+            "elements":[{"from":[0,9,0],"to":[16,9,16],
+                "rotation":{"origin":[8,9,8],"angle":45,"axis":"x","rescale":true},
+                "faces":{"up":{"texture":"#line"}}}]}
+            """);
+        WriteJson(archive, "assets/minecraft/models/block/quarter.json", """
+            {"elements":[{"from":[0,0,0],"to":[8,8,8],"faces":{"up":{"texture":"block/stone"}}}]}
+            """);
+        WriteJson(archive, "assets/minecraft/models/block/diagonal.json", """
+            {"elements":[{"from":[0,0,8],"to":[16,16,8],
+                "rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},
+                "faces":{"north":{"texture":"block/stone"}}}]}
+            """);
+        WriteJson(archive, "assets/minecraft/models/block/chain_link.json", """
+            {"elements":[{"from":[1,2,3],"to":[5,6,7],
+                "rotation":{"origin":[8,8,8],"x":180,"y":-90,"z":-180},
+                "faces":{"north":{"texture":"block/stone"}}}]}
+            """);
+        WriteJson(archive, "assets/minecraft/blockstates/pillar.json", """
+            {"variants":{
+                "axis=x":{"model":"block/pillar","x":90,"y":90},
+                "axis=z":{"model":"block/pillar","x":90},
+                "axis=y":[{"model":"block/pillar"},{"model":"block/pillar","y":180}]
+            }}
+            """);
+        WriteJson(archive, "assets/minecraft/models/block/pillar.json", """
+            {"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{
+                "up":{"texture":"block/stone","cullface":"up"},
+                "down":{"texture":"block/stone","cullface":"down"},
+                "north":{"texture":"block/stone","cullface":"north"},
+                "south":{"texture":"block/stone","cullface":"south"},
+                "east":{"texture":"block/stone","cullface":"east"},
+                "west":{"texture":"block/stone","cullface":"west"}
+            }}]}
+            """);
         WriteJson(archive, "assets/minecraft/lang/en_us.json", """{"block.minecraft.stone":"Fixture stone"}""");
         return path;
     }
@@ -280,6 +325,103 @@ internal static class SchematicPreviewChecks
         for (int child = 0; child < VisualTreeHelper.GetChildrenCount(item); child++)
             if (FindImage(VisualTreeHelper.GetChild(item, child)) is { } found) return found;
         return null;
+    }
+
+    private static void CheckRotatedFaces(string jarPath)
+    {
+        using var atlas = TextureAtlas.Build(["pillar", "stone"], jarPath);
+        foreach (string axis in new[] { "z", "x" }) {
+            var model = atlas.Models.Get("pillar", "axis=" + axis)!;
+            var cap = model.Quads[0];
+            Native.Check(axis == "z" ? cap.Cull == "north" && Math.Abs(cap.P0.Z) < 1e-8 :
+                cap.Cull == "east" && Math.Abs(cap.P0.X - 1) < 1e-8,
+                "The pillar end and its cull direction must rotate together, X before Y.");
+        }
+        Native.Check(atlas.Models.Get("pillar", "axis=y") is { IsFullCube: true, UseFastPath: true },
+            "Weighted alternatives were superimposed on a single cube.");
+
+        var data = new SchematicData();
+        for (int x = 0; x < 6; x++) {
+            data.Blocks.Add(new(x, 0, 0, "stone"));
+            data.Blocks.Add(new(x, 0, 1, "pillar", x % 2 == 0 ? "axis=x" : "axis=z"));
+        }
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        try {
+            var viewer = new SchematicViewer3D(atlas, animate: false);
+            Task ready = viewer.InitializeAsync(data);
+            VisualAssetChecks.Pump(() => ready.IsCompleted, "build rotated pillars against a wall");
+            ready.GetAwaiter().GetResult();
+            var mesh = (MeshGeometry3D)Native.Get(viewer, "_fullMesh")!;
+            var faces = mesh.Positions.Chunk(4).ToArray();
+            Native.Check(faces.Length == 40 && faces.Count(face => face.All(p => Math.Abs(p.Z - 2) < 1e-8)) == 6 &&
+                !faces.Any(face => face.All(p => Math.Abs(p.Z - 1) < 1e-8)),
+                "The wall must hide only internal faces and leave all six pillar fronts visible.");
+        } finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static void CheckPartialBlocks(string jarPath)
+    {
+        using var atlas = TextureAtlas.Build(["stone", "grate", "detail", "diagonal", "chain_link", "oak_stairs",
+            "glass_pane", "oak_wall_sign", "oak_trapdoor", "stone_wall", "oak_door"], jarPath);
+        var models = atlas.Models;
+        Native.Check(models.Get("detail", "north=none,east=false") is null &&
+            models.Get("detail", "north=side,east=none")?.Quads.Count == 1,
+            "Multipart alternatives/negation selected the wrong pieces.");
+        var pieces = models.Get("detail", "north=up,east=side")!.Quads;
+        var ramp = pieces[0];
+        Native.Check(pieces.Count == 2 && ramp.Texture == "block/stone" &&
+            Math.Abs(ramp.P0.Y - 17d / 16) < 1e-6 && Math.Abs(ramp.P1.Y - 1d / 16) < 1e-6 &&
+            Math.Abs(ramp.P0.Z) < 1e-6 && Math.Abs(ramp.P1.Z - 1) < 1e-6,
+            "An ascending rail must span one full block and resolve object-valued sprites.");
+        var quarter = pieces[1];
+        Native.Check((quarter.Uv[0] - new Point(16, 0)).Length < 1e-6 &&
+            (quarter.Uv[1] - new Point(8, 0)).Length < 1e-6, "The rotated partial face lost its locked UV crop.");
+        var diagonal = models.Get("diagonal", null)!.Quads.Single();
+        Native.Check(Math.Abs(diagonal.P0.X) < 1e-6 && Math.Abs(diagonal.P0.Z - 1) < 1e-6,
+            "A crossed plant plane shrank or was mirrored.");
+        var link = models.Get("chain_link", null)!.Quads.Single();
+        Native.Check((link.P0 - new Point3D(13d / 16, 6d / 16, 1d / 16)).Length < 1e-6,
+            "Multi-axis element rotation lost the hanging sign chain.");
+
+        var data = new SchematicData();
+        data.Blocks.AddRange([
+            new(0, 0, 0, "stone"), new(0, 0, 1, "grate"),
+            new(2, 0, 0, "oak_stairs", "facing=north,half=top,shape=outer_left"),
+            new(4, 0, 0, "glass_pane", "north=false,south=false,east=true,west=false"),
+            new(6, 0, 0, "oak_wall_sign", "facing=north"),
+            new(8, 0, 0, "oak_trapdoor", "open=true,facing=east"),
+            new(10, 0, 0, "stone_wall", "up=false,west=low,east=tall"),
+            new(12, 0, 0, "oak_door", "facing=east,open=true,hinge=right"),
+            new(14, 0, 0, "waxed_copper_chest", "facing=north,type=left"),
+            new(16, 0, 0, "player_wall_head", "facing=east"),
+            new(18, 0, 0, "red_wall_banner", "facing=south"),
+            new(20, 0, 0, "decorated_pot"),
+            new(22, 0, 0, "iron_chain", "axis=z")
+        ]);
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        try {
+            var viewer = new SchematicViewer3D(atlas, animate: false);
+            Task ready = viewer.InitializeAsync(data);
+            VisualAssetChecks.Pump(() => ready.IsCompleted, "build partial blocks");
+            ready.GetAwaiter().GetResult();
+            var mesh = (MeshGeometry3D)Native.Get(viewer, "_fullMesh")!;
+            var points = mesh.Positions;
+            Native.Check(points.Chunk(4).Any(face => face.All(p => p.X <= 1 && p.Z == 1)),
+                "A cutout texture hid the stone surface behind it.");
+            Point3D[] At(int x) => points.Where(p => p.X >= x && p.X <= x + 1).ToArray();
+            Native.Check(At(2).Any(p => p.Y == 0) && At(2).Where(p => p.Y == 0).All(p => p.X <= 2.5 && p.Z <= .5) &&
+                At(4).Min(p => p.X) > 4.4 && At(4).Max(p => p.X) == 5 &&
+                At(6).Min(p => p.Z) > .9 && At(8).Max(p => p.X) < 8.2 &&
+                At(10).Where(p => p.X < 10.5).Max(p => p.Y) == .875 && At(10).Max(p => p.Y) == 1 &&
+                At(12).Min(p => p.Z) > .8, "A fallback stair, pane, sign, trapdoor, wall or door ignored its state.");
+            Native.Check(At(14).Max(p => p.X) == 15 && At(14).Max(p => p.Y) == .875 &&
+                At(16).Max(p => p.X) == 16.5 && At(18).Max(p => p.Z) == .0625 &&
+                At(20).Where(p => p.Y == 1).Min(p => p.X) > 20.25 &&
+                At(22).Max(p => p.Z) == 1 && At(22).Max(p => p.Y) < .6,
+                "An entity or horizontal chain became a solid cube or faced away from its support.");
+        } finally { SynchronizationContext.SetSynchronizationContext(previous); }
     }
 
     private static void CheckViewer(SchematicSession session)

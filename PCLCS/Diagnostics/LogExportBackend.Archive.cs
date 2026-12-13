@@ -21,7 +21,11 @@ public sealed partial class LogExportBackend
     private const string TruncatedLogNotice = "［日志已截断，仅保留文件末尾最多 8 MB 的完整行。］";
 
     /// <summary>A source file or inline text. Redact is retained for compatibility. All entries are redacted.</summary>
-    internal sealed record ArchiveEntry(string EntryName, string? Source = null, string? Text = null, bool Redact = true);
+    internal sealed record ArchiveEntry(string EntryName, string? Source = null, string? Text = null, bool Redact = true)
+    {
+        internal LaunchStackRecording.Snapshot? Recording { get; init; }
+        internal Guid? FullRun { get; init; }
+    }
 
     /// <summary>Writes the entries into <paramref name="zipPath"/> (replacing it), redacting text entries and log files.</summary>
     internal static Task<LogExportResult> WriteArchiveAsync(string zipPath, IReadOnlyList<ArchiveEntry> entries,
@@ -54,6 +58,18 @@ public sealed partial class LogExportBackend
                                 string.Equals(Path.GetFullPath(entry.Source), destination, StringComparison.OrdinalIgnoreCase))
                                 return new LogExportResult(false, "请选择与原日志不同的保存位置。", null);
 
+                            if (entry.Recording is { } snapshot)
+                            {
+                                await using var stream = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
+                                await snapshot.CopyToAsync(stream, cancellation).ConfigureAwait(false);
+                                continue;
+                            }
+                            if (entry.FullRun is Guid run && entry.Source is { } source)
+                            {
+                                await using var stream = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
+                                await CopyRunFileAsync(source, stream, run, cancellation).ConfigureAwait(false);
+                                continue;
+                            }
                             string text;
                             if (entry.Text is not null)
                             {

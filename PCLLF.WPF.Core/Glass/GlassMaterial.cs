@@ -67,8 +67,11 @@ public static class GlassMaterial {
     public static void SetWallpaperStretch(DependencyObject element, Stretch value) => element.SetValue(WallpaperStretchProperty, value);
     public static bool GetIsEnabled(DependencyObject element) => (bool)element.GetValue(IsEnabledProperty);
     public static void SetIsEnabled(DependencyObject element, bool value) => element.SetValue(IsEnabledProperty, value);
+    // Blurring the launcher's own image does not sample the desktop. Keep the Windows
+    // preference for desktop glass, including detached surfaces without a wallpaper.
     public static bool AllowsTransparency(DependencyObject element) =>
-        GetIsEnabled(element) && !SystemParameters.HighContrast && GlassSystemPreferences.TransparencyEnabled;
+        GetIsEnabled(element) && !SystemParameters.HighContrast &&
+        (GlassSystemPreferences.TransparencyEnabled || GetWallpaperSource(element) is not null);
     public static double GetOpacityMultiplier(DependencyObject element) => (double)element.GetValue(OpacityMultiplierProperty);
     public static void SetOpacityMultiplier(DependencyObject element, double value) => element.SetValue(OpacityMultiplierProperty, value);
     public static double GetMinimumBackdropOpacity(DependencyObject element) => (double)element.GetValue(MinimumBackdropOpacityProperty);

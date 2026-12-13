@@ -7,7 +7,7 @@ body:
     attributes:
       label: PCLLF 版本
       description: 开发版可填写右下角的基线版本和构建时间。
-      placeholder: 例如 1.7.0
+      placeholder: 例如 1.7.1
     validations:
       required: true
 

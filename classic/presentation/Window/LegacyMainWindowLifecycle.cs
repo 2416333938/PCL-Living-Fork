@@ -20,7 +20,7 @@ namespace PCLLF.Presentation.Windowing;
 
 public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnimation>
     where TStack : class, ILegacyMainPageStack, new() where TInstance : class where TAnimation : struct {
-    private const string ForkReleaseHighlights = "- 新旧界面新增独立游戏日志窗口，可筛选、复制日志并查看游戏资源占用\r\n- 收藏支持多选和批量下载，安装前检查与现有模组的兼容性\r\n- 改善大型投影预览、实例启动和新旧界面间的数据同步\r\n- Windows x64 正式版需 .NET 10 Desktop Runtime";
+    private const string ForkReleaseHighlights = "- Mod、地图、数据包、资源包和光影包支持一键安装到所选实例，也可单独另存为\r\n- 收藏批量下载优先显示当前实例，修复部分 Mod 兼容性预检误报\r\n- 游戏日志支持导出运行栈，音乐播放器新增单曲循环\r\n- 改进账号切换和投影预览，修复部分实例无法更新 Mod 的问题\r\n- Windows x64 正式版需 .NET 10 Desktop Runtime";
     // The updater shares the completion of the session's one automatic release notice.
     private TaskCompletionSource<bool>? automaticUpdateLog;
     private volatile bool isStarting;

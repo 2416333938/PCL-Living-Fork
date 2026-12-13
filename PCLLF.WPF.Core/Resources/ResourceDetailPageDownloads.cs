@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
-using Microsoft.VisualBasic;
 using MeloongCore;
 using MeloongCore.Extensions;
 using Newtonsoft.Json.Linq;
@@ -67,110 +66,155 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
         } catch (Exception error) { Logger.Error(error, "下载资源整合包失败"); }
     }
 
-    private bool InstanceSuitable(TVersion file, TInstance instance, ModLoaders allowedLoaders) {
-        if (!instance.IsLoaded) instance.Load();
-        if (file.ResourceType == ResourceTypes.Mod || file.ResourceType == ResourceTypes.DataPack) {
-            if (!file.GameVersions.Any(version => {
-                bool fileSnapshot = version.Contains("预览版") || !version.Contains(".");
-                bool instanceSnapshot = instance.Version.VanillaName.Contains("snapshot") || !instance.Version.VanillaName.Contains(".");
-                if (fileSnapshot != instanceSnapshot) return false;
-                if (!fileSnapshot && !instanceSnapshot) return Same(version, instance.Version.VanillaName);
-                bool fileNew = version.Contains(".") && Conversion.Val(version.BeforeFirst(".")) > 1, instanceNew = instance.Version.Drop > 250;
-                if (fileNew != instanceNew) return false;
-                if (fileNew && instanceNew) return Same(version.BeforeFirst(" "), instance.Version.VanillaName.BeforeFirst("-"));
-                return version.Contains("w") && instance.Version.VanillaName.Contains("w") ? Same(version, instance.Version.VanillaName) : true;
-            })) return false;
-        }
-        return allowedLoaders == ModLoaders.None || allowedLoaders.Flags().Intersect(instance.Version.ModLoaders.Flags()).Any();
-    }
-    public void SaveClick(object sender, EventArgs args) {
-        FrameworkElement element = (FrameworkElement)sender;
-        TVersion file = (TVersion)(host.IsVersionRow(element) ? element : (FrameworkElement)element.Parent).Tag;
-        download.RunInNewThread(() => {
-            try {
-                string? description = file.ResourceType switch { ResourceTypes.ModPack => "整合包", ResourceTypes.Mod => "Mod ", ResourceTypes.ResourcePack => "资源包", ResourceTypes.Shader => "光影包", ResourceTypes.DataPack => "数据包", ResourceTypes.Map => "地图", _ => null };
-                string? defaultFolder = null, mapSaves = null;
-                if (file.ResourceType != ResourceTypes.ModPack) {
-                    string? subFolder = file.ResourceType switch { ResourceTypes.Mod => "mods\\", ResourceTypes.ResourcePack => "resourcepacks\\", ResourceTypes.Shader => "shaderpacks\\", ResourceTypes.DataPack => "", ResourceTypes.Map => "saves\\", _ => null };
-                    ModLoaders allowed = file.ModLoaders != ModLoaders.None ? file.ModLoaders : Project.ModLoaders != ModLoaders.None ? Project.ModLoaders : ModLoaders.None;
-                    string? lastFolder = file.ResourceType == ResourceTypes.Map ? null : download.CachedFolders.Get(file.ResourceType);
-                    Logger.Info(description + "要求的加载器种类：" + allowed);
-                    if (file.ResourceType == ResourceTypes.Mod) {
-                        defaultFolder = ChooseModDownloadFolder(DownloadTargetInstance, download.SelectedInstance(), lastFolder, instance => InstanceSuitable(file, instance, allowed));
-                        if (defaultFolder is not null) DirectoryUtils.Create(defaultFolder);
-                    }
-                    if (defaultFolder is not null) Logger.Info("使用目标版本的 Mod 文件夹：" + defaultFolder);
-                    else if (lastFolder is not null) {
-                        defaultFolder = lastFolder; Logger.Info("使用上次下载时的文件夹作为默认下载位置：" + defaultFolder);
-                    } else if (download.SelectedInstance() is not null && InstanceSuitable(file, download.SelectedInstance()!, allowed)) {
-                        defaultFolder = download.SelectedInstance()!.PathIndie + subFolder; DirectoryUtils.Create(defaultFolder); Logger.Info("使用当前版本作为默认下载位置：" + defaultFolder);
-                    } else {
-                        bool needLoad = !download.InstanceListFinished();
-                        if (needLoad) { download.Hint("正在查找适合的游戏版本……", 0); download.LoadInstanceList(); }
-                        IEnumerable<DirectoryInfo> suitable = download.Instances().Where(instance => InstanceSuitable(file, instance, allowed)).Select(instance => DirectoryUtils.GetInfo(instance.PathIndie + subFolder));
-                        if (suitable.Any()) {
-                            DirectoryInfo selected = suitable.OrderByDescending(folder => folder.Exists ? folder.LastWriteTimeUtc : DateTime.MinValue).ThenByDescending(folder => folder.Exists ? folder.GetFiles().Length : -1).First();
-                            defaultFolder = PathUtils.RemoveExtendedPrefix(selected.FullName); DirectoryUtils.Create(defaultFolder); Logger.Info("使用适合的游戏版本作为默认下载位置：" + defaultFolder);
-                        } else {
-                            defaultFolder = download.MinecraftFolder(); if (file.ResourceType == ResourceTypes.Map) defaultFolder = Path.Combine(defaultFolder, "saves");
-                            if (needLoad) download.Hint("当前 MC 文件夹中没有找到合适的版本！", 0); else Logger.Info("由于当前版本不兼容，使用当前的 MC 文件夹作为默认下载位置");
-                        }
-                    }
-                }
-                if (file.ResourceType == ResourceTypes.Map) { mapSaves = defaultFolder; defaultFolder = download.MapDownloadFolder(mapSaves!); }
-                string? fileName;
-                if (Same(Project.TranslatedName, Project.RawName)) fileName = file.FileName;
-                else {
-                    string chinese = SafeDisplay(Project.TranslatedName!.BeforeFirst(" (").BeforeFirst(" - "));
-                    fileName = download.TranslateSetting() switch { 0 => "【" + chinese + "】" + file.FileName, 1 => "[" + chinese + "] " + file.FileName, 2 => chinese + "-" + file.FileName, 3 => file.FileName + "-" + chinese, _ => file.FileName };
-                }
-                if (file.ResourceType == ResourceTypes.Mod) fileName = fileName!.Replace("~", "-");
-                download.RunInUi(() => {
-                    string extension = file.ResourceType == ResourceTypes.Mod ? PathUtils.GetExtension(file.FileName!) == "litemod" ? "litemod" : "jar" : PathUtils.GetExtension(file.FileName!) == "mrpack" ? "mrpack" : "zip";
-                    string? target = download.SaveFile(fileName, defaultFolder, extension, description + "文件");
-                    if (target is null) return;
-                    if (!ConfirmResourceCompatibility(file, target, mapSaves)) return;
-                    if (file.ResourceType == ResourceTypes.Mod && download.InstallMod is not null) {
-                        download.CachedFolders.Remember(ResourceTypes.Mod, PathUtils.RemoveLastPart(target));
-                        download.InstallMod(Project,file,target,TargetResourceType == ResourceTypes.Any ? ResourceDownloadReason.Dependency : ResourceDownloadReason.Standalone,DownloadTargetInstance);
-                        return;
-                    }
-                    string name = description + "下载：" + PathUtils.GetFileNameWithoutExtension(target) + " ";
-                    if (file.ResourceType != ResourceTypes.Map && !PathUtils.IsSame(PathUtils.RemoveLastPart(target), defaultFolder)) download.CachedFolders.Remember(file.ResourceType, PathUtils.RemoveLastPart(target));
-                    List<TLoader> loaders = new() { download.Loaders.Download("下载文件", new() { download.NetFile(file, target, TargetResourceType == ResourceTypes.Any ? ResourceDownloadReason.Dependency : ResourceDownloadReason.Standalone, null, ModLoaders.None) }, new MinecraftDownloadLoaderSettings { ProgressWeight = 6, Block = true }) };
-                    if (file.ResourceType == ResourceTypes.Map) loaders.Add(CreateMapInstallLoader(download, target, mapSaves!));
-                    TLoader loader = download.Loaders.Combo<int>(name, loaders, new MinecraftDownloadLoaderSettings());
-                    download.Loaders.OnStateChanged(loader, current => { download.StateHint(current); if (download.Loaders.State(current) == download.States.Finished && file.ResourceType == ResourceTypes.ModPack) download.Explorer(target); });
-                    download.Loaders.Start(loader, 1); download.Loaders.AddTaskbar<int>(loader); download.RefreshDownload(); download.RibbleDownload();
-                });
-            } catch (Exception error) { Logger.Error(error, "保存资源文件失败"); }
-        }, "Download Resource Detail Save");
+    private string DownloadFileName(TVersion file) {
+        string name = file.FileName!;
+        if (Same(Project.TranslatedName, Project.RawName) || string.IsNullOrWhiteSpace(Project.TranslatedName)) return name;
+        string chinese = SafeDisplay(Project.TranslatedName.BeforeFirst(" (").BeforeFirst(" - "));
+        return download.TranslateSetting() switch {
+            0 => "【" + chinese + "】" + name, 1 => "[" + chinese + "] " + name, 2 => chinese + "-" + name,
+            3 when file.ResourceType == ResourceTypes.ModPack => name + "-" + chinese,
+            3 => Path.GetFileNameWithoutExtension(name) + "-" + chinese + Path.GetExtension(name), _ => name
+        };
     }
 
-    private bool ConfirmResourceCompatibility(TVersion file, string target, string? saves) {
-        if (download.ConfirmCompatibility is not { } confirm ||
-            file.ResourceType is not (ResourceTypes.ResourcePack or ResourceTypes.Shader or ResourceTypes.DataPack or ResourceTypes.Map))
-            return true;
-        var versions = file.ExactGameVersions ?? file.GameVersions;
-        if (versions.Count == 0 || !versions.Any(McVersion.IsStandardFormat)) return true;
-        string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
-        string? worldSaves = null;
-        if (file.ResourceType == ResourceTypes.DataPack &&
-            string.Equals(Path.GetFileName(folder), "datapacks", StringComparison.OrdinalIgnoreCase))
-            worldSaves = Directory.GetParent(folder)?.Parent?.FullName;
-        var owner = new[] { DownloadTargetInstance, download.SelectedInstance() }.OfType<TInstance>()
-            .Concat(download.Instances()).Distinct().FirstOrDefault(instance => file.ResourceType switch {
-                ResourceTypes.ResourcePack => PathUtils.IsSame(folder, Path.Combine(instance.PathIndie, "resourcepacks")),
-                ResourceTypes.Shader => PathUtils.IsSame(folder, Path.Combine(instance.PathIndie, "shaderpacks")),
-                ResourceTypes.DataPack => worldSaves is not null && PathUtils.IsSame(worldSaves, Path.Combine(instance.PathIndie, "saves")),
-                ResourceTypes.Map => saves is not null && PathUtils.IsSame(saves, Path.Combine(instance.PathIndie, "saves")),
-                _ => false
-            });
-        if (owner is null) return true;
-        if (!owner.IsLoaded) owner.Load();
+    public void SaveClick(object sender, EventArgs args) {
+        FrameworkElement element = (FrameworkElement)sender;
+        var file = (TVersion)(host.IsVersionRow(element) ? element : (FrameworkElement)element.Parent).Tag;
+        DownloadResource(file, true);
+    }
+
+    private void DownloadResource(TVersion file, bool saveAs) {
+        try {
+            var type = TargetResourceType is ResourceTypes.ResourcePack or ResourceTypes.Shader or ResourceTypes.ModPack
+                ? TargetResourceType : file.ResourceType;
+            string kind = type switch {
+                ResourceTypes.Map => "地图", ResourceTypes.DataPack => "数据包", ResourceTypes.Shader => "光影包",
+                ResourceTypes.ResourcePack => "资源包", ResourceTypes.ModPack => "整合包", ResourceTypes.Mod => "Mod", _ => "资源"
+            };
+            string name = DownloadFileName(file);
+            if (type != ResourceTypes.ModPack) name = name.Replace("~", "-");
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                name is "." or ".." || Path.GetFileName(name) != name)
+                throw new IOException("下载源提供的文件名无效。");
+            var reason = TargetResourceType == ResourceTypes.Any ? ResourceDownloadReason.Dependency : ResourceDownloadReason.Standalone;
+            if (saveAs || type is not (ResourceTypes.Mod or ResourceTypes.Map or ResourceTypes.DataPack or ResourceTypes.ResourcePack or ResourceTypes.Shader)) {
+                SaveCopy(file, type, kind, name, reason);
+                return;
+            }
+
+            // Pin the instance before resolving its isolation mode or enumerating worlds.
+            var owner = DownloadTargetInstance ?? download.SelectedInstance();
+            if (owner is null) {
+                download.Hint("请先选择游戏实例，或点击右侧的另存为图标。", 0);
+                return;
+            }
+            if (type == ResourceTypes.Mod) {
+                download.InstallMod(Project, file, name, reason, owner);
+                return;
+            }
+            if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) {
+                download.Hint("该文件不是 ZIP 压缩包，请使用另存为。", 1);
+                return;
+            }
+            download.RunInNewThread(() => {
+                try {
+                    if (!owner.IsLoaded) owner.Load();
+                    string root = owner.PathIndie;
+                    if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(owner.PathVersion))
+                        throw new IOException("所选实例已不可用，请重新选择实例。");
+                    string[] worlds = type == ResourceTypes.DataPack ? download.Worlds(owner) : [];
+                    download.RunInUi(() => {
+                        try { InstallResource(file, type, kind, name, reason, owner, root, worlds); }
+                        catch (Exception error) { Logger.Error(error, "安装" + kind + "失败", LogBehavior.Toast); }
+                    });
+                } catch (Exception error) { Logger.Error(error, "准备下载" + kind + "失败", LogBehavior.Toast); }
+            }, "准备下载" + kind);
+        } catch (Exception error) { Logger.Error(error, saveAs ? "另存为资源失败" : "准备下载资源失败", LogBehavior.Toast); }
+    }
+
+    private void InstallResource(TVersion file, ResourceTypes type, string kind, string name, ResourceDownloadReason reason,
+        TInstance owner, string root, string[] worlds) {
+        string? saves = null, world = null;
+        string folder;
+        switch (type) {
+            case ResourceTypes.ResourcePack: folder = Path.Combine(root, "resourcepacks"); break;
+            case ResourceTypes.Shader: folder = Path.Combine(root, "shaderpacks"); break;
+            case ResourceTypes.Map: folder = saves = Path.Combine(root, "saves"); break;
+            case ResourceTypes.DataPack:
+                if (worlds.Length == 0) {
+                    download.Hint("当前实例没有存档，请先创建存档或使用另存为。", 0);
+                    return;
+                }
+                int? choice = worlds.Length == 1 ? 0 : download.ChooseWorld(worlds.Select(path => Path.GetFileName(path)).ToArray());
+                if (choice is not int index || (uint)index >= (uint)worlds.Length) return;
+                world = worlds[index];
+                folder = Path.Combine(world, "datapacks");
+                break;
+            default: throw new InvalidOperationException("不支持自动安装此资源。");
+        }
+        var versions = file.ExactGameVersions is { Count: > 0 } exact ? exact : file.GameVersions;
         string game = owner.Version.VanillaName;
-        return !owner.Version.Reliable || !McVersion.IsStandardFormat(game) || versions.Contains(game, StringComparer.OrdinalIgnoreCase) ||
-            confirm($"下载源未标注此文件支持目标实例的 Minecraft {game}。是否继续下载？");
+        if (owner.Version.Reliable && McVersion.IsStandardFormat(game) && versions.Any(McVersion.IsStandardFormat) &&
+            !versions.Contains(game, StringComparer.OrdinalIgnoreCase) && download.ConfirmCompatibility is { } confirm &&
+            !confirm($"下载源未标注此文件支持目标实例的 Minecraft {game}。是否继续下载？")) return;
+
+        if (!Directory.Exists(owner.PathVersion) || !PathUtils.IsSame(root, owner.PathIndie))
+            throw new IOException("实例目录已变化，请重新下载。");
+        if (world is not null && !File.Exists(Path.Combine(world, "level.dat")))
+            throw new IOException("所选存档已不存在，请重新选择。");
+        InstanceResourcePaths.EnsureWithin(root, folder, false, PathUtils.RemoveExtendedPrefix);
+        if (saves is not null) folder = download.MapDownloadFolder(saves);
+        else Directory.CreateDirectory(folder);
+        string target = Path.Combine(folder, name);
+        // There is no SaveFile overwrite prompt on this path. Preserve existing archives.
+        for (int i = 2; File.Exists(target) || Directory.Exists(target); i++) {
+            if (i > 10000) throw new IOException("找不到可用的文件名，请使用另存为。");
+            target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({i}).zip");
+        }
+        InstanceResourcePaths.EnsureWithin(root, target, false, PathUtils.RemoveExtendedPrefix);
+        StartFile(file, target, reason, kind, false, saves);
+    }
+
+    private void SaveCopy(TVersion file, ResourceTypes type, string kind, string name, ResourceDownloadReason reason) {
+        bool pack = type == ResourceTypes.ModPack;
+        var selected = type == ResourceTypes.Mod ? download.SelectedInstance() : null;
+        string extension = Path.GetExtension(file.FileName!).TrimStart('.');
+        if (pack && !extension.Equals("mrpack", StringComparison.OrdinalIgnoreCase)) extension = "zip";
+        string? target = download.SaveFile(name, pack ? null : download.CachedFolders.Get(type), extension, kind + "文件");
+        if (string.IsNullOrWhiteSpace(target)) return;
+        if (type == ResourceTypes.Mod) {
+            foreach (var instance in new[] { DownloadTargetInstance, selected, download.SelectedInstance() }.OfType<TInstance>().Distinct()) {
+                if (ResourceDownloadFolderHistory.IsModDestination(target, ChooseModDownloadFolder(instance, null)!)) {
+                    download.Hint("另存为不能选择当前实例的 mods 文件夹或其子目录。请直接点击版本行安装。", 1);
+                    return;
+                }
+            }
+        }
+        if (File.Exists(target) && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("请另选普通文件，不能覆盖文件链接。");
+        if (!pack) download.CachedFolders.Remember(type, PathUtils.RemoveLastPart(target));
+        StartFile(file, target, reason, kind, true, null);
+    }
+
+    private void StartFile(TVersion file, string target, ResourceDownloadReason reason, string kind, bool saveAs, string? saves) {
+        List<TLoader> tasks = [download.Loaders.Download("下载文件", new() { download.NetFile(file, target, reason, null, ModLoaders.None) },
+            new MinecraftDownloadLoaderSettings { ProgressWeight = 6, Block = true })];
+        if (saves is not null) tasks.Add(CreateMapInstallLoader(download, target, saves));
+        bool pack = file.ResourceType == ResourceTypes.ModPack;
+        string name = pack ? "整合包下载：" + Path.GetFileNameWithoutExtension(target) + " " :
+            kind + (saveAs ? "另存为：" : "下载：") + Path.GetFileName(target) + " ";
+        TLoader loader = download.Loaders.Combo<int>(name, tasks, new MinecraftDownloadLoaderSettings());
+        download.Loaders.OnStateChanged(loader, current => {
+            download.StateHint(current);
+            if (download.Loaders.State(current) != download.States.Finished) return;
+            if (pack) download.Explorer(target);
+            else if (!saveAs && saves is null) download.RefreshCurrentResources();
+        });
+        download.Loaders.Start(loader, 1);
+        download.Loaders.AddTaskbar<int>(loader);
+        if (!pack) download.Hint((saveAs ? "开始另存为：" : "开始下载" + kind + "：") + Path.GetFileName(target), 0);
+        download.RefreshDownload();
+        download.RibbleDownload();
     }
 
     public static TLoader CreateMapInstallLoader(ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TInstance> download, string target, string savesFolder) {

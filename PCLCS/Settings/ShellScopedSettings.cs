@@ -23,7 +23,7 @@ public static class ShellScopedSettings
         "UiPanelOpacity", "UiLauncherTheme", "UiLauncherTransparent",
         "UiBackgroundMode", "UiBackgroundColorful", "UiBackgroundOpacity", "UiBackgroundBlur", "UiBackgroundSuit",
         "UiCustomType", "UiCustomPreset", "UiCustomNet", "LaunchRecentWorlds",
-        "UiMusicVolume", "UiMusicRandom", "UiMusicAuto", "UiMusicStart", "UiMusicStop",
+        "UiMusicVolume", "UiMusicRandom", "UiMusicRepeatOne", "UiMusicAuto", "UiMusicStart", "UiMusicStop",
         "UiMusicVisualizerEnabled", "UiMusicVisualizerStyle"
     ];
 

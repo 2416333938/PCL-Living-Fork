@@ -42,8 +42,6 @@ public sealed partial class SchematicViewer3D
             return new RayShape(voxel.Faces, [], water, lava);
 
         var builder = new MeshBuilder { IsPrototype = true };
-        builder.ShapeNeighbors = (x, _, z) => Prop(voxel.Properties, x < 0 ? "west" : x > 0 ? "east" : z < 0 ? "north" : "south")
-            is "true" or "low" or "tall";
         AddDetailedBlock(builder, voxel, 0, 0, 0, null);
         var mesh = builder.ToMeshGeometry3D();
         if (mesh.Positions.Count == 0) return null;

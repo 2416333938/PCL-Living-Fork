@@ -1091,6 +1091,7 @@
       <Link>Modules/Minecraft/ModDependencyIndex.cs</Link>
     </Compile>
     <Compile Include="Modules/Minecraft/ModDownloadInstaller.cs" />
+    <Compile Include="../../../modern/Main/Modules/Minecraft/ModDownloadPreparation.cs" Link="Modules/Minecraft/ModDownloadPreparation.cs" />
     <Compile Include="../../../modern/Main/Modules/Minecraft/ModDownloadCompatibility.cs">
       <Link>Modules/Minecraft/ModDownloadCompatibility.cs</Link>
     </Compile>

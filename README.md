@@ -15,7 +15,7 @@
 [![QQ 交流群](https://img.shields.io/badge/QQ%20%E4%BA%A4%E6%B5%81%E7%BE%A4-%E7%82%B9%E5%87%BB%E5%8A%A0%E5%85%A5-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qm.qq.com/q/MX1RivlHeE)
 
 [下载最新正式版](https://github.com/DDZmumo/PCL-Living-Fork/releases/latest) ·
-[上一正式版 1.6.2](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.6.2) ·
+[上一正式版 1.7.0](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.0) ·
 [CNB 国内镜像](https://cnb.cool/ddzmumo/PCL-Living-Fork/-/releases) ·
 [历史版本](https://github.com/DDZmumo/PCL-Living-Fork/releases) ·
 [问题反馈](https://github.com/DDZmumo/PCL-Living-Fork/issues) ·
@@ -23,9 +23,9 @@
 
 </div>
 
-> **✨ 1.7.0 正式版已就位！**<br>
-> 全新**独立游戏日志窗口**（自带 CPU / GPU / 内存实时监控）、**收藏多选与批量下载**、**下载前 Mod 兼容性预检**，同步升级大型投影体素预览、多加载器依赖解析与启动速度！<br>
-> 运行环境：Windows x64 + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) · [查看 1.7.0 完整更新说明 →](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.0)
+> **✨ 1.7.1 正式版已就位！**<br>
+> 点击资源版本即可**安装到所选实例**，也可以用右侧按钮另存为。收藏批量下载优先显示当前实例，游戏日志支持**导出运行栈**，音乐播放卡片新增**单曲循环**。<br>
+> 运行环境：Windows x64 + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) · [查看 1.7.1 完整更新说明 →](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.1)
 
 ---
 

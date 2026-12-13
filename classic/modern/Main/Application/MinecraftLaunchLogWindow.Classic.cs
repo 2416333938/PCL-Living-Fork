@@ -271,10 +271,10 @@ internal sealed partial class MinecraftLaunchLogWindow
     // Game and file actions in the classic toolbar.
     private FrameworkElement BuildClassicActions()
     {
-        var folder = ClassicAction("打开文件夹", "打开本次游戏的日志文件夹", MyButton.ColorState.Normal);
-        folder.IsEnabled = false;
-        folder.Click += (_, _) => OpenLogFolder();
-        _openFolderButton = folder;
+        var export = ClassicAction(ExportLabel, ExportTip, MyButton.ColorState.Normal);
+        export.Click += (_, _) => ExportStack();
+        _exportButton = export;
+        _setExportText = text => export.Text = text;
         _copyButton = ClassicAction("复制日志", "复制全部保留的日志，包含已筛掉的内容。按 Ctrl+C 复制选中文字。", MyButton.ColorState.Normal);
         _copyButton.Click += (_, _) => CopyLines();
         MyButton launcher = ClassicAction("显示启动器", "将启动器窗口调至前台", MyButton.ColorState.Highlight);
@@ -283,7 +283,7 @@ internal sealed partial class MinecraftLaunchLogWindow
         _stopButton.Margin = new Thickness(0);
         _stopButton.Click += (_, _) => StopGame();
         return new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { folder, _copyButton, launcher, _stopButton } };
+            Children = { export, _copyButton, launcher, _stopButton } };
     }
 
     private static MyButton ClassicAction(string text, string tip, MyButton.ColorState color) => new() {

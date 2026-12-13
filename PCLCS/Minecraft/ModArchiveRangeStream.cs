@@ -70,7 +70,9 @@ public sealed class ModArchiveRangeStream : Stream {
                 using var response = Request(start, start + size - 1, Length);
                 using var input = response.Content.ReadAsStream(token);
                 page = new byte[size];
-                input.ReadExactlyAsync(page.AsMemory(), token).GetAwaiter().GetResult();
+                // ZipArchive reads synchronously. An incomplete, source-backed ValueTask
+                // cannot be synchronously awaited with GetResult directly.
+                input.ReadExactlyAsync(page.AsMemory(), token).AsTask().GetAwaiter().GetResult();
                 pages.Add(start, page);
             }
             int offset = (int)(position - start);

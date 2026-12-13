@@ -28,7 +28,7 @@ namespace PCL
         #region 声明
 
         // 下列版本信息由更新器自动修改
-        public const string ReleaseBaselineVersion = "1.7.0";
+        public const string ReleaseBaselineVersion = "1.7.1";
         public const bool ReleaseBaselineIsPrerelease = false;
 #if OFFICIAL_RELEASE
         public const string VersionBaseName = ReleaseBaselineVersion;
@@ -45,9 +45,9 @@ namespace PCL
         public const string LauncherCnbUrl = "https://cnb.cool/" + LauncherCnbRepository;
         public const string CommitHash = ""; // Commit Hash，由 GitHub Workflow 自动替换
 #if RELEASE
-        public const int VersionCode = 444; // 发布版（含预发布）
+        public const int VersionCode = 446; // 发布版（含预发布）
 #else
-        public const int VersionCode = 445; // 快照版
+        public const int VersionCode = 447; // 快照版
 #endif
         public const string VersionDisplay = BuildTypeDisplay + " " + VersionBaseName;
 #if DEBUG

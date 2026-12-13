@@ -32,7 +32,7 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
     private const int LineLimit = 6000;
     private const string WrapSetting = "LaunchLogWrap";
     private const string AutoScrollSetting = "LaunchLogAutoScroll";
-    private readonly MinecraftLaunchLog _log = new();
+    private readonly MinecraftLaunchLog _log = new(recordForExport: true);
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(160) };
     // Every line kept (bounded) and, in the list, those the filter lets through.
     private readonly List<LaunchLogLine> _all = new();
@@ -40,7 +40,10 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
     private readonly int[] _kindCounts = new int[5];
     private LaunchLogKind _shownKinds = LaunchLogKind.All, _lastGameKind = LaunchLogKind.Info;
     private readonly ListBox _output;
-    private FrameworkElement _openFolderButton = null!;
+    private const string ExportLabel = "导出运行栈";
+    private const string ExportTip = "保存本次启动和游戏输出。运行时尝试采集 JVM 线程栈，退出后保留最近一次成功采集的快照。";
+    private FrameworkElement _exportButton = null!;
+    private Action<string> _setExportText = null!;
     private readonly LaunchLogPalette _palette = new();
     private readonly FormMain _launcher;
     private readonly string _instance;
@@ -458,20 +461,33 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
         catch (Exception error) { MeloongCore.Logger.Warn(error, "从日志窗口显示启动器失败"); }
     }
 
-    private string? LogFolder()
+    private async void ExportStack()
     {
-        if (_state != LaunchLogGameState.Exited || _log.ExitedGameDirectory is not { } game) return null;
-        // A trailing separator tells the launcher to open the directory rather than select it in its parent.
-        string logs = System.IO.Path.Combine(game, "logs");
-        if (System.IO.Directory.Exists(logs)) return logs + System.IO.Path.DirectorySeparatorChar;
-        if (System.IO.Directory.Exists(game)) return System.IO.Path.TrimEndingDirectorySeparator(game) + System.IO.Path.DirectorySeparatorChar;
-        return null;
-    }
-
-    private void OpenLogFolder()
-    {
-        if (LogFolder() is { } folder) ModBase.OpenExplorer(folder);
-        else ModMain.Hint("本次游戏的日志目录已不可用。", ModMain.HintType.Red);
+        if (_closed || !_exportButton.IsEnabled) return;
+        _exportButton.IsEnabled = false;
+        try {
+            var dialog = new Microsoft.Win32.SaveFileDialog {
+                Title = ExportLabel, Filter = "ZIP 压缩包|*.zip", DefaultExt = ".zip",
+                FileName = $"PCLLF-运行栈-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+                AddExtension = true, OverwritePrompt = true
+            };
+            if (dialog.ShowDialog(this) != true || _closed) return;
+            _setExportText("正在导出…");
+            LogExportResult result = await _log.ExportStackAsync(dialog.FileName);
+            if (_closed) return;
+            Append([new LaunchLogLine(result.Message, [], 0, result.Success ? LaunchLogKind.Launcher : LaunchLogKind.Error)]);
+            _exportButton.ToolTip = result.Message + Environment.NewLine + ExportTip;
+            _setExportText(result.Success ? "导出成功" : "导出失败");
+            await Task.Delay(1800);
+        } catch (Exception error) {
+            MeloongCore.Logger.Warn(error, "导出游戏运行栈失败");
+            if (!_closed) ModMain.Hint("无法导出运行栈，请检查保存位置。", ModMain.HintType.Red);
+        } finally {
+            if (!_closed) {
+                _setExportText(ExportLabel);
+                _exportButton.IsEnabled = true;
+            }
+        }
     }
 
     /// <summary>The first press arms the button for a few seconds; the second ends the game.</summary>
@@ -519,8 +535,6 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
             GameProcessState.Exited => LaunchLogGameState.Exited,
             _ => _log.IsLaunchFinished ? LaunchLogGameState.NotStarted : LaunchLogGameState.Starting
         };
-        // The final process sample can arrive before the watcher finishes draining its pipes.
-        _openFolderButton.IsEnabled = state == LaunchLogGameState.Exited && _log.ExitedGameDirectory is not null;
         // An empty relay process group may still be replaced until the watcher has finished.
         if (state is LaunchLogGameState.Exited or LaunchLogGameState.NotStarted && _log.IsComplete) {
             _monitor?.Dispose();

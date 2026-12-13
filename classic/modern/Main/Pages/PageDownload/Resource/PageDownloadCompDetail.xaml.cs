@@ -29,7 +29,6 @@ using Microsoft.VisualBasic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using PCLCS;
-using DetailCore = global::PCLCS.ResourceDetailPageController<global::PCL.ResourceProject, global::PCL.ResourceVersion, global::PCL.MyCard, global::PCL.MyResourceItem, global::PCL.ModMinecraft.McInstance, global::PCL.ModMinecraft.McInstance.McInstanceState, global::PCL.ModMinecraft.McInstanceCardType, global::PCL.ModLoader.LoaderBase, global::PCL.ModNet.NetFile, global::PCL.ModAnimation.AniData>;
 using ThrottleDebounce;
 
 namespace PCL
@@ -57,7 +56,6 @@ namespace PCL
             finally{if(ReferenceEquals(descriptionCancellation,cancellation)){BtnIntroTranslate.IsEnabled=true;descriptionCancellation=null;}cancellation.Dispose();}
         }
         public static readonly ResourceDownloadFolderHistory CachedFolder = ResourceDownloadFolderHistory.LauncherWide;
-        internal static string ChooseModDownloadFolder(ModMinecraft.McInstance Target, ModMinecraft.McInstance Selected, string Cached, Func<ModMinecraft.McInstance,bool> Suitable) => DetailCore.ChooseModDownloadFolder(Target,Selected,Cached,Suitable);
         private ModMinecraft.McInstance DownloadTargetInstance { get => Service.DownloadTargetInstance; set => Service.DownloadTargetInstance = value; }
         private static readonly global::PCL.PageDownloadResourceDetail.ResourceDetailLoaders NativeLoaders = new global::PCL.PageDownloadResourceDetail.ResourceDetailLoaders();
         private global::PCL.ModLoader.LoaderTask<global::System.Int32, global::System.Collections.Generic.List<global::PCL.ResourceVersion>> ResourceFileLoader;
@@ -77,7 +75,7 @@ namespace PCL
             __LfAttachOwnHandles();
             ResourceFileLoader = new global::PCL.ModLoader.LoaderTask<global::System.Int32, global::System.Collections.Generic.List<global::PCL.ResourceVersion>>("Resource File", Task => this.Service.LoadFiles(() => Task.IsCanceled, Value => Task.Output = Value));
             this.InitializeComponent();
-            var notes = new MyButton { Text = "资源备注", Height = 35, Padding = BtnIntroCopy.Padding, Margin = BtnIntroCopy.Margin };
+            var notes = new MyButton { Text = "资源备注", Height = 35, Padding = BtnIntroCopy.Padding, Margin = new Thickness(0, 0, 0, 8) };
             notes.Click += (_, _) => {
                 var project = GlassProject;
                 if (!ResourceNotes.CanNote(project)) return;
@@ -149,9 +147,9 @@ namespace PCL
                 CachedFolders = CachedFolder,
                 MinecraftFolder = new Func<global::System.String>(() => global::PCL.ModMinecraft.McFolderSelected),
                 SelectedInstance = new Func<global::PCL.ModMinecraft.McInstance>(() => global::PCL.ModMinecraft.McInstanceSelected),
-                Instances = new Func<global::System.Collections.Generic.IEnumerable<global::PCL.ModMinecraft.McInstance>>(() => global::PCL.ModMinecraft.McInstanceList.Values.SelectMany(List => List)),
-                InstanceListFinished = new Func<global::System.Boolean>(() => (global::PCL.ModMinecraft.McInstanceListLoader.State == global::PCL.ModBase.LoadState.Finished)),
-                LoadInstanceList = new Action(() => global::PCL.ModLoader.LoaderFolderRun(global::PCL.ModMinecraft.McInstanceListLoader, global::PCL.ModMinecraft.McFolderSelected, global::PCL.ModLoader.LoaderFolderRunType.ForceRun, MaxDepth: 1, ExtraPath: @"versions\", WaitForExit: true)),
+                Worlds = FavoriteModBatch.Worlds,
+                ChooseWorld = names => ModMain.MyMsgBoxSelect(names.Select(name => (IMyRadio)new MyRadioBox { Text = name }),
+                    "选择安装数据包的存档", "安装", "取消"),
                 RefreshDownload = new Action(() => global::PCL.ModMain.FrmMain.BtnExtraDownload.ShowRefresh()),
                 RibbleDownload = new Action(() => global::PCL.ModMain.FrmMain.BtnExtraDownload.Ribble()),
                 TaskManager = new Action(() => global::PCL.ModMain.FrmMain.PageChange((global::PCL.FormMain.PageStackData)global::PCL.FormMain.PageType.TaskManager)),

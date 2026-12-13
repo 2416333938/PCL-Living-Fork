@@ -15,8 +15,15 @@ using PCLCS;
 namespace PCL;
 
 internal enum ModDependencyDownloadChoice { Cancel, PrimaryOnly, WithDependencies }
-internal sealed class ModDownloadDependencyView : StackPanel {
+internal class ModDownloadDependencyView : StackPanel {
     internal double PreferredWidth => 590;
+
+    protected static FrameworkElement CreateCheckLoader() {
+        var loader = new MyLoading { ShowProgress = false, AutoRun = false,
+            State = new MyLoadingStateSimulator { LoadingState = MyLoading.MyLoadingState.Run } };
+        loader.LabText.Visibility = Visibility.Collapsed;
+        return loader;
+    }
 }
 
 internal static class ModDownloadDependencies {

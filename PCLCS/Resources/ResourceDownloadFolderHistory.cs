@@ -19,6 +19,16 @@ public sealed class ResourceDownloadFolderHistory {
         lock (gate) folders[type] = folder;
     }
 
+    // Save As must not bypass installation checks via a subdirectory or a junction.
+    public static bool IsModDestination(string target, string mods) {
+        string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
+        static bool Within(string path, string root) =>
+            PathUtils.IsSame(path, root) || path.StartsWith(Path.TrimEndingDirectorySeparator(root) +
+                Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return Within(folder, Path.GetFullPath(mods)) ||
+            Within(MmcCanonicalPaths.ForTrustedRoot(folder), MmcCanonicalPaths.ForTrustedRoot(mods));
+    }
+
     public void InstanceSelected(string path) {
         lock (gate) {
             // Both shells can construct a different model for the same instance.

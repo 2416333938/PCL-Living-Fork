@@ -34,10 +34,8 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
     private bool firstInit = true;
     public ResourceDetailPageController(ResourceDetailPageHost<TProject, TVersion, TCard, TResourceItem> host, ResourceDetailDownloadHost<TLoader, TNetFile, TVersion, TInstance> download, DownloadPageAnimationHost<TAnimation> animation) { this.host = host; this.download = download; this.animation = animation; }
     private static bool Same(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.Ordinal);
-    public static string? ChooseModDownloadFolder(TInstance? target, TInstance? selected, string? cached, Func<TInstance,bool> suitable) {
-        foreach (TInstance? instance in new[] { target, selected }) if (instance is not null && suitable(instance)) return System.IO.Path.Combine(instance.PathIndie,"mods") + System.IO.Path.DirectorySeparatorChar;
-        return string.IsNullOrWhiteSpace(cached) ? null : cached;
-    }
+    public static string? ChooseModDownloadFolder(TInstance? target, TInstance? selected) =>
+        (target ?? selected) is { } owner ? System.IO.Path.Combine(owner.PathIndie, "mods") : null;
     public void LoadPageArguments() {
         Project = (TProject)host.Argument(0)!; TargetVersion = Conversions.ToString(host.Argument(2)); TargetLoaders = (ModLoaders)Conversions.ToInteger(host.Argument(3));
         if (TargetLoaders != ModLoaders.None && TargetLoaders.Flags().Count() != 1) TargetLoaders = TargetLoaders.Flags().First();
@@ -162,7 +160,8 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
         }
         foreach (TVersion version in versions) {
             if (TargetResourceType == ResourceTypes.ModPack) stack.Children.Add(host.VersionRow(version, InstallClick, SaveClick, duplicates));
-            else stack.Children.Add(host.VersionRow(version, (row, args) => SaveClick(row, args), null, duplicates));
+            else stack.Children.Add(host.VersionRow(version, (_, _) => DownloadResource(version, false),
+                (_, _) => DownloadResource(version, true), duplicates));
         }
         stack.Children.Add(new FrameworkElement { Height = 18 }); stack.Tag = null;
     }

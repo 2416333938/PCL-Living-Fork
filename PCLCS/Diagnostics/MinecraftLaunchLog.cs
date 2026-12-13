@@ -7,9 +7,26 @@ using System.Text;
 
 namespace PCLCS;
 
-/// <summary>One bounded, in-memory stream per launch. The watcher never waits for a window to render.</summary>
+/// <summary>One bounded display queue per launch, independent from its optional archive writer.</summary>
 public sealed class MinecraftLaunchLog
 {
+    private readonly LaunchStackRecording? recording;
+    private Guid? runId;
+    internal Guid? RunId {
+        get { lock (pending) return runId; }
+        set { lock (pending) runId = value; }
+    }
+
+    public MinecraftLaunchLog() { }
+    public MinecraftLaunchLog(bool recordForExport)
+    {
+        if (recordForExport) recording = new LaunchStackRecording();
+    }
+
+    public Task<LogExportResult> ExportStackAsync(string destination, CancellationToken cancellation = default) =>
+        recording?.ExportAsync(this, destination, cancellation)
+        ?? Task.FromResult(new LogExportResult(false, "本次启动未开启日志记录。", null));
+
     private readonly Queue<string> pending = new();
     private int characters, skipped;
     private bool closed, launchFinished, watching;
@@ -84,7 +101,9 @@ public sealed class MinecraftLaunchLog
     public void Write(string line)
     {
         lock (pending) {
-            if (closed || string.IsNullOrEmpty(line)) return;
+            if (closed || line is null) return;
+            recording?.Append(line);
+            if (line.Length == 0) return;
             if (line.Length > 8192) line = line[..8192] + "…";
             while (pending.Count >= 1500 || characters + line.Length > 256 * 1024) {
                 characters -= pending.Dequeue().Length;
@@ -151,5 +170,6 @@ public sealed class MinecraftLaunchLog
             gameProcessIds = null;
             stopGame = null;
         }
+        recording?.Close();
     }
 }
