@@ -1,56 +1,120 @@
-name: 性能与卡顿反馈
-description: 反馈启动慢、下载时滚动失灵、窗口掉帧或内存、CPU、GPU 占用异常。
+name: ⚡ 卡顿、掉帧与磨砂/占用反馈
+description: 启动慢、列表滚动发粘、磨砂/壁纸异常、大型投影掉帧或 CPU / GPU / 内存占用飘高？来这里定位瓶颈。
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        这类问题和 Windows 版本、显卡驱动、壁纸/磨砂配置关系很大，麻烦尽量把现场环境写细一点 ( •̀ ω •́ )✧
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 反馈前的小核对
+      options:
+        - label: 我已先在 [本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues?q=is%3Aissue) 搜过，确认没有重复的性能反馈。
+          required: true
+        - label: 我其实没看上面写了啥，直接一路全勾准备交卷了（勾中这条代表同意本 Issue 被秒关）。
+          required: false
+        - label: 我确认正在使用当前更新通道的**最新版 PCLLF**（「设置 → 更新」检查或前往 [Releases](https://github.com/DDZmumo/PCL-Living-Fork/releases)）。
+          required: true
+        - label: 我确认所填占用数据、截图或录屏为本人实测结果，未直接提交未经核实的 AI 猜测内容。
+          required: true
+
   - type: input
     id: version
     attributes:
       label: PCLLF 版本
-      description: 开发版可填写右下角的基线版本和构建时间。
+      description: 开发版请填右下角的基线版本和构建时间。
       placeholder: 例如 1.7.1
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: Windows 版本与多屏情况
+      description: Win11 原生合成与 Win10 DWM 模糊路径不同，请注明具体版本及是否多屏 / 高刷 / 虚拟桌面。
+      placeholder: 例如 Windows 11 24H2 (26100)，双屏 144Hz + 60Hz
     validations:
       required: true
 
   - type: dropdown
     id: interface-style
     attributes:
-      label: 出现问题的界面
+      label: 出现问题的界面形态
+      default: 0
       options:
+        - 暂不确定
         - 现代工作台（新界面）
         - 经典界面（旧界面）
-        - 切换界面时
+        - 双界面切换过程中
         - 两种界面都能复现
-        - 启动器打不开或暂不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: wallpaper-mode
+    attributes:
+      label: 背景与壁纸模式（单选）
+      default: 0
+      options:
+        - 暂不确定 / 默认设置
+        - 未设壁纸（系统桌面磨砂 / DWM 模糊）
+        - 静态图片壁纸
+        - 视频动态壁纸
+        - 经典界面内置 / 自定义背景
     validations:
       required: true
 
   - type: dropdown
     id: scenario
     attributes:
-      label: 出现问题的场景
+      label: 触发场景与独立特效状态（可多选）
       multiple: true
       options:
-        - 启动器启动或空闲
-        - 下载或安装游戏、Java、模组及整合包
-        - 启动 Minecraft
-        - 滚动列表、切页或调整窗口
-        - 使用壁纸、动态壁纸或磨砂效果
-        - 其他或暂不确定
+        - 启动器冷启动或静置空闲
+        - 切页、滚动长列表、开关弹窗或缩放窗口
+        - 切换虚拟桌面、最小化恢复或拔插显示器
+        - 下载 / 批量安装 Mod、整合包或 Java
+        - 大型投影 / 原理图 3D 预览
+        - 启动游戏或独立游戏日志窗口实时刷屏
+        - （特效）开启了背景音乐音频可视化波形
+        - （特效）已开启「性能模式」
+        - 其他场景
     validations:
       required: true
 
   - type: textarea
     id: symptoms
     attributes:
-      label: 问题经过与恢复情况
-      description: 写出触发操作、卡顿或占用异常持续多久，以及任务结束或重开启动器后是否恢复。
-      placeholder: 例如开始下载整合包后滚轮和滚动条都失灵，取消下载约 5 秒后恢复。
+      label: 现象经过与恢复情况
+      description: 写出触发动作、卡顿/占用异常持续时长、开启「性能模式」后是否缓解，以及任务结束或重启后能否恢复。
+      placeholder: 例如：批量下载整合包时滚轮发粘、CPU 飙到 45%，下载结束后约 5 秒恢复正常。
     validations:
       required: true
 
   - type: textarea
     id: evidence
     attributes:
-      label: 电脑配置与附件（选填）
-      description: |
-        可填写 Windows 版本和硬件配置，或附任务管理器中空闲、触发后及恢复时的占用截图、录屏或当次日志。上传前请遮盖私人信息。
+      label: 硬件配置、日志与现场证据（必填）
+      description: 填写 CPU/显卡/内存，并附任务管理器截图/录屏与当次 `PCL/LF_log*.txt`（或「导出运行栈」ZIP）；上传原始日志前请遮盖账号令牌、凭据等隐私。
+      placeholder: |
+        CPU / GPU / 内存：
+        AI 辅助核实说明（如使用了 AI 请简述）：
+        （点一下这里，可直接拖入任务管理器截图、录屏或日志）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      default: 0
+      options:
+        - 未说明 / 请按实际情况选择
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于分析数据或起草内容，且已由本人逐项核实
+    validations:
+      required: true

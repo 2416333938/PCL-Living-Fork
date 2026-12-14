@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 项目说明
+  - name: 💬 QQ 交流群 · 使用求助 / 装包排查 / 晒桌面
+    url: https://qm.qq.com/q/MX1RivlHeE
+    about: 日常疑问、整合包翻车急救或想找同好聊聊？直接进群，比开 Issue 响应快得多 (｡•̀ᴗ-)✧
+  - name: 🎨 社区自定义主页预设反馈
+    url: https://github.com/Meloong-Git/PCL/discussions/categories/%E8%87%AA%E5%AE%9A%E4%B9%89%E4%B8%BB%E9%A1%B5
+    about: 反馈或投稿「设置 → 个性化 → 主页预设」中社区作者制作的主页内容。
+  - name: 📖 PCL Living Fork 项目主页
     url: https://github.com/DDZmumo/PCL-Living-Fork#readme
-    about: 查看 PCL Living Fork 的使用说明、来源和反馈入口。
+    about: 查看核心亮点、双形态界面预览、运行环境要求与开源许可说明。

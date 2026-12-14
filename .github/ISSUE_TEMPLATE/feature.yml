@@ -1,29 +1,89 @@
-name: 功能与优化建议
-description: 提议新增功能或改进启动、下载、实例管理及界面体验。
+name: ✨ 许愿池 · 功能与优化建议
+description: 有让人眼前一亮的新点子，或某个细节用着还差一口气？丢进许愿池聊聊吧 (｡•̀ᴗ-)✧
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        好点子永远欢迎！为了让每一条建议都能被认真评估，发帖前先过一遍下面几个小约定~
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 许愿前的小约定
+      options:
+        - label: 我已先在 [本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues?q=is%3Aissue) 搜过，确认还没人许过一样的愿。
+          required: true
+        - label: 我其实没看上面写了啥，直接一路全勾准备交卷了（勾中这条代表同意本 Issue 被秒关）。
+          required: false
+        - label: 我确认这一条 Issue 只聊**一个具体功能或优化**，不把七八个毫不相干的大需求打包塞在一起。
+          required: true
+        - label: 我确认这份建议切合实际、经过本人思考与核实，不是直接把 AI 编的空想方案原文照搬过来。
+          required: true
+        - label: 我知道 PCLLF 由开发者用爱发电业余维护，不对功能排期和实现时间作保证，愿意耐心等待；催更或质问可能会让这个愿望直接被关掉哦 (´-ω-｀)。
+          required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 建议类型
+      default: 0
+      options:
+        - 其他 / 暂不确定
+        - 现有体验 / 交互细节打磨
+        - 全新功能灵感
+        - 现代工作台视觉、动效与个性化
+        - Mod / 整合包 / 收藏 / 投影等效率工具
+        - 经典界面兼容或双壳同步
+    validations:
+      required: true
+
   - type: textarea
     id: problem
     attributes:
-      label: 使用场景
-      description: 你在做什么？现有操作哪里不方便？
+      label: 你遇到了什么不便（使用场景）
+      description: 讲讲你平时是怎么玩的、现有流程哪一步让你觉得别扭或麻烦——场景越具体，越容易被采纳！
+      placeholder: 例如：每次从收藏里装完一组 Mod 后，我还得手动……如果能一步……就顺手多了。
     validations:
       required: true
 
   - type: textarea
     id: suggestion
     attributes:
-      label: 希望实现的行为
-      description: 说明希望增加或调整什么。可以在这里附示意图、相关 Issue 或参考链接。
+      label: 你希望它变成什么样
+      description: 描述你理想中的交互或效果；有草图、参考截图或其他软件的优秀案例可以直接拖进来。
     validations:
       required: true
 
   - type: dropdown
     id: interface-style
     attributes:
-      label: 建议适用的界面（选填）
+      label: 期望生效的界面（选填）
+      default: 0
       options:
+        - 无偏好 / 交给维护者判断
         - 现代工作台（新界面）
         - 经典界面（旧界面）
-        - 两种界面
-        - 与界面无关或暂不确定
+        - 两种界面同步支持
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      default: 0
+      options:
+        - 未说明 / 请按实际情况选择
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于梳理方案或起草内容，且已由本人逐项核实
+    validations:
+      required: true
+
+  - type: textarea
+    id: remarks
+    attributes:
+      label: AI 核实说明与其他补充（选填）
+      description: 如使用了 AI 整理方案，请在此注明工具、用途及本人核实方式；未使用可留空。
+      placeholder: |
+        工具与模型（若使用 AI）：
+        其他补充：
