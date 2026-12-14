@@ -18,7 +18,7 @@
 [上一正式版 1.7.0](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.0) ·
 [CNB 国内镜像](https://cnb.cool/ddzmumo/PCL-Living-Fork/-/releases) ·
 [历史版本](https://github.com/DDZmumo/PCL-Living-Fork/releases) ·
-[问题反馈](https://github.com/DDZmumo/PCL-Living-Fork/issues) ·
+[问题反馈](https://github.com/DDZmumo/PCL-Living-Fork/issues/new/choose) ·
 [加入 QQ 群](https://qm.qq.com/q/MX1RivlHeE)
 
 </div>
@@ -26,6 +26,33 @@
 > **✨ 1.7.1 正式版已就位！**<br>
 > 点击资源版本即可**安装到所选实例**，也可以用右侧按钮另存为。收藏批量下载优先显示当前实例，游戏日志支持**导出运行栈**，音乐播放卡片新增**单曲循环**。<br>
 > 运行环境：Windows x64 + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) · [查看 1.7.1 完整更新说明 →](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.1)
+
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-workbench-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-workbench-light.webp">
+  <img src="docs/assets/preview-workbench-dark.webp" alt="PCL Living Fork 现代工作台主界面预览" width="100%">
+</picture>
+
+<sub>现代工作台主界面（随 GitHub 深浅色主题自动切换昼夜外观）</sub>
+
+<details>
+<summary>点击展开更多界面预览 · 昼夜主界面与个性化设置</summary>
+<br />
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/assets/preview-workbench-dark.webp" alt="现代工作台主界面（深色）" width="100%"><br /><sub>现代工作台 · 深色夜间外观</sub></td>
+    <td align="center" width="50%"><img src="docs/assets/preview-workbench-light.webp" alt="现代工作台主界面（浅色）" width="100%"><br /><sub>现代工作台 · 浅色白天外观</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/assets/preview-personalization-dark.webp" alt="个性化与双界面切换（深色）" width="100%"><br /><sub>个性化与双界面热切换 · 深色</sub></td>
+    <td align="center" width="50%"><img src="docs/assets/preview-personalization-light.webp" alt="个性化与双界面切换（浅色）" width="100%"><br /><sub>个性化与双界面热切换 · 浅色</sub></td>
+  </tr>
+</table>
+</details>
+
+</div>
 
 ---
 
@@ -35,8 +62,9 @@
 
 **老玩家习惯的目录兼容、丝滑动效都在；而现代磨砂工作台、防冲突装包、三方差异更新、环境还原点、存档备份与内置联机，也一次给你配齐** ( •̀ ω •́ )✧
 
-> **入坑前的小提醒**
-> - **独立分支，各自维护**：PCLLF 与 **官方 PCL**、**PCL-CE** 互不隶属，架构与版本号均不同。遇 Bug 或许愿新功能请直接来 [本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues) 或 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE)，**千万别跑到官方 PCL 或 PCL-CE 仓库串门反馈哦** (´-ω-｀)
+> **入坑前的小提醒与反馈规范**
+> - **独立分支，各自维护**：PCLLF 与 **官方 PCL**、**PCL-CE** 互不隶属，架构与版本号均不同。遇 Bug 或许愿新功能请使用 [本仓库 Issue 模板](https://github.com/DDZmumo/PCL-Living-Fork/issues/new/choose) 提交，日常提问欢迎先来 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE)，**千万别跑到官方 PCL 或 PCL-CE 仓库串门反馈哦** (´-ω-｀)
+> - **反馈前的小核对**：请先更新到最新版并[搜索已有 Issue](https://github.com/DDZmumo/PCL-Living-Fork/issues?q=is%3Aissue)；报 Bug / 卡顿 / 崩溃时请按模板附上当次 `PCL/LF_log*.txt`、错误报告 ZIP 或日志窗口的 **「导出运行栈」ZIP**（上传前记得打码隐私），并如实注明是否借助 AI 整理；**Minecraft 自己崩溃请先用 HMCL 或官方启动器交叉排除**后再来报修。
 > - **开箱即用**：Minecraft API 与 CurseForge 第三方 API 均已获批，正式发行版内置自有 Client ID 与正式 API Key（实际可用性以对应平台政策为准）。
 
 ## 核心亮点

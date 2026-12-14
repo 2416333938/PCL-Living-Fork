@@ -1,58 +1,137 @@
-name: 问题反馈
-description: 反馈启动、登录、下载、实例管理、界面或自定义主页中的错误。
+name: 🐛 启动器 Bug 反馈
+description: 启动器本身报错、功能失灵或界面异常？来这里报修（游戏本体崩溃请选隔壁「游戏崩溃排查」）。
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        可以先[搜索已有反馈](https://github.com/DDZmumo/PCL-Living-Fork/issues?q=is%3Aissue)。卡顿、滚动失灵或占用异常请选择「性能与卡顿反馈」。
+        欢迎来捉虫！为了帮维护者更快定位现场，提交前先瞄一眼分流：
+        - 遇到**卡顿、掉帧、滚动失灵或磨砂/占用异常** → 请走「⚡ 卡顿、掉帧与磨砂/占用反馈」
+        - 遇到**进不去游戏 / Minecraft 自己崩溃** → 请走「💥 游戏启动失败 / 崩溃排查」
+        - 日常使用疑问或装包求助 → 先来 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE) 问一声更快哦 (｡•̀ᴗ-)✧
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 报修前的小核对
+      description: 麻烦逐条看完再勾，帮你省时间也帮维护者省头发~
+      options:
+        - label: 我已先在 [本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues?q=is%3Aissue) 搜过一圈，确认还没人提过同一个 Bug。
+          required: true
+        - label: 我其实没看上面写了啥，直接一路全勾准备交卷了（勾中这条代表同意本 Issue 被秒关）。
+          required: false
+        - label: 我确认自己用的是当前更新通道的**最新版 PCLLF**（可在「设置 → 更新」检查，或去 [Releases](https://github.com/DDZmumo/PCL-Living-Fork/releases) 获取），且确认这不是官方 PCL 或 PCL-CE 的问题。
+          required: true
+        - label: 我会尽量说清操作经过，并附上真实日志或截图，不只留一句“用不了了”。
+          required: true
+        - label: 我确认问题经本人亲测复现，内容、日志与截图均真实有效，未直接粘贴未经核实的 AI 猜测内容。
+          required: true
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      description: 用 AI 润色或梳理日志没问题，只要如实说明并亲自核实过每一项事实就好。
+      options:
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于分析日志或起草内容，且已由本人逐项核实
+    validations:
+      required: true
+
+  - type: textarea
+    id: ai-details
+    attributes:
+      label: AI 辅助与核实说明（用过 AI 再填，没用留空即可）
+      placeholder: |
+        使用的工具 / 模型：
+        用来做了什么：
+        我自己怎么核实的：
 
   - type: input
     id: version
     attributes:
       label: PCLLF 版本
-      description: 开发版可填写右下角的基线版本和构建时间。启动器打不开时，可填写下载的文件名。
-      placeholder: 例如 1.7.1
+      description: 正式版 / 预发布版填版本号；开发版填右下角基线版本与构建时间；打不开时填下载的文件名。
+      placeholder: 例如 1.7.1 / 1.7.1-pre-1
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: Windows 版本
+      description: 按 Win+R 输入 `winver` 即可查看（对排查桌面合成、文件锁和兼容问题很有帮助）。
+      placeholder: 例如 Windows 11 24H2 (26100) / Windows 10 22H2 / LTSC 21H2
     validations:
       required: true
 
   - type: dropdown
     id: interface-style
     attributes:
-      label: 出现问题的界面
+      label: 出错时的界面形态
       options:
         - 现代工作台（新界面）
         - 经典界面（旧界面）
-        - 切换界面时
-        - 两种界面都能复现
-        - 启动器打不开或暂不确定
+        - 在双界面切换瞬间
+        - 两种界面都能稳定复现
+        - 启动器根本打不开 / 暂不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及的功能模块（可多选）
+      multiple: true
+      options:
+        - 现代工作台 / 经典界面与视觉动效
+        - 账号登录（微软 / 外置 Yggdrasil / 离线）与皮肤库
+        - 资源下载、一键安装与全局收藏
+        - 模组依赖图谱、兼容性预检与自动补前置
+        - 整合包安装、三方更新与 MultiMC / Prism 实例
+        - 环境还原点、存档自动备份与测试副本
+        - 投影 3D 预览（Litematica / Sponge / 原版结构）
+        - 陶瓦联机（Terracotta）与组件更新
+        - Java 管理、背景音乐 / 音频可视化与个性化
+        - 独立游戏日志窗口 / 启动器更新 / 其他
     validations:
       required: true
 
   - type: textarea
     id: description
     attributes:
-      label: 问题描述
-      description: 写明在哪个页面或操作中出错、实际表现和预期结果。有报错时可贴原文。
+      label: 发生了什么
+      description: 写明你在哪个页面做什么操作、实际发生了什么、原本期望是什么；有报错弹窗请直接贴原文。
     validations:
       required: true
 
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤与频率
-      description: 按顺序写出操作，并说明是每次、偶尔还是只遇到一次。
+      label: 复现步骤与概率
+      description: 按操作顺序写下来，并在末尾注明是「必现 / 偶现 / 只撞见一次」。
       placeholder: |
         1. 打开……
         2. 点击……
-        3. 出现……（每次 / 偶尔 / 只遇到一次）
+        3. 结果出现……（必现 / 偶现 / 只遇到一次）
     validations:
       required: true
 
   - type: textarea
-    id: details
+    id: logs
     attributes:
-      label: 相关环境与附件（选填）
+      label: 日志与现场截图（必填）
       description: |
-        可按问题填写 Windows 版本、Minecraft 与加载器版本、Java 版本、整合包来源或主页预设名称。
-        可拖入截图、问题当次的 `PCL/LF_log*.txt` 或「导出错误报告」生成的 ZIP。上传前请遮盖私人信息。
+        请把出错当次的 `PCL/LF_log*.txt`（**如果已经重启过启动器，请按修改时间找对应的旧日志 `LF_log1.txt`~`LF_log5.txt`**）或「导出错误报告」ZIP 拖进下方文本框，顺手附截图更好。
+        - 日志里常常藏着界面看不见的线索，**缺关键日志的 Issue 可能会被直接关闭**。
+        - 上传前请检查并打码账号令牌、私服地址等个人信息。
+      placeholder: 点一下这里，把日志文件 / ZIP / 截图直接拖进来就好~
+    validations:
+      required: true
+
+  - type: textarea
+    id: remarks
+    attributes:
+      label: 补充线索（选填）
+      description: 如涉及特定游戏版本、加载器、整合包来源或自定义主页预设，可以顺手补在这里。
