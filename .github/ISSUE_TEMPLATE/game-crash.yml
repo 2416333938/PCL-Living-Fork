@@ -1,13 +1,14 @@
 name: 💥 游戏启动失败 / 崩溃排查
-description: 点下启动没反应、游戏闪退或整合包报错？先交叉排除 Mod 问题，再带着运行栈来这里排查。
+description: 点下启动没反应、游戏闪退或整合包报错？先排查 Mod 与环境，再带着诊断包来这里定位。
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        很多时候游戏崩溃是 Mod 冲突、少前置、Java 版本不对或整合包自身的问题，不一定怪启动器 (´-ω-｀)
-        - 建议先看一眼 PCLLF 自带的 **模组依赖检查 / 崩溃环境对照**；
-        - 提交前请用 **HMCL 或官方启动器** 试着启动同一个实例：如果别的启动器也一起崩，说明是游戏环境问题，来 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE) 一起找原因会比提 Issue 更快！
+        很多游戏崩溃由 Mod 冲突、少前置、Java 版本不对或整合包自身问题引起，不一定怪启动器 (´-ω-｀)
+        - 建议先看 PCLLF 自带的 **模组依赖检查 / 崩溃环境对照**，并尽量用 **HMCL 或官方启动器** 交叉测试同实例（若其他启动器也崩，请优先去 Mod / 整合包处反馈或来 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE) 排查）。
+        - **诊断包说明**：优先点击崩溃弹窗 **「导出错误报告」**，或独立游戏日志窗口 **「导出运行栈」**（尽可能附带本次输出、可用时的游戏日志、崩溃报告与运行中采集的 JVM 线程栈；日志过长时输出可能截断，建议在重开同实例前导出）。
+        - **隐私提醒**：导出诊断包会优先做基础整理，若改传原始 `PCL/LF_log*.txt` 或 `logs/latest.log`，上传前请务必自行检查并遮盖 **账号令牌、认证凭据、私服地址与聊天记录**！
 
   - type: checkboxes
     id: checklist
@@ -15,39 +16,18 @@ body:
       label: 排查前的小核对
       description: 逐项确认，避免把 Mod 冲突误判成启动器 Bug~
       options:
-        - label: "**我已用 [HMCL](https://hmcl.huangyuhui.net/download) 或官方启动器测过同一个实例，且能正常进入游戏**（如果别的启动器也崩，通常不是 PCLLF 的锅，请**不要**在此提交）。"
-          required: true
         - label: 我已先在 [本仓库 Issues](https://github.com/DDZmumo/PCL-Living-Fork/issues?q=is%3Aissue) 搜过，确认没有重复反馈。
           required: true
         - label: 我其实没看上面写了啥，直接一路全勾准备交卷了（勾中这条代表同意本 Issue 被秒关）。
           required: false
         - label: 我确认正在使用当前更新通道的**最新版 PCLLF**（「设置 → 更新」检查或前往 [Releases](https://github.com/DDZmumo/PCL-Living-Fork/releases)），旧版问题可能被直接关闭。
           required: true
-        - label: 我确认会附上完整的错误报告 ZIP、游戏日志「导出运行栈」ZIP 或对应日志文件。
+        - label: 我确认会附上可用的错误报告 ZIP、「导出运行栈」ZIP 或已脱敏的日志文件。
           required: true
         - label: 我确认已亲自复现并核实内容，未直接提交未经核实的 AI 生成诊断。
           required: true
-
-  - type: dropdown
-    id: ai-usage
-    attributes:
-      label: 是否借助了 AI 整理本 Issue
-      description: 用 AI 帮看崩溃日志没问题，如实说明并亲自核实过关键事实就好。
-      options:
-        - 未使用
-        - 仅用于翻译或润色文字
-        - 用于分析日志或起草内容，且已由本人逐项核实
-    validations:
-      required: true
-
-  - type: textarea
-    id: ai-details
-    attributes:
-      label: AI 辅助与核实说明（用过 AI 再填，没用留空即可）
-      placeholder: |
-        使用的工具 / 模型：
-        用来做了什么：
-        我自己怎么核实的：
+        - label: "（选填）我已用 [HMCL](https://hmcl.huangyuhui.net/download) 或官方启动器测过同一实例且可正常启动；若因环境限制无法交叉测试，我会在下方说明原因。"
+          required: false
 
   - type: input
     id: version
@@ -69,7 +49,9 @@ body:
     id: instance-context
     attributes:
       label: 实例来源与界面形态
+      default: 0
       options:
+        - 暂不确定 / 其他情况
         - 普通实例 · 现代工作台
         - 普通实例 · 经典界面
         - MultiMC / Prism 导入实例
@@ -81,8 +63,8 @@ body:
   - type: textarea
     id: description
     attributes:
-      label: 实例环境与崩溃表现
-      description: 写明 Minecraft 版本、加载器（Fabric / Forge / NeoForge 等）、Java 版本、整合包名称，以及在哪个阶段报错或闪退。
+      label: 实例环境、崩溃表现与交叉测试说明
+      description: 写明游戏/加载器/Java 版本、整合包名称及报错阶段；若无法用其他启动器交叉测试请简述原因。
     validations:
       required: true
 
@@ -90,12 +72,8 @@ body:
     id: crash-report
     attributes:
       label: 诊断包 / 运行栈与日志附件（必填）
-      description: |
-        优先拖入以下任意一个打包好的诊断文件：
-        1. 独立游戏日志窗口点击 **「导出运行栈」** 生成的 ZIP（含完整输出、游戏日志、崩溃报告与 JVM 线程栈，建议在下次重开同实例前导出）；
-        2. 崩溃弹窗中点击 **「导出错误报告」** 生成的 ZIP。
-        若都拿不到，请上传当次的 `PCL/LF_log*.txt` 与游戏目录 `logs/latest.log`。**缺诊断包或日志的 Issue 可能会被直接关闭**；分享前记得检查并遮盖聊天记录、服务器地址等隐私。
-      placeholder: 点一下这里，把运行栈 ZIP / 错误报告 ZIP / 日志文件直接拖进来~
+      description: 优先拖入「导出错误报告」或「导出运行栈」ZIP；改传原始日志前务必自行遮盖账号令牌、认证凭据、服务器地址与聊天记录。缺日志可能直接关闭。
+      placeholder: 点一下这里，把错误报告 ZIP / 运行栈 ZIP / 脱敏日志文件直接拖进来~
     validations:
       required: true
 
@@ -103,5 +81,28 @@ body:
     id: comparison
     attributes:
       label: 对照启动器情况或启动脚本（选填）
-      description: 若 HMCL 能正常启动，可在 HMCL 实例菜单里点「生成启动脚本」并拖到这里，比对启动参数超快！
-      placeholder: 可拖入 HMCL 启动脚本，或说明两个启动器之间的参数差异。
+      description: 若 HMCL 能正常启动，可在 HMCL 实例菜单点「生成启动脚本」并拖到这里，方便比对启动参数。
+      placeholder: 可拖入 HMCL 启动脚本，或说明两个启动器之间的差异。
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      description: 用 AI 帮看崩溃日志没问题，如实说明并亲自核实过关键事实即可。
+      default: 0
+      options:
+        - 未说明 / 请按实际情况选择
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于分析日志或起草内容，且已由本人逐项核实
+    validations:
+      required: true
+
+  - type: textarea
+    id: ai-details
+    attributes:
+      label: AI 辅助核实说明与其他备注（选填）
+      description: 若使用了 AI，请说明工具、用途及本人核实方式；未使用可留空。
+      placeholder: |
+        工具与模型：
+        用途与本人核实方式：

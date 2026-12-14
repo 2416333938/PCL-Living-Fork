@@ -24,30 +24,12 @@ body:
           required: true
 
   - type: dropdown
-    id: ai-usage
-    attributes:
-      label: 是否借助了 AI 整理本 Issue
-      options:
-        - 未使用
-        - 仅用于翻译或润色文字
-        - 用于梳理方案或起草内容，且已由本人逐项核实
-    validations:
-      required: true
-
-  - type: textarea
-    id: ai-details
-    attributes:
-      label: AI 辅助与核实说明（用过 AI 再填，没用留空即可）
-      placeholder: |
-        使用的工具 / 模型：
-        用来做了什么：
-        我自己怎么核实的：
-
-  - type: dropdown
     id: category
     attributes:
       label: 建议类型
+      default: 0
       options:
+        - 其他 / 暂不确定
         - 现有体验 / 交互细节打磨
         - 全新功能灵感
         - 现代工作台视觉、动效与个性化
@@ -77,13 +59,31 @@ body:
     id: interface-style
     attributes:
       label: 期望生效的界面（选填）
+      default: 0
       options:
+        - 无偏好 / 交给维护者判断
         - 现代工作台（新界面）
         - 经典界面（旧界面）
         - 两种界面同步支持
-        - 与界面无关 / 交给维护者判断
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      default: 0
+      options:
+        - 未说明 / 请按实际情况选择
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于梳理方案或起草内容，且已由本人逐项核实
+    validations:
+      required: true
 
   - type: textarea
     id: remarks
     attributes:
-      label: 其他补充（选填）
+      label: AI 核实说明与其他补充（选填）
+      description: 如使用了 AI 整理方案，请在此注明工具、用途及本人核实方式；未使用可留空。
+      placeholder: |
+        工具与模型（若使用 AI）：
+        其他补充：

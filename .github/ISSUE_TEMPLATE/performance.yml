@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        这类问题往往和 Windows 版本、显卡驱动、壁纸/磨砂配置关系很大，麻烦尽量把现场环境写细一点 ( •̀ ω •́ )✧
+        这类问题和 Windows 版本、显卡驱动、壁纸/磨砂配置关系很大，麻烦尽量把现场环境写细一点 ( •̀ ω •́ )✧
 
   - type: checkboxes
     id: checklist
@@ -20,26 +20,6 @@ body:
           required: true
         - label: 我确认所填占用数据、截图或录屏为本人实测结果，未直接提交未经核实的 AI 猜测内容。
           required: true
-
-  - type: dropdown
-    id: ai-usage
-    attributes:
-      label: 是否借助了 AI 整理本 Issue
-      options:
-        - 未使用
-        - 仅用于翻译或润色文字
-        - 用于分析数据或起草内容，且已由本人逐项核实
-    validations:
-      required: true
-
-  - type: textarea
-    id: ai-details
-    attributes:
-      label: AI 辅助与核实说明（用过 AI 再填，没用留空即可）
-      placeholder: |
-        使用的工具 / 模型：
-        用来做了什么：
-        我自己怎么核实的：
 
   - type: input
     id: version
@@ -63,7 +43,9 @@ body:
     id: interface-style
     attributes:
       label: 出现问题的界面形态
+      default: 0
       options:
+        - 暂不确定
         - 现代工作台（新界面）
         - 经典界面（旧界面）
         - 双界面切换过程中
@@ -72,24 +54,23 @@ body:
       required: true
 
   - type: dropdown
-    id: visual-setup
+    id: wallpaper-mode
     attributes:
-      label: 当前外观与特效配置（可多选）
-      multiple: true
+      label: 背景与壁纸模式（单选）
+      default: 0
       options:
-        - 未设壁纸（使用系统桌面磨砂 / DWM 模糊）
+        - 暂不确定 / 默认设置
+        - 未设壁纸（系统桌面磨砂 / DWM 模糊）
         - 静态图片壁纸
         - 视频动态壁纸
-        - 开启了背景音乐音频可视化波形
-        - 已开启「性能模式」
-        - 默认设置 / 暂不确定
+        - 经典界面内置 / 自定义背景
     validations:
       required: true
 
   - type: dropdown
     id: scenario
     attributes:
-      label: 触发卡顿或异常的场景（可多选）
+      label: 触发场景与独立特效状态（可多选）
       multiple: true
       options:
         - 启动器冷启动或静置空闲
@@ -98,6 +79,8 @@ body:
         - 下载 / 批量安装 Mod、整合包或 Java
         - 大型投影 / 原理图 3D 预览
         - 启动游戏或独立游戏日志窗口实时刷屏
+        - （特效）开启了背景音乐音频可视化波形
+        - （特效）已开启「性能模式」
         - 其他场景
     validations:
       required: true
@@ -106,7 +89,7 @@ body:
     id: symptoms
     attributes:
       label: 现象经过与恢复情况
-      description: 说明触发动作、卡顿/掉帧/占用异常持续了多久、开启「性能模式」后是否缓解，以及任务结束或重启后能否恢复。
+      description: 写出触发动作、卡顿/占用异常持续时长、开启「性能模式」后是否缓解，以及任务结束或重启后能否恢复。
       placeholder: 例如：批量下载整合包时滚轮发粘、CPU 飙到 45%，下载结束后约 5 秒恢复正常。
     validations:
       required: true
@@ -115,9 +98,23 @@ body:
     id: evidence
     attributes:
       label: 硬件配置、日志与现场证据（必填）
-      description: 请填写 CPU / 显卡 / 内存配置，并附上任务管理器（空闲 / 触发时 / 恢复后）截图或录屏，以及当次 `PCL/LF_log*.txt`（如在游戏运行中触发也可附「导出运行栈」ZIP）。上传前请遮盖私人信息。
+      description: 填写 CPU/显卡/内存，并附任务管理器截图/录屏与当次 `PCL/LF_log*.txt`（或「导出运行栈」ZIP）；上传原始日志前请遮盖账号令牌、凭据等隐私。
       placeholder: |
         CPU / GPU / 内存：
+        AI 辅助核实说明（如使用了 AI 请简述）：
         （点一下这里，可直接拖入任务管理器截图、录屏或日志）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      default: 0
+      options:
+        - 未说明 / 请按实际情况选择
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于分析数据或起草内容，且已由本人逐项核实
     validations:
       required: true

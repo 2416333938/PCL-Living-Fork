@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        欢迎来捉虫！为了帮维护者更快定位现场，提交前先瞄一眼分流：
-        - 遇到**卡顿、掉帧、滚动失灵或磨砂/占用异常** → 请走「⚡ 卡顿、掉帧与磨砂/占用反馈」
-        - 遇到**进不去游戏 / Minecraft 自己崩溃** → 请走「💥 游戏启动失败 / 崩溃排查」
+        欢迎来捉虫！提交前先确认分流：
+        - **卡顿、掉帧、滚动失灵或磨砂/占用异常** → 请走「⚡ 卡顿、掉帧与磨砂/占用反馈」
+        - **进不去游戏 / Minecraft 自己崩溃** → 请走「💥 游戏启动失败 / 崩溃排查」
         - 日常使用疑问或装包求助 → 先来 [QQ 交流群](https://qm.qq.com/q/MX1RivlHeE) 问一声更快哦 (｡•̀ᴗ-)✧
 
   - type: checkboxes
@@ -27,32 +27,11 @@ body:
         - label: 我确认问题经本人亲测复现，内容、日志与截图均真实有效，未直接粘贴未经核实的 AI 猜测内容。
           required: true
 
-  - type: dropdown
-    id: ai-usage
-    attributes:
-      label: 是否借助了 AI 整理本 Issue
-      description: 用 AI 润色或梳理日志没问题，只要如实说明并亲自核实过每一项事实就好。
-      options:
-        - 未使用
-        - 仅用于翻译或润色文字
-        - 用于分析日志或起草内容，且已由本人逐项核实
-    validations:
-      required: true
-
-  - type: textarea
-    id: ai-details
-    attributes:
-      label: AI 辅助与核实说明（用过 AI 再填，没用留空即可）
-      placeholder: |
-        使用的工具 / 模型：
-        用来做了什么：
-        我自己怎么核实的：
-
   - type: input
     id: version
     attributes:
       label: PCLLF 版本
-      description: 正式版 / 预发布版填版本号；开发版填右下角基线版本与构建时间；打不开时填下载的文件名。
+      description: 正式/预发布版填版本号；开发版填右下角基线版本与构建时间；打不开填下载文件名。
       placeholder: 例如 1.7.1 / 1.7.1-pre-1
     validations:
       required: true
@@ -70,12 +49,13 @@ body:
     id: interface-style
     attributes:
       label: 出错时的界面形态
+      default: 0
       options:
+        - 暂不确定 / 启动器打不开
         - 现代工作台（新界面）
         - 经典界面（旧界面）
         - 在双界面切换瞬间
         - 两种界面都能稳定复现
-        - 启动器根本打不开 / 暂不确定
     validations:
       required: true
 
@@ -101,20 +81,15 @@ body:
   - type: textarea
     id: description
     attributes:
-      label: 发生了什么
-      description: 写明你在哪个页面做什么操作、实际发生了什么、原本期望是什么；有报错弹窗请直接贴原文。
-    validations:
-      required: true
-
-  - type: textarea
-    id: steps
-    attributes:
-      label: 复现步骤与概率
-      description: 按操作顺序写下来，并在末尾注明是「必现 / 偶现 / 只撞见一次」。
+      label: 问题描述与复现步骤
+      description: 写明出错页面、实际表现与预期结果，按顺序写出复现步骤并注明「必现 / 偶现 / 仅一次」。
       placeholder: |
+        【现象与报错原文】
+
+        【复现步骤】
         1. 打开……
         2. 点击……
-        3. 结果出现……（必现 / 偶现 / 只遇到一次）
+        3. 出现……（必现 / 偶现 / 只遇到一次）
     validations:
       required: true
 
@@ -122,16 +97,30 @@ body:
     id: logs
     attributes:
       label: 日志与现场截图（必填）
-      description: |
-        请把出错当次的 `PCL/LF_log*.txt`（**如果已经重启过启动器，请按修改时间找对应的旧日志 `LF_log1.txt`~`LF_log5.txt`**）或「导出错误报告」ZIP 拖进下方文本框，顺手附截图更好。
-        - 日志里常常藏着界面看不见的线索，**缺关键日志的 Issue 可能会被直接关闭**。
-        - 上传前请检查并打码账号令牌、私服地址等个人信息。
+      description: 优先拖入已脱敏的「导出错误报告」ZIP；若传原始 `PCL/LF_log*.txt`（重启后按时间选旧日志），上传前请自行遮盖账号令牌、认证凭据等隐私。缺关键日志可能直接关闭。
       placeholder: 点一下这里，把日志文件 / ZIP / 截图直接拖进来就好~
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai-usage
+    attributes:
+      label: 是否借助了 AI 整理本 Issue
+      description: 用 AI 润色或梳理日志没问题，如实说明并亲自核实过关键事实即可。
+      default: 0
+      options:
+        - 未说明 / 请按实际情况选择
+        - 未使用
+        - 仅用于翻译或润色文字
+        - 用于分析日志或起草内容，且已由本人逐项核实
     validations:
       required: true
 
   - type: textarea
     id: remarks
     attributes:
-      label: 补充线索（选填）
-      description: 如涉及特定游戏版本、加载器、整合包来源或自定义主页预设，可以顺手补在这里。
+      label: 补充线索与 AI 核实说明（选填）
+      description: 可补充游戏/加载器/Java 版本或主页预设；如使用了 AI，请在此注明工具、用途及本人核实方式。
+      placeholder: |
+        相关环境（选填）：
+        AI 工具、用途与本人核实方式（若使用 AI 请填写）：
