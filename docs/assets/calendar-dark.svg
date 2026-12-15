@@ -22,11 +22,11 @@
 <text x="880.0" y="52.0" class="ui" font-size="11" font-weight="400" fill="#64635e" text-anchor="end">2026.12.15 · GitHub Actions 自动同步</text>
 <line x1="40" y1="76" x2="880" y2="76" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
 <text x="40.0" y="106.0" class="ui" font-size="11" font-weight="600" fill="#a3a199" text-anchor="start" letter-spacing="0.4">30 日提交</text>
-<path d="M50.0 118.0h4.2v4.2h-4.2zM45.0 123.0h4.2v4.2h-4.2zM50.0 123.0h4.2v4.2h-4.2zM50.0 128.0h4.2v4.2h-4.2zM50.0 133.0h4.2v4.2h-4.2zM50.0 138.0h4.2v4.2h-4.2zM50.0 143.0h4.2v4.2h-4.2zM45.0 148.0h4.2v4.2h-4.2zM50.0 148.0h4.2v4.2h-4.2zM55.0 148.0h4.2v4.2h-4.2zM80.0 118.0h4.2v4.2h-4.2zM75.0 123.0h4.2v4.2h-4.2zM80.0 123.0h4.2v4.2h-4.2zM80.0 128.0h4.2v4.2h-4.2zM80.0 133.0h4.2v4.2h-4.2zM80.0 138.0h4.2v4.2h-4.2zM80.0 143.0h4.2v4.2h-4.2zM75.0 148.0h4.2v4.2h-4.2zM80.0 148.0h4.2v4.2h-4.2zM85.0 148.0h4.2v4.2h-4.2zM100.0 118.0h4.2v4.2h-4.2zM105.0 118.0h4.2v4.2h-4.2zM110.0 118.0h4.2v4.2h-4.2zM115.0 118.0h4.2v4.2h-4.2zM120.0 123.0h4.2v4.2h-4.2zM120.0 128.0h4.2v4.2h-4.2zM105.0 133.0h4.2v4.2h-4.2zM110.0 133.0h4.2v4.2h-4.2zM115.0 133.0h4.2v4.2h-4.2zM120.0 138.0h4.2v4.2h-4.2zM120.0 143.0h4.2v4.2h-4.2zM100.0 148.0h4.2v4.2h-4.2zM105.0 148.0h4.2v4.2h-4.2zM110.0 148.0h4.2v4.2h-4.2zM115.0 148.0h4.2v4.2h-4.2z" fill="#7089ff"/>
+<path d="M50.0 118.0h4.2v4.2h-4.2zM45.0 123.0h4.2v4.2h-4.2zM50.0 123.0h4.2v4.2h-4.2zM50.0 128.0h4.2v4.2h-4.2zM50.0 133.0h4.2v4.2h-4.2zM50.0 138.0h4.2v4.2h-4.2zM50.0 143.0h4.2v4.2h-4.2zM45.0 148.0h4.2v4.2h-4.2zM50.0 148.0h4.2v4.2h-4.2zM55.0 148.0h4.2v4.2h-4.2zM80.0 118.0h4.2v4.2h-4.2zM75.0 123.0h4.2v4.2h-4.2zM80.0 123.0h4.2v4.2h-4.2zM80.0 128.0h4.2v4.2h-4.2zM80.0 133.0h4.2v4.2h-4.2zM80.0 138.0h4.2v4.2h-4.2zM80.0 143.0h4.2v4.2h-4.2zM75.0 148.0h4.2v4.2h-4.2zM80.0 148.0h4.2v4.2h-4.2zM85.0 148.0h4.2v4.2h-4.2zM105.0 118.0h4.2v4.2h-4.2zM110.0 118.0h4.2v4.2h-4.2zM115.0 118.0h4.2v4.2h-4.2zM100.0 123.0h4.2v4.2h-4.2zM120.0 123.0h4.2v4.2h-4.2zM100.0 128.0h4.2v4.2h-4.2zM120.0 128.0h4.2v4.2h-4.2zM105.0 133.0h4.2v4.2h-4.2zM110.0 133.0h4.2v4.2h-4.2zM115.0 133.0h4.2v4.2h-4.2zM120.0 133.0h4.2v4.2h-4.2zM120.0 138.0h4.2v4.2h-4.2zM115.0 143.0h4.2v4.2h-4.2zM105.0 148.0h4.2v4.2h-4.2zM110.0 148.0h4.2v4.2h-4.2z" fill="#7089ff"/>
 <text x="40.0" y="178.0" class="ui" font-size="11" font-weight="400" fill="#64635e" text-anchor="start">近 5 周峰值 18 / 日</text>
 <line x1="250.0" y1="98" x2="250.0" y2="184" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
 <text x="272.0" y="106.0" class="ui" font-size="11" font-weight="600" fill="#a3a199" text-anchor="start" letter-spacing="0.4">累计提交</text>
-<path d="M277.0 118.0h4.2v4.2h-4.2zM282.0 118.0h4.2v4.2h-4.2zM287.0 118.0h4.2v4.2h-4.2zM272.0 123.0h4.2v4.2h-4.2zM292.0 123.0h4.2v4.2h-4.2zM292.0 128.0h4.2v4.2h-4.2zM287.0 133.0h4.2v4.2h-4.2zM282.0 138.0h4.2v4.2h-4.2zM277.0 143.0h4.2v4.2h-4.2zM272.0 148.0h4.2v4.2h-4.2zM277.0 148.0h4.2v4.2h-4.2zM282.0 148.0h4.2v4.2h-4.2zM287.0 148.0h4.2v4.2h-4.2zM292.0 148.0h4.2v4.2h-4.2zM312.0 118.0h4.2v4.2h-4.2zM307.0 123.0h4.2v4.2h-4.2zM312.0 123.0h4.2v4.2h-4.2zM312.0 128.0h4.2v4.2h-4.2zM312.0 133.0h4.2v4.2h-4.2zM312.0 138.0h4.2v4.2h-4.2zM312.0 143.0h4.2v4.2h-4.2zM307.0 148.0h4.2v4.2h-4.2zM312.0 148.0h4.2v4.2h-4.2zM317.0 148.0h4.2v4.2h-4.2zM332.0 118.0h4.2v4.2h-4.2zM337.0 118.0h4.2v4.2h-4.2zM342.0 118.0h4.2v4.2h-4.2zM347.0 118.0h4.2v4.2h-4.2zM352.0 123.0h4.2v4.2h-4.2zM352.0 128.0h4.2v4.2h-4.2zM337.0 133.0h4.2v4.2h-4.2zM342.0 133.0h4.2v4.2h-4.2zM347.0 133.0h4.2v4.2h-4.2zM352.0 138.0h4.2v4.2h-4.2zM352.0 143.0h4.2v4.2h-4.2zM332.0 148.0h4.2v4.2h-4.2zM337.0 148.0h4.2v4.2h-4.2zM342.0 148.0h4.2v4.2h-4.2zM347.0 148.0h4.2v4.2h-4.2zM372.0 118.0h4.2v4.2h-4.2zM367.0 123.0h4.2v4.2h-4.2zM372.0 123.0h4.2v4.2h-4.2zM372.0 128.0h4.2v4.2h-4.2zM372.0 133.0h4.2v4.2h-4.2zM372.0 138.0h4.2v4.2h-4.2zM372.0 143.0h4.2v4.2h-4.2zM367.0 148.0h4.2v4.2h-4.2zM372.0 148.0h4.2v4.2h-4.2zM377.0 148.0h4.2v4.2h-4.2z" fill="#ecebe6"/>
+<path d="M277.0 118.0h4.2v4.2h-4.2zM282.0 118.0h4.2v4.2h-4.2zM287.0 118.0h4.2v4.2h-4.2zM272.0 123.0h4.2v4.2h-4.2zM292.0 123.0h4.2v4.2h-4.2zM292.0 128.0h4.2v4.2h-4.2zM287.0 133.0h4.2v4.2h-4.2zM282.0 138.0h4.2v4.2h-4.2zM277.0 143.0h4.2v4.2h-4.2zM272.0 148.0h4.2v4.2h-4.2zM277.0 148.0h4.2v4.2h-4.2zM282.0 148.0h4.2v4.2h-4.2zM287.0 148.0h4.2v4.2h-4.2zM292.0 148.0h4.2v4.2h-4.2zM312.0 118.0h4.2v4.2h-4.2zM307.0 123.0h4.2v4.2h-4.2zM312.0 123.0h4.2v4.2h-4.2zM312.0 128.0h4.2v4.2h-4.2zM312.0 133.0h4.2v4.2h-4.2zM312.0 138.0h4.2v4.2h-4.2zM312.0 143.0h4.2v4.2h-4.2zM307.0 148.0h4.2v4.2h-4.2zM312.0 148.0h4.2v4.2h-4.2zM317.0 148.0h4.2v4.2h-4.2zM332.0 118.0h4.2v4.2h-4.2zM337.0 118.0h4.2v4.2h-4.2zM342.0 118.0h4.2v4.2h-4.2zM347.0 118.0h4.2v4.2h-4.2zM352.0 123.0h4.2v4.2h-4.2zM352.0 128.0h4.2v4.2h-4.2zM337.0 133.0h4.2v4.2h-4.2zM342.0 133.0h4.2v4.2h-4.2zM347.0 133.0h4.2v4.2h-4.2zM352.0 138.0h4.2v4.2h-4.2zM352.0 143.0h4.2v4.2h-4.2zM332.0 148.0h4.2v4.2h-4.2zM337.0 148.0h4.2v4.2h-4.2zM342.0 148.0h4.2v4.2h-4.2zM347.0 148.0h4.2v4.2h-4.2zM362.0 118.0h4.2v4.2h-4.2zM367.0 118.0h4.2v4.2h-4.2zM372.0 118.0h4.2v4.2h-4.2zM377.0 118.0h4.2v4.2h-4.2zM382.0 118.0h4.2v4.2h-4.2zM382.0 123.0h4.2v4.2h-4.2zM377.0 128.0h4.2v4.2h-4.2zM372.0 133.0h4.2v4.2h-4.2zM367.0 138.0h4.2v4.2h-4.2zM367.0 143.0h4.2v4.2h-4.2zM367.0 148.0h4.2v4.2h-4.2z" fill="#ecebe6"/>
 <text x="272.0" y="178.0" class="ui" font-size="11" font-weight="400" fill="#64635e" text-anchor="start">自首次提交起</text>
 <line x1="460.0" y1="98" x2="460.0" y2="184" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
 <text x="482.0" y="106.0" class="ui" font-size="11" font-weight="600" fill="#a3a199" text-anchor="start" letter-spacing="0.4">Star</text>
@@ -104,7 +104,7 @@
 <rect x="645.0" y="118.0" width="4.2" height="4.2" fill="#ff8a4c" fill-opacity="1.00"/>
 <line x1="670.0" y1="98" x2="670.0" y2="184" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
 <text x="692.0" y="106.0" class="ui" font-size="11" font-weight="600" fill="#a3a199" text-anchor="start" letter-spacing="0.4">发布版本</text>
-<path d="M697.0 118.0h4.2v4.2h-4.2zM702.0 118.0h4.2v4.2h-4.2zM707.0 118.0h4.2v4.2h-4.2zM692.0 123.0h4.2v4.2h-4.2zM712.0 123.0h4.2v4.2h-4.2zM712.0 128.0h4.2v4.2h-4.2zM707.0 133.0h4.2v4.2h-4.2zM702.0 138.0h4.2v4.2h-4.2zM697.0 143.0h4.2v4.2h-4.2zM692.0 148.0h4.2v4.2h-4.2zM697.0 148.0h4.2v4.2h-4.2zM702.0 148.0h4.2v4.2h-4.2zM707.0 148.0h4.2v4.2h-4.2zM712.0 148.0h4.2v4.2h-4.2zM722.0 118.0h4.2v4.2h-4.2zM727.0 118.0h4.2v4.2h-4.2zM732.0 118.0h4.2v4.2h-4.2zM737.0 118.0h4.2v4.2h-4.2zM742.0 118.0h4.2v4.2h-4.2zM742.0 123.0h4.2v4.2h-4.2zM737.0 128.0h4.2v4.2h-4.2zM732.0 133.0h4.2v4.2h-4.2zM727.0 138.0h4.2v4.2h-4.2zM727.0 143.0h4.2v4.2h-4.2zM727.0 148.0h4.2v4.2h-4.2z" fill="#ecebe6"/>
+<path d="M697.0 118.0h4.2v4.2h-4.2zM702.0 118.0h4.2v4.2h-4.2zM707.0 118.0h4.2v4.2h-4.2zM692.0 123.0h4.2v4.2h-4.2zM712.0 123.0h4.2v4.2h-4.2zM712.0 128.0h4.2v4.2h-4.2zM707.0 133.0h4.2v4.2h-4.2zM702.0 138.0h4.2v4.2h-4.2zM697.0 143.0h4.2v4.2h-4.2zM692.0 148.0h4.2v4.2h-4.2zM697.0 148.0h4.2v4.2h-4.2zM702.0 148.0h4.2v4.2h-4.2zM707.0 148.0h4.2v4.2h-4.2zM712.0 148.0h4.2v4.2h-4.2zM727.0 118.0h4.2v4.2h-4.2zM732.0 118.0h4.2v4.2h-4.2zM737.0 118.0h4.2v4.2h-4.2zM722.0 123.0h4.2v4.2h-4.2zM742.0 123.0h4.2v4.2h-4.2zM722.0 128.0h4.2v4.2h-4.2zM742.0 128.0h4.2v4.2h-4.2zM727.0 133.0h4.2v4.2h-4.2zM732.0 133.0h4.2v4.2h-4.2zM737.0 133.0h4.2v4.2h-4.2zM722.0 138.0h4.2v4.2h-4.2zM742.0 138.0h4.2v4.2h-4.2zM722.0 143.0h4.2v4.2h-4.2zM742.0 143.0h4.2v4.2h-4.2zM727.0 148.0h4.2v4.2h-4.2zM732.0 148.0h4.2v4.2h-4.2zM737.0 148.0h4.2v4.2h-4.2z" fill="#ecebe6"/>
 <text x="692.0" y="178.0" class="ui" font-size="11" font-weight="400" fill="#64635e" text-anchor="start">最新正式版 v1.7.1</text>
 <line x1="40" y1="204" x2="880" y2="204" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
 <text x="40.0" y="236.0" class="ui" font-size="13" font-weight="700" fill="#ecebe6" text-anchor="start">提交日历</text>
@@ -324,11 +324,13 @@
 <text x="734.4" y="456.0" class="ui" font-size="9.5" font-weight="400" fill="#64635e" text-anchor="middle">一</text>
 <text x="734.4" y="470.0" class="mono" font-size="9.5" font-weight="400" fill="#a3a199" text-anchor="middle">14</text>
 </g>
-<g><title>2026-12-15 · 4 次提交</title>
+<g><title>2026-12-15 · 10 次提交</title>
 <rect x="748.8" y="420.0" width="16.0" height="16.0" rx="2" fill="#475490"/>
 <rect x="748.8" y="402.0" width="16.0" height="16.0" rx="2" fill="#4c5b9e"/>
 <rect x="748.8" y="384.0" width="16.0" height="16.0" rx="2" fill="#5161ac"/>
-<text x="756.8" y="377.0" class="mono" font-size="9.5" font-weight="500" fill="#a3a199" text-anchor="middle">4</text>
+<rect x="748.8" y="366.0" width="16.0" height="16.0" rx="2" fill="#5668ba"/>
+<text x="756.8" y="359.0" class="mono" font-size="9.5" font-weight="500" fill="#a3a199" text-anchor="middle">10</text>
+<rect x="753.5" y="252.8" width="6.5" height="6.5" rx="1.5" stroke="#ff8a4c" stroke-width="1.5"/>
 <rect x="748.8" y="440.0" width="16.0" height="3" fill="#ff8a4c"/>
 <text x="756.8" y="456.0" class="ui" font-size="9.5" font-weight="700" fill="#ff8a4c" text-anchor="middle">二</text>
 <text x="756.8" y="470.0" class="mono" font-size="9.5" font-weight="700" fill="#ff8a4c" text-anchor="middle">15</text>
@@ -370,33 +372,33 @@
 <text x="801.6" y="494.0" class="mono" font-size="9.5" font-weight="400" fill="#64635e" text-anchor="middle">12/14 – 12/20</text>
 <line x1="40" y1="510.0" x2="880" y2="510.0" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
 <text x="40.0" y="536.0" class="ui" font-size="13" font-weight="700" fill="#ecebe6" text-anchor="start">最近发布</text>
-<text x="880.0" y="536.0" class="ui" font-size="11" font-weight="400" fill="#64635e" text-anchor="end">共 27 个版本</text>
-<g><title>v1.7.1 · 点击版本即可安装到所选实例，想保留原文件时用右侧的「另存为」</title>
+<text x="880.0" y="536.0" class="ui" font-size="11" font-weight="400" fill="#64635e" text-anchor="end">共 28 个版本</text>
+<g><title>v1.8.0-pre-1 · 预发布版</title>
 <text x="40.0" y="566.0" class="mono" font-size="10" font-weight="500" fill="#64635e" text-anchor="start">01</text>
-<text x="64.0" y="566.0" class="mono" font-size="15" font-weight="700" fill="#ecebe6" text-anchor="start">v1.7.1</text>
-<rect x="64.0" y="578.0" width="8" height="8" rx="1.5" fill="#ff8a4c"/>
-<text x="78.0" y="586.0" class="ui" font-size="11" font-weight="400" fill="#a3a199" text-anchor="start">正式版</text>
-<text x="298.0" y="586.0" class="mono" font-size="10.5" font-weight="400" fill="#64635e" text-anchor="end">2026.12.13</text>
-<text x="64.0" y="608.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">点击版本即可安装到所选实例，想保留原文件</text>
-<text x="64.0" y="625.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">时用右侧的「另存为」</text>
+<text x="64.0" y="566.0" class="mono" font-size="15" font-weight="700" fill="#ecebe6" text-anchor="start">v1.8.0-pre-1</text>
+<rect x="64.8" y="578.8" width="6.5" height="6.5" rx="1.5" stroke="#ff8a4c" stroke-width="1.5"/>
+<text x="78.0" y="586.0" class="ui" font-size="11" font-weight="400" fill="#a3a199" text-anchor="start">预发布</text>
+<text x="298.0" y="586.0" class="mono" font-size="10.5" font-weight="400" fill="#64635e" text-anchor="end">2026.12.15</text>
+<text x="64.0" y="608.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">预发布版</text>
 </g>
 <line x1="320.0" y1="552.0" x2="320.0" y2="626.0" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
-<g><title>v1.7.0 · 下载和升级 Mod 时，启动器会结合目标实例的实际情况检查兼容性</title>
+<g><title>v1.7.1 · 点击版本即可安装到所选实例，想保留原文件时用右侧的「另存为」</title>
 <text x="342.0" y="566.0" class="mono" font-size="10" font-weight="500" fill="#64635e" text-anchor="start">02</text>
-<text x="366.0" y="566.0" class="mono" font-size="15" font-weight="700" fill="#ecebe6" text-anchor="start">v1.7.0</text>
+<text x="366.0" y="566.0" class="mono" font-size="15" font-weight="700" fill="#ecebe6" text-anchor="start">v1.7.1</text>
 <rect x="366.0" y="578.0" width="8" height="8" rx="1.5" fill="#ff8a4c"/>
 <text x="380.0" y="586.0" class="ui" font-size="11" font-weight="400" fill="#a3a199" text-anchor="start">正式版</text>
 <text x="578.0" y="586.0" class="mono" font-size="10.5" font-weight="400" fill="#64635e" text-anchor="end">2026.12.13</text>
-<text x="366.0" y="608.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">下载和升级 Mod 时，启动器会结合目标</text>
-<text x="366.0" y="625.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">实例的实际情况检查兼容性</text>
+<text x="366.0" y="608.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">点击版本即可安装到所选实例，想保留原</text>
+<text x="366.0" y="625.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">文件时用右侧的「另存为」</text>
 </g>
 <line x1="600.0" y1="552.0" x2="600.0" y2="626.0" stroke="#2e2f35" stroke-width="2" stroke-dasharray="2 4"/>
-<g><title>v1.6.2 · 发布 PR #90（资源管理 · 设置与外观）</title>
+<g><title>v1.7.0 · 下载和升级 Mod 时，启动器会结合目标实例的实际情况检查兼容性</title>
 <text x="622.0" y="566.0" class="mono" font-size="10" font-weight="500" fill="#64635e" text-anchor="start">03</text>
-<text x="646.0" y="566.0" class="mono" font-size="15" font-weight="700" fill="#ecebe6" text-anchor="start">v1.6.2</text>
+<text x="646.0" y="566.0" class="mono" font-size="15" font-weight="700" fill="#ecebe6" text-anchor="start">v1.7.0</text>
 <rect x="646.0" y="578.0" width="8" height="8" rx="1.5" fill="#ff8a4c"/>
 <text x="660.0" y="586.0" class="ui" font-size="11" font-weight="400" fill="#a3a199" text-anchor="start">正式版</text>
-<text x="880.0" y="586.0" class="mono" font-size="10.5" font-weight="400" fill="#64635e" text-anchor="end">2026.12.04</text>
-<text x="646.0" y="608.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">发布 PR #90（资源管理 · 设置与外观）</text>
+<text x="880.0" y="586.0" class="mono" font-size="10.5" font-weight="400" fill="#64635e" text-anchor="end">2026.12.13</text>
+<text x="646.0" y="608.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">下载和升级 Mod 时，启动器会结合目标实例</text>
+<text x="646.0" y="625.0" class="ui" font-size="11.5" font-weight="400" fill="#a3a199" text-anchor="start">的实际情况检查兼容性</text>
 </g>
 </svg>
