@@ -136,6 +136,7 @@ internal static class Program {
             { @"Launch\JavaWrapper.jar", Path.Combine(repositoryRoot, "PCLCS", "Launch", "JavaWrapper.jar") },
             { @"Launch\LwjglUnsafeAgent.jar", Path.Combine(repositoryRoot, "PCLCS", "Launch", "LwjglUnsafeAgent.jar") },
             { @"Launch\ModKeybindPatch.jar", Path.Combine(repositoryRoot, "PCLCS", "Launch", "ModKeybindPatch.jar") },
+            { @"Launch\authlib-injector.jar", Path.Combine(repositoryRoot, "PCLCS", "Launch", "authlib-injector.jar") },
             { @"Resource\WikiEntries.txt", Path.Combine(repositoryRoot, "PCLCS", "Resource", "WikiEntries.txt") },
             { @"Minecraft\OptiFineHashes.json", Path.Combine(repositoryRoot, "PCLCS", "Minecraft", "OptifineHashes.json") }
         };

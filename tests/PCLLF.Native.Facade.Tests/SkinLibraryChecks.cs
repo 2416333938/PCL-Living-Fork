@@ -54,6 +54,7 @@ internal static class SkinLibraryChecks {
         store.Remove(renamed.Id);
         Native.Check(store.GetOfflineAppearance("Explorer") == new OfflineSkinAppearance(null, capeEntry.Id) && store.GetOfflineAppearance("Second").SkinId is not null,
             "Deleting a skin disturbed unrelated assignments.");
+        Task.Run(() => CheckBundleAsync(Path.Combine(environment.Data, "LocalSkinAgent"))).GetAwaiter().GetResult();
         Task.Run(() => CheckWorkerAsync(appearance, skin, cape)).GetAwaiter().GetResult();
         CheckMicrosoftCapeRefresh();
     }
@@ -227,6 +228,39 @@ internal static class SkinLibraryChecks {
         foreach (FrameworkElement logical in LogicalTreeHelper.GetChildren(root).OfType<FrameworkElement>())
             if (VisualTreeHelper.GetParent(logical) is null)
                 foreach (Button child in Buttons(logical)) yield return child;
+    }
+
+    private static async Task CheckBundleAsync(string root) {
+        var source = MmcLaunchAuthentication.AgentSource;
+        MmcLaunchAuthentication.AgentSource = (_, _, _) => throw new InvalidOperationException("Offline skin requested network metadata.");
+        try {
+            Native.Check(!Directory.Exists(root), "Cold test must start without an agent cache.");
+            var bytes = LocalSkinLaunchSupport.BundledBytes(default);
+            var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            Native.Check(digest == LocalSkinLaunchSupport.AgentSha256, "Incorrect bundled agent digest.");
+            var paths = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => LocalSkinLaunchSupport.EnsureAgentAsync(root, default)));
+            string path = paths[0];
+            Native.Check(paths.All(file => file == path) && File.ReadAllBytes(path).SequenceEqual(bytes), "Cold concurrent extraction failed.");
+            var timestamp = File.GetLastWriteTimeUtc(path);
+            await LocalSkinLaunchSupport.EnsureAgentAsync(root, default);
+            Native.Check(File.GetLastWriteTimeUtc(path) == timestamp, "Warm agent was rewritten.");
+            bytes[bytes.Length / 2] ^= 1;
+            File.WriteAllBytes(path, bytes);
+            string other = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            var directory = Directory.CreateDirectory(Path.Combine(root, other));
+            File.WriteAllBytes(Path.Combine(directory.FullName, LocalSkinLaunchSupport.AgentFileName), bytes);
+            File.WriteAllText(Path.Combine(root, "agent.sha256"), other);
+            Native.Check(await LocalSkinLaunchSupport.EnsureAgentAsync(root, default) == path &&
+                File.ReadAllBytes(path).SequenceEqual(LocalSkinLaunchSupport.BundledBytes(default)),
+                "Tampered cache or outdated pointer changed the selected local agent.");
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            try {
+                await LocalSkinLaunchSupport.EnsureAgentAsync(root, canceled.Token);
+                throw new InvalidOperationException("Offline extraction ignored cancellation.");
+            } catch (OperationCanceledException) { }
+            Console.WriteLine("PASS bundled skin agent: no network, cold/warm, tamper recovery and cancellation.");
+        } finally { MmcLaunchAuthentication.AgentSource = source; }
     }
 
     private static async Task CheckWorkerAsync(LocalSkinLaunch appearance, byte[] skin, byte[] cape) {

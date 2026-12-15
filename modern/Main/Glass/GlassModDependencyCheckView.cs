@@ -8,12 +8,19 @@ using CheckController = PCLCS.ModDependencyCheckViewController<PCL.ModDependency
 
 namespace PCL;
 
-internal sealed class GlassModDependencyCheckView : DockPanel, IGlassDialogContent
+internal sealed class GlassModDependencyCheckView : DockPanel, IGlassDialogContent, IGlassDialogConfirmation
 {
     public double PreferredWidth => CheckController.PreferredWidth;
+    private readonly ModDependencyAutoFill.Plan? _plan;
+    public bool CanConfirm => _plan == null || _plan.DisableOptions.Count == 0 || _plan.SelectedDisable != null;
+    public event System.EventHandler? ConfirmationChanged {
+        add { if (_plan != null) _plan.ChoiceChanged += value; }
+        remove { if (_plan != null) _plan.ChoiceChanged -= value; }
+    }
 
     internal GlassModDependencyCheckView(string caption, ModDependencyInspector.InspectionReport report, ModDependencyAutoFill.Plan? plan)
     {
+        _plan = plan;
         var introduction = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 0, 3, 9) };
         introduction.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
         SetDock(introduction, Dock.Top);

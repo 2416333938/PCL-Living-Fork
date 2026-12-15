@@ -34,6 +34,8 @@ public sealed class LegacyAuxiliaryNavigationHost
     /// one section; without them the whole page stands for all three.
     /// </summary>
     public Func<int, MyPageRightView>? SystemSection;
+    public Func<int, MyPageRightView>? OtherSection;
+    public static int NormalizeOther(int id) => id > 2 && id is not (4 or 5 or 6) ? 1 : id;
     public Action<int>? ResetSystemSection;
     public Func<MyPageRightView> JavaSettingsPage = null!;
     public Func<int> PageId = null!;
@@ -48,6 +50,7 @@ public sealed class LegacyAuxiliaryNavigationHost
 
 public sealed class LegacyAuxiliaryNavigationView
 {
+    public Func<MyListItemView>? Agent;
     public Func<MyListItemView> Launch = null!, UI = null!, Link = null!, System = null!, Help = null!, About = null!, Test = null!;
 }
 

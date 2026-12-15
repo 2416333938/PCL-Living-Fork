@@ -22,8 +22,31 @@ public partial class MyMsgText : Grid {
         SizeChanged += OnViewSizeChanged; Loaded += OnContentHostLoaded; Unloaded += OnContentHostUnloaded; Loaded += OnViewLoaded;
         try {
             InitializeComponent(); Native.RenameButtons(); MyConverter = Converter; Native.Initialize();
+            if (Converter.Title == "Minecraft 出现错误" && PCLLF.Classic.ClassicFrontend.AgentEnabled?.Invoke() == true)
+                AddAgentDiagnosis();
         } catch (Exception error) { Native.InitializationFailed(error); }
     }
+    private void AddAgentDiagnosis()
+    {
+        var button = new MyButton { Text = "Agent 审查", Margin = new Thickness(12, 0, 0, 0),
+            ToolTip = "让 LivingAgent 结合最新日志和 Mod 环境排查这次崩溃" };
+        PanBtn.Margin = new Thickness(8, 0, 8, 0);
+        PanBtn.Children.Add(button);
+        void Refresh() => button.Visibility = PCLLF.Classic.ClassicFrontend.AgentEnabled?.Invoke() == true
+            ? Visibility.Visible : Visibility.Collapsed;
+        void OnChanged() => Dispatcher.BeginInvoke(new Action(Refresh));
+        Loaded += (_, _) => { Refresh(); PCLLF.Classic.ClassicFrontend.AgentConfigChanged += OnChanged; };
+        Unloaded += (_, _) => PCLLF.Classic.ClassicFrontend.AgentConfigChanged -= OnChanged;
+        button.Click += (_, _) => {
+            if (MyConverter.IsExited || PCLLF.Classic.ClassicFrontend.AgentEnabled?.Invoke() != true) return;
+            var owner = ModMain.FrmMain;
+            string detail = MyConverter.Text ?? "";
+            Btn1_Click();
+            owner.PageChange(FormMain.PageType.Launch);
+            owner.AgentSession?.OpenCrashDiagnosis(detail);
+        };
+    }
+
     private void RefreshContentBounds() => Native.RefreshContentBounds();
     private void OnViewSizeChanged(object sender, SizeChangedEventArgs args) => RefreshContentBounds();
     private void OnContentHostLoaded(object sender, RoutedEventArgs args) => Native.ContentHostLoaded();

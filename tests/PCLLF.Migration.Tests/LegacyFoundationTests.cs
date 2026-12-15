@@ -10,6 +10,7 @@ internal static class LegacyFoundationTests {
         yield return ("main termination preserves original statement continuation and thread Err state", LegacyMainTerminationTests.Run);
         yield return ("startup singleton retains real mutex exclusion partial rollback and Windows abandonment", StartupMutex);
         yield return ("startup activation uses LF captions with the existing message order and retry bounds", StartupActivation);
+        yield return ("LF update cleanup after successful restart respects rollback, active files and shared folders", () => InFixture(UpdateCleanup));
         yield return ("LF runtime paths isolate caches, scripts and logs from the original launcher", () => InFixture(RuntimePaths));
         yield return ("foundation preserves actual UUID Task timeout exceptions and process parameters", () => InFixture(Tasks));
         yield return ("foundation search retains in-place partial failure tie order and lazy random enumeration", () => InFixture(Search));
@@ -37,6 +38,40 @@ internal static class LegacyFoundationTests {
         try { Request(_ => throw expected); throw new Exception("Expected lookup failure"); }
         catch (InvalidOperationException ex) { Assert(ReferenceEquals(ex, expected), "activation exception identity"); }
     }
+    private static void UpdateCleanup(string root) {
+        string app = Path.Combine(root, "LivingPCL.exe");
+        File.WriteAllText(app, "new launcher test fixture");
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(app)));
+        string current = Directory.CreateDirectory(LauncherRuntimePaths.UpdateFolder(root)).FullName;
+        string shared = Directory.CreateDirectory(Path.Combine(root, "PCL", "Updates")).FullName;
+        string portable = Directory.CreateDirectory(Path.Combine(root, "PCL-LF", "Updates")).FullName;
+        var files = new[] { "LivingPCL.exe", "PCL Living Fork.exe", "PCL-Living-Fork-1.6.0-pre-3.exe",
+            "PCL-Living-Fork-1.6.2.exe", "pcl-fork-" + Guid.NewGuid().ToString("N") + ".exe" };
+        foreach (var dir in new[] { current, shared, portable })
+            foreach (var name in files) File.WriteAllText(Path.Combine(dir, name), "staged");
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(current, "tmp")).FullName, "partial"), "temp");
+        string original = Path.Combine(shared, "Plain Craft Launcher 2.exe");
+        File.WriteAllText(original, "original");
+        string payload = Path.Combine(current, files[^1]);
+        LauncherUpdateCleanup.TryClean(app);
+        Assert(File.Exists(payload), "ordinary startup deleted a staged update");
+        LauncherUpdateCleanup.MarkInstalled(app, hash, DateTime.UtcNow);
+        File.WriteAllText(app, "rolled back");
+        LauncherUpdateCleanup.TryClean(app);
+        Assert(File.Exists(payload) && File.Exists(Path.Combine(shared, files[0])), "rollback consumed staged files");
+        File.WriteAllText(app, "new launcher test fixture");
+        string next = Path.Combine(portable, "download.tmp");
+        File.WriteAllText(next, "next update");
+        File.SetLastWriteTimeUtc(next, DateTime.UtcNow.AddMinutes(1));
+        using (File.Open(payload, FileMode.Open, FileAccess.Read, FileShare.None)) {
+            if (OperatingSystem.IsWindows()) Assert(!LauncherUpdateCleanup.TryClean(app) && File.Exists(payload), "locked payload lost retry");
+        }
+        LauncherUpdateCleanup.TryClean(app);
+        Assert(!Directory.Exists(current) && Directory.GetFileSystemEntries(shared).SequenceEqual(new[] { original }) &&
+            Directory.GetFileSystemEntries(portable).SequenceEqual(new[] { next }), "stale payload retained or newer/foreign file removed");
+        Assert(File.ReadAllText(app) == "new launcher test fixture", "installed application was changed");
+    }
+
     private static void RuntimePaths(string root) {
         string originalCache = Path.Combine(root, "SharedCache");
         string lfCache = Path.Combine(root, "SharedCache-PCL-LF");

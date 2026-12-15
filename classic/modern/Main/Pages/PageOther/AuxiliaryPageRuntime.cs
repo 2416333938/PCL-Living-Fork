@@ -48,6 +48,7 @@ namespace PCL
             return new global::PCLCS.LegacyAuxiliaryNavigationHost()
             {
                 Common = global::PCL.SetupPageRuntime.Common,
+                OtherSection = id => ModMain.FrmMain.OtherSection((FormMain.PageSubType)id),
                 HiddenForceShow = new Func<global::System.Boolean>(() => global::PCL.PageSetupUI.HiddenForceShow),
                 ModpackEnabled = new Func<global::System.Boolean>(() => global::PCL.ModModpackMode.Enabled),
                 LegacyLink = global::PCL.AuxiliaryPageRuntime.LegacyLinkEnabled,

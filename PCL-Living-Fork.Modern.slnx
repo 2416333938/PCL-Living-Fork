@@ -6,10 +6,14 @@
     <Project Path="classic/PCLLF.WPF.Core/PCLLF.Classic.WPF.Core.csproj" />
   </Folder>
   <Folder Name="/Product/">
+    <Project Path="PCLLF.WorldPreview.Core/PCLLF.WorldPreview.Core.csproj" />
+    <Project Path="PCLLF.WorldPreview.Wpf/PCLLF.WorldPreview.Wpf.csproj" />
+    <Project Path="SchematicKit/SchematicKit.csproj" />
     <Project Path="modern/Core/PCLLF.Core.csproj" />
     <Project Path="PCLLF.WPF.Core/PCLLF.WPF.Core.csproj" />
     <Project Path="modern/Presentation/PCLLF.Presentation.Modern.csproj" />
     <Project Path="PCLLF.MMCC.Core/PCLLF.MMCC.Core.csproj" />
+    <Project Path="PCLLF.Agent.Core/PCLLF.Agent.Core.csproj" />
   </Folder>
   <Folder Name="/Dependencies/">
     <Project Path="MeloongCore/Shared/MeloongCore.csproj" />
@@ -23,7 +27,9 @@
     <Project Path="tests/PCLLF.Modern.Wpf.Tests/PCLLF.Modern.Wpf.Tests.csproj" />
   </Folder>
   <Folder Name="/Tests/Pure/">
+    <Project Path="tests/PCLLF.WorldPreview.Tests/PCLLF.WorldPreview.Tests.csproj" />
     <Project Path="tests/PCLLF.Migration.Tests/PCLLF.Migration.Tests.csproj" />
+    <Project Path="tests/PCLLF.Agent.Tests/PCLLF.Agent.Tests.csproj" />
   </Folder>
   <Folder Name="/Build inputs/">
     <File Path="docs/BUILDING_MODERN.md" />

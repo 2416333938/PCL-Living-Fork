@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#nullable enable annotations
 using System.Windows;
 using System.Windows.Controls;
 
@@ -6,19 +7,46 @@ namespace PCL;
 
 internal static class ClassicTools
 {
-    internal static void AddEntries(Panel menu)
-    {
-        // Scales even out the glyphs' own padding so they read as large as the circled icons above (help, about).
-        Add("投影管理", ModBase.Logo.IconButtonOpen, ChooseSchematicInstance, .76);
-        Add("账号与皮肤库", ModBase.Logo.IconButtonEdit, OpenAccounts, .78);
-        Add("日志", ClassicLogsPage.Glyph, () => ClassicLogsPage.Open(ModMain.FrmMain), .86);
+    internal const string MapGlyph = "M1,3 L6,1 11,3 16,1 V14 L11,16 6,14 1,16 Z M2.5,4 V14 L5.3,12.9 V2.9 Z M6.7,2.9 V12.9 L10.3,14.2 V4.2 Z M11.7,4.2 V14.2 L14.5,13 V3 Z";
 
-        void Add(string title, string icon, Action action, double scale)
+    internal static void AddEntries(Panel menu, Action<FrameworkElement> onCheck)
+    {
+        var existing = menu.Children.OfType<MyListItem>().ToArray();
+        menu.Children.Clear();
+        Caption("工具", true);
+        Add("LivingAgent", "M8,0 L10,6 16,8 10,10 8,16 6,10 0,8 6,6 Z M14,0 L14.5,1.5 16,2 14.5,2.5 14,4 13.5,2.5 12,2 13.5,1.5 Z",
+            .83, FormMain.PageSubType.OtherAgent);
+        Add("投影管理", ModBase.Logo.IconButtonOpen, .76, action: ChooseSchematicInstance);
+        Add("种子探索器", MapGlyph, .81, FormMain.PageSubType.OtherWorldExplorer).ToolTip = "地图预览 · 输入种子探索世界";
+        Add("账号与皮肤库", ModBase.Logo.IconButtonEdit, .78, action: OpenAccounts);
+        Restore(FormMain.PageSubType.OtherTest);
+        Caption("帮助与信息", false);
+        Restore(FormMain.PageSubType.OtherHelp);
+        var logs = Add("日志", ClassicLogsPage.Glyph, .86, FormMain.PageSubType.OtherLogs);
+        var refresh = new MyIconButton { ToolTip = "刷新", Logo = ModBase.Logo.IconButtonRefresh, LogoScale = .85 };
+        refresh.Click += (_, _) => ModMain.FrmMain?.RefreshLogs();
+        logs.Buttons = new[] { refresh };
+        Restore(FormMain.PageSubType.OtherAbout);
+
+        void Restore(FormMain.PageSubType route)
+        {
+            if (existing.FirstOrDefault(item => item.Tag?.ToString() == ((int)route).ToString()) is { } item)
+                menu.Children.Add(item);
+        }
+
+        void Caption(string title, bool first) => menu.Children.Add(new TextBlock {
+            Text = title, Margin = new Thickness(13, first ? 2 : 16, 5, 4), Opacity = .6, FontSize = 12, IsHitTestVisible = false });
+
+        MyListItem Add(string title, string icon, double scale, FormMain.PageSubType? route = null, Action? action = null)
         {
             var item = new MyListItem { Title = title, Logo = icon, LogoScale = scale, Height = 36, MinPaddingRight = 35,
-                IsScaleAnimationEnabled = false, Type = MyListItem.CheckType.Clickable };
-            item.Click += (_, _) => action();
+                IsScaleAnimationEnabled = false, Type = route.HasValue ? MyListItem.CheckType.RadioBox : MyListItem.CheckType.Clickable };
+            if (route.HasValue) {
+                item.Tag = (int)route.Value;
+                item.Check += (_, _) => onCheck(item);
+            } else item.Click += (_, _) => action!();
             menu.Children.Add(item);
+            return item;
         }
     }
 

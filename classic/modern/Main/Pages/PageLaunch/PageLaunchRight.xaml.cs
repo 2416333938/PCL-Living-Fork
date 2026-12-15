@@ -38,6 +38,11 @@ namespace PCL
             this.InitializeComponent();
             homepage = new LauncherHomepage(PanCustom, () => PanBack.ScrollToHome());
             ModMain.FrmMain.Closed += (_, _) => homepage.Dispose();
+            if (ModMain.FrmMain.AgentSession is { } agent && PanBack.Parent is Grid host)
+            {
+                host.Children.Remove(PanBack);
+                host.Children.Insert(0, agent.CreateHome(PanBack));
+            }
             DisabledPageAnimControls.Add(PanMoreSettings);
             RefreshMoreSettings(false);
         }

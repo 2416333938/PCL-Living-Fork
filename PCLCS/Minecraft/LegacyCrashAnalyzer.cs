@@ -1213,6 +1213,9 @@ public sealed partial class LegacyCrashAnalyzer<TInstance, TChanges> : ILegacyCr
             }
             if (IsManualAnalyze) return;
         }
+        /// <summary>Returns the analyzed crash summary text without displaying modal UI dialogs.</summary>
+        public string GetAnalysisSummary(bool isManualAnalyze = true) => GetAnalyzeResult(isManualAnalyze);
+
         private string GetAnalyzeResult(bool IsHandAnalyze)
         {
 

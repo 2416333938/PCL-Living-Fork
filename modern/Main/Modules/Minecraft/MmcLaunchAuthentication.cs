@@ -57,9 +57,9 @@ internal sealed class MmcLaunchAuthentication {
         ValidateJava(java);
         if (kind is null) { token.ThrowIfCancellationRequested(); return; }
         if (localAppearance is not null) {
-            var agent = await LocalSkinLaunchSupport.ReadAgentAsync(token).ConfigureAwait(false);
+            byte[] bytes = LocalSkinLaunchSupport.BundledBytes(token);
             var files = await MmcInstanceBackend<ModNet.NetFile>.PrepareLaunchSupportAsync(prepared,
-                [new(LocalSkinLaunchSupport.AgentFileName, agent.Bytes, agent.Sha256)], token).ConfigureAwait(false);
+                [new(LocalSkinLaunchSupport.AgentFileName, bytes, LocalSkinLaunchSupport.AgentSha256)], token).ConfigureAwait(false);
             var file = files.Single();
             localAgent = new(file.ActualPath, file.Sha256, file.SizeBytes);
             return;

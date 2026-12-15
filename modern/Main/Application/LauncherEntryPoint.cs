@@ -3,6 +3,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#nullable enable annotations
 extern alias classic;
 extern alias classicPresentation;
 using PCLCS.Applications;
@@ -17,9 +18,29 @@ internal static class LauncherEntryPoint {
     internal static Action<string, string>? ClassicContentAction =>
         LauncherShellSession.UsesClassic ? classic::PCLLF.Classic.ClassicFrontend.Dispatch : null;
 
-    internal static void ConfigureClassic() =>
+    internal static void ConfigureClassic() {
+        ClassicAgentSession.Configure();
+        classic::PCLLF.Classic.ClassicFrontend.ConfigureWorld(CreateClassicWorld);
         classic::PCLLF.Classic.ClassicFrontend.Configure(CreateSchematicPreview, LauncherMarkup.PrepareFragment, LoadClassicMarkup,
             LauncherMarkup.ExpandPublicTokens, Application.PrepareWebP);
+    }
+
+    internal static bool ForceCpuPreview => LauncherShellSession.UsesClassic
+        ? classic::PCL.Settings.Get<bool>("UiPreviewForceCpu") : Settings.Get<bool>("UiPreviewForceCpu");
+
+    internal static string? WorldGameRoot => LauncherShellSession.UsesClassic
+        ? classic::PCLLF.Classic.ClassicFrontend.GameRoot : ModMinecraft.McFolderSelected;
+
+    internal static bool ExploreClassicWorld(WorldSeedRequest request) =>
+        classic::PCLLF.Classic.ClassicFrontend.ExploreWorld(() => ClassicPageStyle.Adopt(new GlassWorldExplorerPage(request: request, classicStyle: true)));
+
+    private static FrameworkElement CreateClassicWorld(classic::PCLLF.Classic.ClassicSavePreview? save)
+    {
+        if (save == null) return ClassicPageStyle.Adopt(new GlassWorldExplorerPage(classicStyle: true));
+        var owner = new WorldPreviewInstance(save.Name, save.PathVersion, save.PathIndie, save.ClientJar);
+        return ClassicPageStyle.Adopt(new GlassWorldExplorerPage(owner, save.Entry, save.Close,
+            explore: request => { if (ExploreClassicWorld(request)) save.Close(); }, classicStyle: true));
+    }
 
     private static UIElement LoadClassicMarkup(XElement markup)
     {

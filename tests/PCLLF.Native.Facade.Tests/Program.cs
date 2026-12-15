@@ -40,6 +40,9 @@ internal static class Program
         ["resource-shell-sync"] = ResourceShellSyncChecks.Run,
         ["glass-modal-lifecycle"] = GlassModalLifecycleChecks.Run,
         ["custom-content-security"] = CustomContentSecurityChecks.Run,
+        ["agent-privacy"] = AgentPrivacyChecks.Run,
+        ["agent-settings"] = AgentPrivacyChecks.CheckSettings,
+        ["agent-chat-ui"] = AgentChatUiChecks.Run,
         ["workbench-commands"] = WorkbenchCommandChecks.Run,
         ["instance-delete"] = InstanceDeletionChecks.Run,
         ["launcher-update-page"] = LauncherUpdatePageChecks.Run,
@@ -64,6 +67,7 @@ internal static class Program
         ["backup-resources"] = BackupResourceChecks.Run,
         ["instance-resource-sort"] = ResourceSortChecks.Run,
         ["schematic-preview"] = SchematicPreviewChecks.Run,
+        ["world-preview"] = WorldPreviewChecks.Run,
         ["local-mod-update-marker"] = LocalModUpdateMarkerChecks.Run,
         ["world-backup-global"] = BackupResourceWorldChecks.RunGlobal,
         ["backup-preferences"] = BackupPreferenceChecks.Run,
@@ -175,6 +179,8 @@ internal static class Program
     };
     // These groups use a fresh profile or other explicit fixture inputs.
     private static readonly Dictionary<string, Action<FixtureEnvironment>> ExplicitCases = new(StringComparer.Ordinal) {
+        ["world-worker"] = WorldGenerationChecks.Run,
+        ["world-gpu"] = WorldGpuChecks.Run,
         ["ordinary-launch-assets"] = OrdinaryLaunchAssetChecks.Run,
         ["glass-onboarding-tour"] = environment => GlassWindowIntegrationChecks.Run(environment, onboardingOnly: true),
         ["launch-settings-reset"] = LaunchOptionsResetChecks.Run,
@@ -328,7 +334,8 @@ internal static class Program
                 Environment.GetEnvironmentVariable("PCLLF_GLASS_INTERACTIVE") == "1";
             bool measureMmc = args.SequenceEqual(new[] { "--groups", "mmc-launch-replay" }, StringComparer.Ordinal) &&
                 Environment.GetEnvironmentVariable("PCLLF_MMC_REPLAY_ASSETS") == "1";
-            int budget = interactiveGlass ? 600000 : measureMmc ? 125000 : 60000;
+            int budget = interactiveGlass ? 600000 : args.Any(arg=>arg.Split(',').Contains("world-worker")) ? 220000 :
+                Environment.GetEnvironmentVariable("PCLLF_MAP_BENCHMARK") is not null ? 140000 : measureMmc ? 125000 : 60000;
             int Remaining() => Math.Max(0, budget - checked((int)run.ElapsedMilliseconds));
             stdout = process.StandardOutput.ReadToEndAsync(); ObserveFault(stdout);
             stderr = process.StandardError.ReadToEndAsync(); ObserveFault(stderr);

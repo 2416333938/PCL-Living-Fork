@@ -175,6 +175,17 @@ public static global::System.String FilePathKey(global::System.String fullPath)
             var Paths = new global::System.Collections.Generic.HashSet<global::System.String>(Requirement.EnabledPaths.Concat(Requirement.MatchedPaths).Concat(Requirement.ProjectPaths).Select(FilePathKey), global::System.StringComparer.OrdinalIgnoreCase);
             var Ids = new global::System.Collections.Generic.HashSet<global::System.String>(Report.Mods.Where(Item => ((!(Item.IsMetadataOnly)) && (Paths.Contains(FilePathKey(Item.RootPath))))).SelectMany(Item => Identities(Item).Keys), global::System.StringComparer.Ordinal);
             Ids.UnionWith(Requirement.VerifiedLoaderIds);
+            // Offline hints for published projects whose libraries are also distributed as
+            // nested jars. Only the solved loader edge can satisfy a requirement. Never
+            // infer an ID from a display name, or override a pin or contrary file evidence.
+            if (Ids.Count == 0 && Paths.Count == 0 && Requirement.Kind == "required" &&
+                string.IsNullOrEmpty(Requirement.VersionId) && Report.Context.MinecraftVersion == "1.21.1" &&
+                Report.Context.LoaderVersions.ContainsKey("neoforge")) {
+                if ((Requirement.Platform, Requirement.ProjectId) is ("Modrinth", "zZO0N3W6") or ("CurseForge", "1579792"))
+                    Ids.Add("kilagraph");
+                if ((Requirement.Platform, Requirement.ProjectId) is ("Modrinth", "B1CBVXHX") or ("CurseForge", "626676"))
+                    Ids.Add("ldlib2");
+            }
             if (((Ids.Count) == (0)))
                 return new global::System.Collections.Generic.List<TMod>();
             var active = ActiveMods(Report);

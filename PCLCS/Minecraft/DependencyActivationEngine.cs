@@ -54,23 +54,41 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
     private static bool FileSatisfiesDependency(TReport report, string path, TDependency requirement) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.FileSatisfiesDependency(report, path, requirement);
     private static void BuildReport(TReport report, CancellationToken token) => ModDependencyInspection<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile>.BuildReport(report, token);
 
-    public TPlan Prepare(string root, TReport report, CancellationToken token) {
+    public TPlan Prepare(string root, TReport report, CancellationToken token) => PrepareCore(root, report, token, null);
+
+    public TPlan? PrepareLaunchRestore(string root, TReport report, TReport shown, CancellationToken token) {
+        if (report.PackOrigin is not { IsPack: true } origin || !shown.PackLaunchProjected ||
+            !ReferenceEquals(shown.PackOrigin, origin) || host.ApplyTransaction is null ||
+            !origin.Files.Any(file => file.Role == PackDependencyFileRole.AuthorDisabled && origin.ChangedForLaunch(file))) return null;
+        var restore = PrepareCore(root, report, token, shown);
+        if (restore.Enables.Count == 0) return null;
+        restore.RestoreBaseline = true;
+        return restore;
+    }
+
+    private TPlan PrepareCore(string root, TReport report, CancellationToken token, TReport? shown) {
         TPlan plan = new() { Root = Path.GetFullPath(root), Report = report, Stamp = Fingerprint(report) };
         PackDependencyOrigin? origin = report.PackOrigin?.IsPack == true ? report.PackOrigin : null;
-        if (origin is not null) {
+        if (origin is not null && shown is null) {
             plan.Notes.AddRange(origin.Notes);
             plan.Notes.Add("整合包以作者组合为基线；仅为个人新增模组规划前置，作者禁用或缺失组件不会自动启用或补装。");
             if (!origin.Complete) return plan;
         }
         HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, TReport> verified = new(StringComparer.OrdinalIgnoreCase);
-        List<string> roots = report.Mods.Where(item => !item.Enabled && (origin is null || origin.IsPersonal(item.RootPath))).Select(item => item.RootPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        bool Eligible(string path) => origin is null || (shown is null ? origin.IsPersonal(path) : origin.CanRestoreDisabled(path));
+        bool Consumer(string path) => origin is null || (shown is null ? origin.IsPersonal(path) :
+            selected.Contains(path) || origin.IsOriginalConsumer(path));
+        List<string> roots = report.Mods.Where(item => !item.Enabled).Select(item => item.RootPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Where(Eligible).ToList();
+        if (roots.Count == 0) return plan;
         TReport current = report;
         for (int round = 0; round <= 63; round++) {
             token.ThrowIfCancellationRequested();
             bool changed = false;
             foreach (TIssue issue in current.Issues.Where(item => item.KindValue == ModDependencyIssueKind.MissingRequired && item.Requirement?.KindValue == ModDependencyKind.Required &&
-                (origin is null || origin.IsPersonal(item.Owner.RootPath)))) {
+                Consumer(item.Owner.RootPath) && (shown is null || selected.Contains(item.Owner.RootPath) ||
+                    shown.Issues.Any(problem => IssueKey(problem) == IssueKey(item))))) {
                 List<string> matches = roots.Where(fileName => !selected.Contains(fileName) && FileSatisfiesDependency(current, fileName, issue.Requirement)).ToList();
                 if (matches.Count != 1) continue;
                 selected.Add(matches[0]); changed = true;
@@ -79,7 +97,9 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
             // mapping to one disabled archive can propose an activation.
             if (report.Context.LoaderKnown && !string.IsNullOrEmpty(report.Context.MinecraftVersion))
                 foreach (var relation in PlatformRequired(report, selected)) {
-                    if (origin is not null && !origin.IsPersonal(relation.File.FullPath)) continue;
+                    if (!Consumer(relation.File.FullPath)) continue;
+                    if (shown != null && !selected.Contains(relation.File.FullPath) &&
+                        shown.LaunchPlatformFilter?.Invoke(relation.File, relation.Dependency) != true) continue;
                     if (relation.Dependency.EnabledPaths.Count > 0 || relation.Dependency.MatchedPaths.Any(selected.Contains)) continue;
                     var matches = roots.Where(path => relation.Dependency.MatchedPaths.Any(value => SameFilePath(value, path))).ToArray();
                     if (matches.Length != 1) continue;
@@ -98,6 +118,15 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                     } catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
                 }
             if (!changed) break;
+            if (shown != null) {
+                foreach (string path in selected.Where(path => !verified.ContainsKey(path))) {
+                    var metadata = ModDependencyInspection<TContext,TMod,TDependency,TEdge,TIssue,TImpact,TReport,TOnlineProject,TOnlineDependency,TOnlineFile>
+                        .ReadSingleArchive(path, report.Context, token);
+                    if (metadata.MetadataIncomplete || !metadata.Mods.Any(mod => !mod.IsNested && !mod.IsMetadataOnly &&
+                        !mod.IncompatibleLoader && !mod.IsCandidate)) return plan;
+                    verified[path] = metadata;
+                }
+            }
             current = WithEnabledFiles(report, selected, token);
             foreach (var entry in verified) {
                 current.Mods.RemoveAll(mod => SameFilePath(mod.RootPath, entry.Key));

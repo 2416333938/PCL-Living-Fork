@@ -19,7 +19,8 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
             Context = report.Context, Builtins = report.Builtins, Mods = report.Mods,
             Edges = report.Edges, ReverseDependencies = report.ReverseDependencies, PackOrigin = origin,
             OnlineFiles = report.OnlineFiles, OnlineAttempted = report.OnlineAttempted,
-            OnlineCheckedAtUtc = report.OnlineCheckedAtUtc, OnlineRequests = report.OnlineRequests
+            OnlineCheckedAtUtc = report.OnlineCheckedAtUtc, OnlineRequests = report.OnlineRequests,
+            OnlineIncomplete = report.OnlineIncomplete, OnlineTimedOut = report.OnlineTimedOut, OnlineCancelled = report.OnlineCancelled
         };
         var actualByPath = report.Mods.Where(mod => !string.IsNullOrEmpty(mod.RootPath))
             .ToLookup(mod => FilePathKey(mod.RootPath), LaunchPaths);

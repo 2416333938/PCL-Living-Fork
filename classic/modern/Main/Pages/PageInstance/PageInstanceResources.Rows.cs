@@ -23,6 +23,7 @@ namespace PCL
         {
             private readonly MyLocalModItem Row;
             private readonly MyIconButton Preview;
+            private readonly bool SaveRow;
             public RowAdapter(PageInstanceResources Page, ResourceRowActions Actions)
             {
                 Row = new MyLocalModItem()
@@ -34,16 +35,26 @@ namespace PCL
                     if (Actions.SelectionChanged(this))
                         e.Handled = true;
                 };
-                Row.Click += (Sender, Args) => Actions.Click(this);
+                SaveRow = Page.Kind == InstanceResourceKind.Saves;
+                Row.Click += (_, args) =>
+                {
+                    if (SaveRow && Entry is { IsDirectory: true } && Page.Controller.SelectedPaths.Count == 0 &&
+                        System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.None)
+                    {
+                        args.Handled = true;
+                        Page.PreviewSave(Entry);
+                    }
+                    else Actions.Click(this);
+                };
                 Row.MouseRightButtonUp += (Sender, e) => Actions.Details(Row.ResourceEntry);
                 Row.ResourceUpdateRequested = new Action(() => Actions.Update(Row.ResourceEntry));
                 Row.ResourceDetailsRequested = new Action(() => Actions.Details(Row.ResourceEntry));
                 if (Page.Kind == InstanceResourceKind.Schematics)
                     Row.ResourceFolderRequested = () => Actions.EnterFolder(Row.ResourceEntry);
-                Row.Buttons = NativeRowButtons(Page.Kind, Row, Actions, out Preview);
+                Row.Buttons = NativeRowButtons(Page, Row, Actions, out Preview);
                 Row.MouseLeftButtonDown += (Sender, e) =>
                 {
-                    if (e.ClickCount == 2)
+                    if (!SaveRow && e.ClickCount == 2)
                         Actions.EnterFolder(Row.ResourceEntry);
                 };
             }
@@ -80,13 +91,14 @@ namespace PCL
             public void Bind(InstanceResourceEntry Value, InstanceResourceOnlineInfo Info)
             {
                 Row.BindResource(Value, Info);
-                if (Preview != null) Preview.Visibility = !Value.IsDirectory && SchematicKit.SchematicFormats.IsSchematicFile(Value.FullPath)
+                if (Preview != null) Preview.Visibility = (SaveRow ? Value.IsDirectory : !Value.IsDirectory && SchematicKit.SchematicFormats.IsSchematicFile(Value.FullPath))
                     ? Visibility.Visible : Visibility.Collapsed;
             }
         }
 
-        private static List<MyIconButton> NativeRowButtons(InstanceResourceKind Kind, MyLocalModItem Row, ResourceRowActions Actions, out MyIconButton previewButton)
+        private static List<MyIconButton> NativeRowButtons(PageInstanceResources page, MyLocalModItem Row, ResourceRowActions Actions, out MyIconButton previewButton)
         {
+            var Kind = page.Kind;
             previewButton = null;
             var Buttons = new List<MyIconButton>();
             if (Actions.CanPlay())
@@ -101,6 +113,12 @@ namespace PCL
                 Buttons.Add(Play);
             }
 
+            if (Kind == InstanceResourceKind.Saves)
+            {
+                var map = previewButton = new MyIconButton { Logo = ClassicTools.MapGlyph, LogoScale = .9, ToolTip = "地图预览" };
+                map.Click += (_, _) => page.PreviewSave(Row.ResourceEntry);
+                Buttons.Add(map);
+            }
             if (Kind == InstanceResourceKind.Schematics)
             {
                 var preview = previewButton = new MyIconButton { Visibility = Visibility.Collapsed, Logo = LocalResourceUi.PlayLogo, ToolTip = "3D 投影预览" };

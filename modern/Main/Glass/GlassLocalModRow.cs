@@ -52,10 +52,12 @@ public sealed class GlassLocalModRow : Grid
         Background = Brushes.Transparent; // the whole row, not just the text, tracks the pointer
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition());
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // hover actions
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // persistent favorite
         // Edge-to-edge hover band behind the whole row; it fades in and out on a short spring.
         var band = new Border { IsHitTestVisible = false, Opacity = 0 };
         band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
-        SetColumnSpan(band, 2);
+        SetColumnSpan(band, 4);
         Children.Add(band);
         var hover = new PCLLF.Wpf.Motion.SpringMotion(this, 0, value => band.Opacity = Math.Clamp(value, 0, 1), new PCLLF.Wpf.Motion.SpringParameters(.18, 1));
         MouseEnter += (_, _) => hover.Retarget(1);
@@ -122,22 +124,22 @@ public sealed class GlassLocalModRow : Grid
         _body.PreviewMouseRightButtonUp += OpenDetails;
         _check.PreviewMouseRightButtonUp += OpenDetails;
         SetColumn(_body, 1);
+        SetColumnSpan(_body, 2); // Hover commands cover the faded label without reflowing the row.
         Children.Add(_body);
 
         _favorite = CreateButton("收藏", ModBase.Logo.IconButtonLikeLine);
         _favorite.Click += (_, _) => { if (Entry.Project is { } project) ResourceFavorites.Toggle(project, Entry.ProjectVersion); };
         ResourceFavorites.Observe(this, (_, _) => RefreshFavorite());
-        // Row actions (update, favorite and the page's commands) appear while the row is hovered or focused.
-        _actions.Children.Add(_favorite);
-        // Overlay the actions so hovering preserves the row's layout.
-        SetColumn(_actions, 1);
+        SetColumn(_favorite, 3);
+        Children.Add(_favorite);
+        SetColumn(_actions, 2);
         Children.Add(_actions);
         _actions.Visibility = Visibility.Collapsed;
         _actions.SizeChanged += (_, _) => UpdateActionMask();
         _labels.SizeChanged += (_, _) => UpdateActionMask();
         var separator = new Border { Height = .7, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(76, 0, 8, 0), IsHitTestVisible = false };
         separator.SetResourceReference(Border.BackgroundProperty, "GlassPresentationSeparator");
-        SetColumnSpan(separator, 2);
+        SetColumnSpan(separator, 4);
         Children.Add(separator);
         MouseEnter += (_, _) => RefreshActionVisibility(true);
         MouseLeave += (_, _) => RefreshActionVisibility(IsKeyboardFocusWithin);
@@ -154,7 +156,7 @@ public sealed class GlassLocalModRow : Grid
 
     internal void SetButtons(IEnumerable<Button> buttons)
     {
-        while (_actions.Children.Count > 1) _actions.Children.RemoveAt(1);
+        _actions.Children.Clear();
         foreach (var button in buttons) _actions.Children.Add(button);
     }
 

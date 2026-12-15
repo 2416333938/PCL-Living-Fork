@@ -1,9 +1,13 @@
 ﻿#requires -Version 5.1
 # Pure read-only log admission policy. This never touches a process/profile/UI.
 function Get-ReviewedUpgradeCaption([string]$NativeVersion) {
- if($NativeVersion -cnotin @('dev_edition','1.4.0-pre-4','1.4.0','1.4.1','1.4.2-pre-1','1.4.3','1.5.0','1.5.1','1.6.0-pre-1','1.6.0-pre-2','1.6.0-pre-3','1.6.0-pre-4','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1')){throw 'PENDING: Native upgrade notice version has not been reviewed.'}
+ if($NativeVersion -cnotin @('dev_edition','1.4.0-pre-4','1.4.0','1.4.1','1.4.2-pre-1','1.4.3','1.5.0','1.5.1','1.6.0-pre-1','1.6.0-pre-2','1.6.0-pre-3','1.6.0-pre-4','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1','1.8.0-pre-1')){throw 'PENDING: Native upgrade notice version has not been reviewed.'}
  $nl=[string][char]13+[char]10
- if($NativeVersion -cin @('dev_edition','1.7.1')){
+ if($NativeVersion -cin @('dev_edition','1.8.0-pre-1')){
+  $highlights='- 新增可选的 LivingAgent，支持分析崩溃日志、检查模组和管理实例'+$nl+'- 新旧界面都可预览存档和探索种子，支持 2D、3D 与自由飞行'+$nl+'- 改进启动前模组检查、前置补全和冲突处理，检查过程可随运行栈导出'+$nl+'- 修复弹窗关闭时背景抖动，更新成功后自动清理旧更新文件'+$nl+'- Windows x64 预发布版需 .NET 10 Desktop Runtime'
+  return 'PCL Living Fork '+$NativeVersion+$nl+$nl+$highlights
+ }
+ if($NativeVersion -ceq '1.7.1'){
   $highlights='- Mod、地图、数据包、资源包和光影包支持一键安装到所选实例，也可单独另存为'+$nl+'- 收藏批量下载优先显示当前实例，修复部分 Mod 兼容性预检误报'+$nl+'- 游戏日志支持导出运行栈，音乐播放器新增单曲循环'+$nl+'- 改进账号切换和投影预览，修复部分实例无法更新 Mod 的问题'+$nl+'- Windows x64 正式版需 .NET 10 Desktop Runtime'
   return 'PCL Living Fork '+$NativeVersion+$nl+$nl+$highlights
  }
@@ -54,9 +58,9 @@ function Get-ReviewedUpgradeCaption([string]$NativeVersion) {
  return 'PCL Living Fork '+$NativeVersion+$nl+$nl+$highlights
 }
 function Get-ReviewedStartupNoticeTitle([string]$NativeVersion,[string]$NativeStyle='plain') {
- if($NativeVersion -cnotin @('dev_edition','1.3.5-pre-3','1.4.0-pre-4','1.4.0','1.4.1','1.4.2-pre-1','1.4.3','1.5.0','1.5.1','1.6.0-pre-1','1.6.0-pre-2','1.6.0-pre-3','1.6.0-pre-4','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1')){throw 'PENDING: Native startup notice version has not been reviewed.'}
+ if($NativeVersion -cnotin @('dev_edition','1.3.5-pre-3','1.4.0-pre-4','1.4.0','1.4.1','1.4.2-pre-1','1.4.3','1.5.0','1.5.1','1.6.0-pre-1','1.6.0-pre-2','1.6.0-pre-3','1.6.0-pre-4','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1','1.8.0-pre-1')){throw 'PENDING: Native startup notice version has not been reviewed.'}
  if($NativeStyle -ceq 'plain'){return 'PCL Living Fork '+$NativeVersion+' 版本说明'}
- if($NativeStyle -cnotin @('markdown','markdown-suppress') -or $NativeVersion -cnotin @('dev_edition','1.4.0','1.4.1','1.4.2-pre-1','1.4.3','1.5.0','1.5.1','1.6.0-pre-1','1.6.0-pre-2','1.6.0-pre-3','1.6.0-pre-4','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1') -or ($NativeStyle -ceq 'markdown' -and $NativeVersion -cnotin @('1.4.0','1.4.1','1.4.3','1.5.0','1.5.1','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1'))){throw 'PENDING: Native startup notice style/version has not been reviewed.'}
+ if($NativeStyle -cnotin @('markdown','markdown-suppress') -or $NativeVersion -cnotin @('dev_edition','1.4.0','1.4.1','1.4.2-pre-1','1.4.3','1.5.0','1.5.1','1.6.0-pre-1','1.6.0-pre-2','1.6.0-pre-3','1.6.0-pre-4','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1','1.8.0-pre-1') -or ($NativeStyle -ceq 'markdown' -and $NativeVersion -cnotin @('1.4.0','1.4.1','1.4.3','1.5.0','1.5.1','1.6.0','1.6.1','1.6.2','1.7.0','1.7.1'))){throw 'PENDING: Native startup notice style/version has not been reviewed.'}
  return 'PCL Living Fork '+$NativeVersion+' 更新说明'
 }
 function Get-ReviewedNativeStartupNotice([object]$NativeProof) {

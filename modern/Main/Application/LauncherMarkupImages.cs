@@ -16,6 +16,7 @@ internal static class LauncherMarkupImages
 {
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromDays(7);
     private static readonly SemaphoreSlim Downloads = new(4);
+    private static readonly SemaphoreSlim CacheReads = new(3);
 
     internal static string CachePath(string tempRoot, string address) =>
         Path.Combine(tempRoot, "MyImage", address.GetStableHashCode() + ".png");
@@ -23,7 +24,15 @@ internal static class LauncherMarkupImages
     internal static bool IsRemote(string? address) =>
         Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) && LauncherContentDownload.IsHttps(uri);
 
-    internal static Task<(BitmapSource? Image, bool Fresh)> ReadCacheAsync(string path, CancellationToken cancellation) =>
+    internal static async Task<(BitmapSource? Image, bool Fresh)> ReadCacheAsync(string path, CancellationToken cancellation)
+    {
+        await CacheReads.WaitAsync(cancellation).ConfigureAwait(false);
+        try {
+            return await ReadCacheCoreAsync(path, cancellation).ConfigureAwait(false);
+        } finally { CacheReads.Release(); }
+    }
+
+    private static Task<(BitmapSource? Image, bool Fresh)> ReadCacheCoreAsync(string path, CancellationToken cancellation) =>
         Task.Run<(BitmapSource? Image, bool Fresh)>(() => {
             try {
                 DateTime written = File.GetLastWriteTimeUtc(path);

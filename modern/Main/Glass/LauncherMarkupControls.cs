@@ -275,9 +275,11 @@ public sealed class LauncherMarkupImage : Image
         value => value is double radius && double.IsFinite(radius) && radius >= 0);
     private CancellationTokenSource? _loading;
     private RectangleGeometry? _roundedClip;
+    private DateTime _reuseUntil;
     public LauncherMarkupImage()
     {
         Loaded += (_, _) => Load();
+        IsVisibleChanged += (_, _) => { if (IsVisible && IsLoaded) Load(); };
         Unloaded += (_, _) => _loading?.Cancel();
         SizeChanged += (_, _) => UpdateClip();
     }
@@ -302,18 +304,23 @@ public sealed class LauncherMarkupImage : Image
     private static void Update(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
         var image = (LauncherMarkupImage)target;
+        image._reuseUntil = default;
+        image._loading?.Cancel();
+        image._loading = null;
         if (image.IsLoaded) image.Load();
     }
 
     private async void Load()
     {
-        _loading?.Cancel();
+        if (!IsVisible || _loading is { IsCancellationRequested: false }) return;
+        // Reattaching the cached homepage must not decode all its unchanged images again.
+        if (EnableCache && base.Source != null && DateTime.UtcNow < _reuseUntil) return;
         using var request = new CancellationTokenSource();
         _loading = request;
         try {
             string? source = Source, fallback = FallbackSource;
             if (string.IsNullOrWhiteSpace(source)) { base.Source = null; return; }
-            if (ReadEmbedded(source) is { } embedded) { base.Source = embedded; return; }
+            if (ReadEmbedded(source) is { } embedded) { base.Source = embedded; _reuseUntil = DateTime.MaxValue; return; }
             if (!LauncherMarkupImages.IsRemote(source) && !LauncherMarkupImages.IsRemote(fallback)) {
                 base.Source = ReadEmbedded(fallback);
                 return;
@@ -322,11 +329,12 @@ public sealed class LauncherMarkupImage : Image
             (BitmapSource? Image, bool Fresh) cache = path is null ? default : await LauncherMarkupImages.ReadCacheAsync(path, request.Token);
             request.Token.ThrowIfCancellationRequested();
             base.Source = cache.Image ?? ReadEmbedded(LoadingSource);
-            if (cache.Fresh) return;
+            if (cache.Fresh) { _reuseUntil = DateTime.UtcNow.AddMinutes(10); return; }
 
             ImageSource? downloaded = await LauncherMarkupImages.DownloadAsync(source, fallback, path, request.Token);
             request.Token.ThrowIfCancellationRequested();
             base.Source = downloaded ?? cache.Image ?? ReadEmbedded(fallback) ?? base.Source;
+            if (downloaded != null) _reuseUntil = DateTime.UtcNow.AddMinutes(10);
         } catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception error) {
             MeloongCore.Logger.Warn("无法加载自定义内容的图片（" + error.GetType().Name + "）");

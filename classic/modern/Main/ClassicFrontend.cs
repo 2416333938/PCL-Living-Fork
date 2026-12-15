@@ -7,7 +7,7 @@ using PCL;
 namespace PCLLF.Classic;
 
 /// <summary>Hosts the classic LF window on the launcher's STA thread.</summary>
-public static class ClassicFrontend
+public static partial class ClassicFrontend
 {
     private static Action<int> RequestSwitch { get; set; }
     /// <summary>Builds the workbench 3D schematic viewer (entry, loader, close, open details); the classic window hosts it in-window.</summary>

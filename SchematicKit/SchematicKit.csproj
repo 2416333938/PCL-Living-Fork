@@ -17,6 +17,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <ProjectReference Include="../PCLLF.WorldPreview.Core/PCLLF.WorldPreview.Core.csproj" />
         <PackageReference Include="fNbt" Version="1.0.0" />
     </ItemGroup>
 </Project>

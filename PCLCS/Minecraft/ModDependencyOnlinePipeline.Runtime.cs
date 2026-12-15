@@ -44,7 +44,12 @@ public sealed partial class ModDependencyOnlinePipeline<TContext,TMod,TDependenc
                     requirement.VerifiedLoaderIds.AddRange(saved.OfType<JValue>().Select(value=>value.Value as string).OfType<string>().Where(value=>!string.IsNullOrWhiteSpace(value)));
                     continue;
                 }
-                if (work.ArchiveReads >= 2) continue;
+                if (ModDependencyInspection<TContext,TMod,TDependency,TEdge,TIssue,TImpact,TReport,TOnlineProject,TOnlineDependency,TOnlineFile>
+                    .RuntimeProvidersForPlatformDependency(work.Report, file.FullPath, requirement).Count != 0) continue;
+                if (work.ArchiveReads >= 2) {
+                    work.Report.OnlineIncomplete = true;
+                    continue;
+                }
                 work.Check();
                 try {
                     JToken? version = ReferenceVersion(requirement,work);
@@ -53,6 +58,22 @@ public sealed partial class ModDependencyOnlinePipeline<TContext,TMod,TDependenc
                     string url = (string?)archive["url"] ?? "";
                     long size = (long?)archive["size"] ?? 0;
                     string hash = (string?)archive["hash"] ?? "";
+                    // A verified SHA-1 already present locally also bridges an exact file
+                    // published on the other catalog. No second archive download is needed.
+                    if (hash.Length == 40 && hash.All(Uri.IsHexDigit) && size > 0) {
+                        var local = work.Report.OnlineFiles.FirstOrDefault(item => item.Enabled &&
+                            string.Equals(item.Sha1, hash, StringComparison.OrdinalIgnoreCase));
+                        if (local != null) {
+                            var idsHere = work.Report.Mods.Where(mod => mod.Enabled && !mod.IsNested && !mod.IsMetadataOnly &&
+                                !mod.IncompatibleLoader && string.Equals(mod.RootPath, local.FullPath, StringComparison.OrdinalIgnoreCase))
+                                .Select(mod => mod.Id).Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToArray();
+                            if (idsHere.Length > 0) {
+                                requirement.VerifiedLoaderIds.AddRange(idsHere);
+                                work.Cache.Write(key, new JArray(idsHere), work.Now(), work.Lifetime(true));
+                                continue;
+                            }
+                        }
+                    }
                     if (size <= 0 || size > 4L*1024*1024 || !ModDependencyTransport.IsAllowedArchive(url) ||
                         hash.Length is not (32 or 40 or 128) || hash.Any(value=>!Uri.IsHexDigit(value))) continue;
                     if (work.Report.OnlineRequests >= Math.Max(1,Math.Min(work.Options.RefreshAllFiles ? 256 : 20,work.Options.MaxRequests))) return;
@@ -75,10 +96,12 @@ public sealed partial class ModDependencyOnlinePipeline<TContext,TMod,TDependenc
                     work.Cache.Write(key,new JArray(ids),work.Now(),work.Lifetime(true));
                 } catch (OperationCanceledException) {
                     work.Check();
+                    work.Report.OnlineIncomplete = true;
                     work.Cache.Write(key,new JArray(),work.Now(),TimeSpan.FromSeconds(30));
                     work.Note("部分跨平台前置的元数据验证超时，保留原始声明供核对。");
                 } catch (Exception error) when (error is IOException || error is HttpRequestException || error is JsonException ||
                     error is FormatException || error is ArgumentException || error is InvalidOperationException || error is OverflowException) {
+                    work.Report.OnlineIncomplete = true;
                     work.Cache.Write(key,new JArray(),work.Now(),TimeSpan.FromSeconds(30));
                     work.Note("部分跨平台前置的元数据未能验证，保留原始声明供核对。");
                 }

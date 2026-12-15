@@ -178,14 +178,20 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
             .Where(value => value.IsExact).Select(value => Key(value.Platform, value.ProjectId)), StringComparer.Ordinal);
         Queue<Requirement> pending = new();
         HashSet<string> flexibleProjects = new(StringComparer.Ordinal);
+        var localOnly = new Dictionary<string, string>(StringComparer.Ordinal);
+        var installedByHash = report.OnlineFiles.Where(file => file.Sha1?.Length == 40)
+            .ToLookup(file => file.Sha1, StringComparer.OrdinalIgnoreCase);
+        var platformRules = report.OnlineFiles.Where(file => file.Enabled).SelectMany(file => file.Matches)
+            .Where(project => project.IsExact).SelectMany(project => project.Dependencies)
+            .ToLookup(dep => Key(dep.Platform, dep.ProjectId), StringComparer.Ordinal);
         foreach (TOnlineFile file in report.OnlineFiles.Where(value => value.Enabled &&
             (personalRepairRoots is null || personalRepairRoots.Contains(FilePathKey(value.FullPath))))) {
             List<TOnlineProject> matches = file.Matches.Where(value => value.IsExact).OrderBy(value => SameText(value.Platform, "Modrinth") ? 0 : 1).ToList();
             if (matches.Count == 0) continue;
-            TOnlineProject match = matches[0];
             List<TIssue> missing = report.Issues.Where(issue => issue.KindValue == ModDependencyIssueKind.MissingRequired && SameFilePath(issue.Owner.RootPath, file.FullPath)).ToList();
             if (legacy && !missing.Any(value => value.IsError)) continue;
             bool localRanges = missing.Count > 0 && missing.All(issue => issue.Requirement is not null && !issue.Requirement.IsUnknown && issue.Requirement.Children.Count == 0 && IsRange(issue.Requirement.Versions));
+            foreach (TOnlineProject match in matches)
             foreach (TOnlineDependency dependency in match.Dependencies.Where(value => SameText(value.Kind, "required"))) {
                 if (ModDependencyInspection<TContext,TMod,TDependency,TEdge,TIssue,TImpact,TReport,TOnlineProject,TOnlineDependency,TOnlineFile>.RuntimeProvidersForPlatformDependency(report, file.FullPath, dependency).Count > 0) continue;
                 TMod? owner = report.Mods.FirstOrDefault(value => !value.IsNested && SameFilePath(value.RootPath, file.FullPath));
@@ -193,15 +199,40 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                 if (localRanges || string.IsNullOrEmpty(dependency.VersionId)) flexibleProjects.Add(Key(dependency.Platform, dependency.ProjectId));
             }
         }
+        // Some projects only declare the dependency in the jar. Never resolve those
+        // by fuzzy search. For the known NeoForge LDLib2 split, also require the
+        // staged jar to satisfy every requesting loader edge before committing.
+        if (origin is null && report.Context.MinecraftVersion == "1.21.1" && Loader(report.Context) == ModLoaders.NeoForge &&
+            !report.Mods.Any(mod => mod.Id == "ldlib2" || mod.Provides.ContainsKey("ldlib2")) &&
+            !pending.Any(need => (need.Platform, need.Project) is ("Modrinth", "B1CBVXHX") or ("CurseForge", "626676"))) {
+            foreach (var issue in report.Issues.Where(issue => issue.IsError && issue.KindValue == ModDependencyIssueKind.MissingRequired &&
+                issue.Requirement is { Id: "ldlib2", IsUnknown: false, Children.Count: 0 } && issue.Owner.Enabled && !issue.Owner.IsCandidate)) {
+                pending.Enqueue(new Requirement { Platform = "Modrinth", Project = "B1CBVXHX", Owner = issue.Owner.Name ?? issue.Owner.Id });
+                localOnly[Key("Modrinth", "B1CBVXHX")] = "ldlib2";
+            }
+        }
         Dictionary<string, TItem> selected = new(StringComparer.Ordinal);
         HashSet<string> visited = new(StringComparer.Ordinal);
+        HashSet<string> unavailable = new(StringComparer.Ordinal);
         int requestCount = 0;
         JToken? Request(string url) {
             budget.Token.ThrowIfCancellationRequested();
             if (options is null && cached.TryGetValue(url, out Tuple<DateTime, JToken>? saved) && saved.Item1 > DateTime.UtcNow) return saved.Item2.DeepClone();
+            string endpoint = new Uri(url).Host;
+            if (unavailable.Contains(endpoint)) return null;
             requestCount = checked(requestCount + 1);
             if (requestCount > 64) throw new IOException("依赖项目过多，已停止继续查询。");
-            JToken? data = (configuration.Request ?? host.DefaultRequest)(url, HttpMethod.Get, null, budget.Token);
+            JToken? data;
+            try {
+                data = (configuration.Request ?? host.DefaultRequest)(url, HttpMethod.Get, null, budget.Token);
+            } catch (Exception error) when (error is HttpRequestException or ModDependencyHttpFailure or TimeoutException ||
+                error is OperationCanceledException && !budget.IsCancellationRequested) {
+                // A catalog outage must not discard verified candidates from the other one.
+                budget.Token.ThrowIfCancellationRequested();
+                unavailable.Add(endpoint);
+                result.Notes.Add(endpoint + " 暂时无法查询，本次只处理能确认的前置。");
+                return null;
+            }
             if (options is null && data is not null) {
                 if (cached.Count > 256) cached.Clear();
                 cached[url] = Tuple.Create(DateTime.UtcNow.AddMinutes(10), data.DeepClone());
@@ -217,6 +248,10 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                 if (!ValidId(need.Platform, need.Project)) continue;
                 string identity = Key(need.Platform, need.Project);
                 string? fixedVersion = flexibleProjects.Contains(identity) ? "" : need.Version;
+                if (platformRules[identity].Any(rule => rule.Kind == "incompatible" && string.IsNullOrEmpty(rule.VersionId))) {
+                    result.Notes.Add("平台同时声明必需和不兼容，未自动安装：" + need.Project);
+                    continue;
+                }
                 DependencyReplacementData? replacement = FindAuthorReplacement(report, need.Platform, need.Project);
                 if (existing.Contains(identity) && replacement is null) continue;
                 if (origin?.ProtectsProject(need.Platform, need.Project) == true && replacement is null) {
@@ -234,7 +269,7 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                     result.Notes.Add(name + " 已安装但被禁用，请在模组管理中选择兼容版本后启用。"); continue;
                 }
                 if (selected.TryGetValue(identity, out TItem? entry)) {
-                    if (!SameText(fixedVersion, "") && !SameText(host.Id(entry.Version), fixedVersion)) throw new IOException("不同模组要求不同的固定依赖版本，需手动处理：" + entry.Name);
+                    if (!SameText(fixedVersion, "") && !entry.Covers(need.Platform, need.Project, fixedVersion)) throw new IOException("不同模组要求不同的固定依赖版本，需手动处理：" + entry.Name);
                     if (SameText(fixedVersion, "") && !SameText(need.Version, "") && !SameText(host.Id(entry.Version), need.Version))
                         result.Notes.Add(entry.Name + " 的平台记录指向较早文件；本次已合并未锁定的声明，安装前将核对各模组的实际版本要求。");
                     if (!entry.RequiredBy.Contains(need.Owner)) entry.RequiredBy.Add(need.Owner);
@@ -261,12 +296,54 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                         if (!SameText(S(raw[SameText(need.Platform, "Modrinth") ? "project_id" : "modId"]), need.Project)) continue;
                         TVersion? version = ParseVersion(raw, need.Platform);
                         if (!Compatible(version, report.Context) || (!SameText(fixedVersion, "") && !SameText(host.Id(version!), fixedVersion))) continue;
+                        if (platformRules[identity].Any(rule => rule.Kind == "incompatible" && rule.VersionId == host.Id(version!))) continue;
                         candidates.Add(new TItem { Platform = need.Platform, ProjectId = need.Project, Name = S(project[SameText(need.Platform, "Modrinth") ? "title" : "name"]), Version = version!, Raw = raw });
                     } catch (Exception error) when (error is not OperationCanceledException) { }
                 }
                 entry = candidates.OrderBy(value => host.ReleaseType(value.Version)).ThenByDescending(value => host.ReleaseDate(value.Version)).FirstOrDefault();
                 if (entry is null) { result.Notes.Add("没有找到匹配当前游戏版本和加载器的可下载前置：" + S(project[SameText(need.Platform, "Modrinth") ? "title" : "name"])); continue; }
+                // A second catalog's fingerprint lookup may have missed an installed file.
+                // Match its full SHA-1 against the compatible releases, never just the filename.
+                if (replacement is null && !localOnly.ContainsKey(identity)) {
+                    var local = candidates.SelectMany(candidate => installedByHash[host.Hash(candidate.Version) ?? ""]
+                        .Select(file => (File: file, Version: host.Id(candidate.Version)))).OrderByDescending(pair => pair.File.Enabled).FirstOrDefault();
+                    if (local.File != null) {
+                        if (!local.File.Enabled) {
+                            result.Notes.Add("前置已安装但被禁用，未重复下载：" + entry.Name);
+                            continue;
+                        }
+                        foreach (var dependency in platformRules[identity].Where(dep => dep.Kind == "required" &&
+                            (string.IsNullOrEmpty(dep.VersionId) || dep.VersionId == local.Version))) {
+                            if (!dependency.EnabledPaths.Contains(local.File.FullPath)) dependency.EnabledPaths.Add(local.File.FullPath);
+                        }
+                        existing.Add(identity);
+                        continue;
+                    }
+                }
+                // Identical files are often published under unrelated project IDs. A title or
+                // filename is not enough to merge them. Neither are short CurseForge fingerprints.
+                if (replacement is null) {
+                    var same = result.Items.FirstOrDefault(item => item.Platform != need.Platform && item.Replacement is null &&
+                        host.Hash(item.Version)?.Length == 40 && candidates.Any(candidate =>
+                            host.Size(candidate.Version) == host.Size(item.Version) &&
+                            SameText(host.Hash(candidate.Version), host.Hash(item.Version))));
+                    if (same != null) {
+                        var equivalent = candidates.First(candidate => host.Size(candidate.Version) == host.Size(same.Version) &&
+                            SameText(host.Hash(candidate.Version), host.Hash(same.Version)));
+                        same.EquivalentFiles.Add((need.Platform, need.Project, ""));
+                        same.EquivalentFiles.Add((need.Platform, need.Project, host.Id(equivalent.Version) ?? ""));
+                        if (!string.IsNullOrEmpty(fixedVersion)) same.Alternatives.Clear();
+                        if (!same.RequiredBy.Contains(need.Owner)) same.RequiredBy.Add(need.Owner);
+                        selected.Add(identity, same);
+                        foreach (Requirement child in Required(equivalent.Raw, need.Platform, same.Name)) {
+                            if (string.IsNullOrEmpty(child.Version)) flexibleProjects.Add(Key(child.Platform, child.Project));
+                            pending.Enqueue(child);
+                        }
+                        continue;
+                    }
+                }
                 entry.Replacement = replacement;
+                if (localOnly.TryGetValue(identity, out var loaderId)) entry.ExpectedLoaderId = loaderId;
                 if (replacement is not null) result.Notes.Add("拟替换作者版本 " + Path.GetFileName(replacement.Source) + " → " + host.FileName(entry.Version) + "；须明确确认并通过整包完整依赖与冲突验证，保留作者原始基线。");
                 if (replacement is null && SameText(fixedVersion, "")) entry.Alternatives.AddRange(candidates.Where(value => !ReferenceEquals(value, entry)).OrderBy(value => host.ReleaseType(value.Version)).ThenByDescending(value => host.ReleaseDate(value.Version)).Take(7));
                 entry.RequiredBy.Add(need.Owner); selected.Add(identity, entry); result.Items.Add(entry);

@@ -41,6 +41,7 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
                 if (nextVersion is null) throw new IOException(error.Message + "\r\n没有找到其他可验证的兼容候选。", error);
                 host.Info("前置候选不兼容，尝试较早版本：" + entry.Name + " " + host.Display(nextVersion.Version));
                 entry.Version = nextVersion.Version; entry.Raw = nextVersion.Raw;
+                entry.EquivalentFiles.Clear();
             }
         }
         throw new IOException("兼容版本尝试次数已达上限，未自动安装。");
@@ -54,12 +55,13 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
     }
     private int InstallAttempt(TPlan plan, CancellationToken token, Action<List<TNetFile>, CancellationToken>? download) {
         token.ThrowIfCancellationRequested();
-        if (plan.Items.Count == 0 && plan.Enables.Count == 0) return 0;
+        if (plan.Items.Count == 0 && plan.Enables.Count == 0 && plan.Restores.Count == 0 && plan.DisableOptions.Count == 0) return 0;
         TReport before = plan.Report.PackOrigin?.IsPack == true
             ? ModDependencyInspection<TContext,TMod,TDependency,TEdge,TIssue,TImpact,TReport,TOnlineProject,TOnlineDependency,TOnlineFile>.ScanRaw(plan.Root, plan.Report.Context, token, true)
             : Inspect(plan.Root, plan.Report.Context, token);
         before.PackOrigin = plan.Report.PackOrigin?.Refresh(token);
         if (!SameText(Fingerprint(before), plan.Stamp)) throw new IOException("模组文件已变化，请重新启动以检查依赖。");
+        if (plan.DisableOptions.Count != 0) return ApplyDisableChoice(plan, before, token);
         ValidatePackPolicy(plan, before.PackOrigin);
         var replacements = plan.Items.Where(item => item.Replacement is not null).Select(item => item.Replacement!).ToArray();
         string stage = Path.Combine(plan.Root, ".pcl-import-" + Guid.NewGuid().ToString("N"));
@@ -67,6 +69,15 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
         List<TActivation> enabled = new();
         host.EnsureWithin(plan.Root, stage); Directory.CreateDirectory(stage);
         try {
+            foreach (var restore in plan.Restores) {
+                token.ThrowIfCancellationRequested();
+                string staged = Path.Combine(stage, restore.FileName);
+                host.EnsureWithin(stage, staged);
+                if (restore.Archive != null) File.Copy(restore.Archive, staged, false);
+                else File.WriteAllBytes(staged, restore.VerifiedBytes!);
+                if (!SameText(TransactionHash(staged), restore.ExpectedHash))
+                    throw new IOException("原包前置校验失败，已停止补全：" + restore.FileName);
+            }
             List<TNetFile> files = new();
             for (int index = 0; index < plan.Items.Count; index++) {
                 TItem entry = plan.Items[index];
@@ -105,8 +116,19 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
             TReport combined = new() { Context = before.Context, Builtins = before.Builtins, MetadataIncomplete = before.MetadataIncomplete };
             combined.PackOrigin = before.PackOrigin;
             combined.Mods.AddRange(ready.Mods.Where(value => !replacements.Any(replacement => SameFilePath(replacement.Source, value.RootPath))));
-            combined.Mods.AddRange(added.Mods.Where(value => chosen.Any(index => SameFilePath(value.RootPath, StagedFile(plan, stage, index)))));
+            combined.Mods.AddRange(added.Mods.Where(value => chosen.Any(index => SameFilePath(value.RootPath, StagedFile(plan, stage, index))) ||
+                plan.Restores.Any(file => SameFilePath(value.RootPath, Path.Combine(stage, file.FileName)))));
             BuildReport(combined, token);
+            for (int index = 0; index < plan.Items.Count; index++) {
+                if (plan.Items[index].ExpectedLoaderId is not { } id) continue;
+                string file = StagedFile(plan, stage, index);
+                if (!combined.Mods.Any(mod => mod.Id == id && mod.Enabled && !mod.IsNested && !mod.IncompatibleLoader &&
+                        SameFilePath(mod.RootPath, file)) ||
+                    before.Issues.Where(issue => issue.IsError && issue.KindValue == ModDependencyIssueKind.MissingRequired &&
+                        issue.Requirement?.Id == id).Any(issue => !combined.Edges.Any(edge => edge.Owner.Key == issue.Owner.Key &&
+                            edge.Requirement.Id == id && edge.Evaluated && edge.StateValue == ModDependencyMatchState.Satisfied)))
+                    throw host.CandidateMismatch(index, "候选文件未满足本地模组声明：" + id);
+            }
             if (replacements.Length > 0 && (combined.MetadataIncomplete || combined.HasErrors ||
                 combined.Edges.Any(edge => edge.Owner.Enabled && !edge.Owner.IsCandidate && edge.Requirement.KindValue == ModDependencyKind.Required &&
                     (edge.Requirement.IsUnknown || edge.Evaluated && edge.StateValue != ModDependencyMatchState.Satisfied))))
@@ -186,6 +208,27 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
     }
     private string? TransactionHash(string path) => File.Exists(path) ? "sha1:" + host.FileHash(path, false) : null;
     private void ValidatePackPolicy(TPlan plan, PackDependencyOrigin? origin) {
+        if (plan.Restores.Count > 0 && !plan.RestoreBaseline) throw new IOException("原包前置恢复来源未确认。");
+        if (plan.RestoreBaseline) {
+            if (!plan.RestoreConfirmed || origin?.IsPack != true || host.ApplyTransaction is null ||
+                !SameFilePath(Path.Combine(origin.GameRoot, "mods"), plan.Root) || plan.Items.Count != 0 ||
+                (plan.Enables.Count == 0) == (plan.Restores.Count == 0))
+                throw new IOException("恢复原包前置需要明确确认和有效的整合包来源。");
+            foreach (var restore in plan.Restores) {
+                string destination = Path.Combine(plan.Root, restore.FileName);
+                host.EnsureWithin(plan.Root, destination);
+                if (!origin.Files.Any(file => file.Relative == restore.Relative && file.ExpectedHash == restore.ExpectedHash &&
+                        origin.CanRestoreMissing(file) && SameFilePath(origin.FullPathForLaunch(file.Relative), destination)) ||
+                    File.Exists(destination) || Directory.Exists(destination))
+                    throw new IOException("原包前置或目标路径已变化，未覆盖现有文件：" + restore.FileName);
+            }
+            foreach (var entry in plan.Enables) {
+                if (!origin.CanRestoreDisabled(entry.Source) || !SameFilePath(entry.Destination + ".disabled", entry.Source) ||
+                    !string.Equals(origin.FindLocal(entry.Source)?.ActualHash, "sha1:" + entry.Sha1, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("前置文件与原包记录不一致，未恢复启用。");
+            }
+            return;
+        }
         if (origin?.IsPack != true) {
             if (plan.Items.Any(item => item.Replacement is not null)) throw new IOException("作者来源记录已变化，不能替换作者模组。");
             return;
@@ -217,6 +260,12 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
     private int CommitPackPlan(TPlan plan, string stage, List<int> chosen, PackDependencyOrigin origin, CancellationToken token) {
         var operations = new List<Tuple<string, string?, string?>>();
         var overrides = new List<PackDependencyOverride>();
+        foreach (var restore in plan.Restores) {
+            string staged = Path.Combine(stage, restore.FileName);
+            if (!SameText(TransactionHash(staged), restore.ExpectedHash))
+                throw new IOException("暂存的原包前置文件已变化，未写入模组目录。");
+            operations.Add(Tuple.Create(Path.Combine(plan.Root, restore.FileName), (string?)staged, (string?)null));
+        }
         foreach (TActivation entry in plan.Enables) {
             operations.Add(Tuple.Create(entry.Destination, (string?)entry.Source, (string?)null));
             operations.Add(Tuple.Create(entry.Source, (string?)null, (string?)("sha1:" + entry.Sha1)));
@@ -247,6 +296,6 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
         if (!SameText(fresh.Fingerprint, origin.Fingerprint)) throw new IOException("整合包来源或本地文件已变化，未提交补全方案。");
         ValidatePackPolicy(plan, fresh);
         host.ApplyTransaction!(origin.GameRoot, origin.VersionFolder, operations, token);
-        return checked(chosen.Count + plan.Enables.Count);
+        return checked(chosen.Count + plan.Enables.Count + plan.Restores.Count);
     }
 }

@@ -217,6 +217,7 @@ public static class LegacySettingsDefinitions {
         Add("UiMusicVisualizerColor", "wallpaper");
         // The workbench's performance mode: opaque surfaces, no motion, a still video wallpaper, no audio spectrum.
         Add("UiPerformanceMode", false);
+        Add("UiPreviewForceCpu", false);
         Add("UiHiddenPageDownload", false);
         Add("UiHiddenPageFavorites", false);
         Add("UiHiddenPageLink", false);

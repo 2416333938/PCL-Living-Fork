@@ -25,6 +25,7 @@ public sealed class BlockModel
 public sealed class BlockFaceQuad
 {
     public string? Cull;
+    public bool Tinted;
     public Point3D P0;
     public Point3D P1;
     public Point3D P2;
@@ -487,7 +488,9 @@ public sealed class BlockModelLoader
                         ? rotationValue
                         : 0;
 
-                    definition.Faces.Add(new FaceDefinition(direction, texture, uv, cull, faceRotation));
+                    bool tinted = face.Value.TryGetProperty("tintindex", out var index) &&
+                        index.ValueKind == JsonValueKind.Number && index.TryGetInt32(out int tint) && tint >= 0;
+                    definition.Faces.Add(new FaceDefinition(direction, texture, uv, cull, faceRotation, tinted));
                 }
 
             result.Add(definition);
@@ -572,7 +575,7 @@ public sealed class BlockModelLoader
             var vMax = defaultV.Max();
             var box = face.Uv is { Length: 4 } uvBox ? uvBox : [uMin, vMin, uMax, vMax];
 
-            var quad = new BlockFaceQuad { Texture = texture, Cull = RotateCull(face.Cull, blockRotationX, blockRotationY) };
+            var quad = new BlockFaceQuad { Texture = texture, Tinted = face.Tinted, Cull = RotateCull(face.Cull, blockRotationX, blockRotationY) };
             var lockedFace = application.UvLock && (blockRotationX != 0 || blockRotationY != 0)
                 ? RotateCull(face.Direction, blockRotationX, blockRotationY) : null;
             for (var i = 0; i < 4; i++)
@@ -773,8 +776,9 @@ public sealed class BlockModelLoader
         public double Z2;
     }
 
-    private sealed class FaceDefinition(string direction, string texture, double[]? uv, string? cull, int rotation)
+    private sealed class FaceDefinition(string direction, string texture, double[]? uv, string? cull, int rotation, bool tinted)
     {
+        public bool Tinted { get; } = tinted;
         public string Direction { get; } = direction;
         public string Texture { get; } = texture;
         public double[]? Uv { get; } = uv;

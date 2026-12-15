@@ -14,6 +14,7 @@ using MeloongCore;
 using MeloongCore.Extensions;
 using PCLLF.Wpf.Glass;
 using PCLLF.Wpf.Motion;
+using PCLLF.WorldPreview.Wpf.Gpu;
 using SchematicKit;
 using Path = System.Windows.Shapes.Path;
 
@@ -34,8 +35,8 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
 
     private readonly GlassPageResources _resources;
     private readonly Grid _viewport = new() { ClipToBounds = true };
-    private readonly Grid _scene = new();
-    private readonly Grid _stage = new();
+    private readonly Grid _scene;
+    private readonly GlassVoxelStage _stage;
     private readonly Grid _overlays = new();
     private readonly DockPanel _toolbar = new() { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(OverlayInset) };
     private readonly StackPanel _commands = new() { Orientation = Orientation.Horizontal };
@@ -46,7 +47,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
     private readonly Button _details;
     private readonly WrapPanel _chips = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 2, 0, 0) };
     private readonly CancellationTokenSource _cancel = new();
-    private readonly List<(Grid Host, Border Tint, GlassSceneFrost Frost)> _sceneOverlays = new();
+    private readonly List<(Grid Host, Border Tint, GlassSceneFrost Frost)> _sceneOverlays;
     private SpringMotion? _statisticsMotion;
     private SchematicSession? _session;
     private bool _started, _disposed;
@@ -107,15 +108,10 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         // Stage: the model on a soft vignette, with the hint and layer controls floating over it.
         _body.ColumnDefinitions.Add(new ColumnDefinition());
         double stageRadius = CardRadius(StageRadius);
-        var vignette = new Border { IsHitTestVisible = false, CornerRadius = new CornerRadius(stageRadius - StageRim) };
-        vignette.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
-        _scene.Children.Add(vignette);
+        _stage = new GlassVoxelStage(stageRadius - StageRim, ControlRadius(LayerBarRadius));
+        _scene = _stage.Scene;
+        _sceneOverlays = _stage.Overlays;
         _scene.Children.Add(_viewport);
-        // Clip the scene inside the surface's rim so zooming never covers its rounded corners.
-        var clip = new RectangleGeometry { RadiusX = stageRadius - StageRim, RadiusY = stageRadius - StageRim };
-        _stage.Clip = clip;
-        _stage.SizeChanged += (_, args) => clip.Rect = new Rect(args.NewSize);
-        _stage.Children.Add(_scene);
         _commandBar = SceneOverlay(_commands, new Thickness(2));
         _commandBar.HorizontalAlignment = HorizontalAlignment.Right;
         _commandBar.VerticalAlignment = VerticalAlignment.Top;
@@ -140,25 +136,16 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         _loading.SetResourceReference(BlockCurveLoader.ForegroundProperty, "GlassPresentationAccent");
 
         Loaded += async (_, _) => {
-            LayoutUpdated -= OnOverlayLayout;
-            LayoutUpdated += OnOverlayLayout;
             if (_started || _disposed) return;
             _started = true;
             await LoadAsync(load);
-        };
-        Unloaded += (_, _) => {
-            LayoutUpdated -= OnOverlayLayout;
-            foreach (var overlay in _sceneOverlays) {
-                overlay.Frost.ClearBackdrop();
-                overlay.Tint.SetResourceReference(Border.BackgroundProperty, "GlassPresentationPopup");
-            }
         };
     }
 
     internal void PaletteChanged()
     {
         _resources.ApplyPalette();
-        RefreshSceneOverlays();
+        _stage.Refresh();
     }
 
     private Button Command(string text) => new() {
@@ -198,7 +185,10 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
             if (staged.Metadata.EnclosingSize is { } size) _chips.Children.Add(Chip(size));
             if (staged.Textures is { } textures) {
                 _status.Text = "正在生成 3D 预览……";
-                var viewer = new SchematicViewer3D(textures, MotionPreferences.AllowsAnimation);
+                var viewer = new SchematicViewer3D(textures, MotionPreferences.AllowsAnimation) {
+                    FrameRenderer = D3D11VoxelRenderer.Auto(_stage.ForceCpu)
+                };
+                _stage.Bind(viewer.Surface);
                 await viewer.InitializeAsync(staged.Data, token);
                 token.ThrowIfCancellationRequested();
                 if (viewer.IsLargePreview) staged.ReleaseBlockPositions();
@@ -253,6 +243,19 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         hintPlate.VerticalAlignment = VerticalAlignment.Center;
         hintPlate.Margin = new Thickness(0, 0, 8, 0);
         _toolbar.Children.Add(hintPlate);
+        void LightingButton(string text, string description, Func<bool> current, Action<bool> toggle)
+        {
+            var button = Command(text);
+            button.ToolTip = description;
+            button.Click += (_, _) => {
+                toggle(!current());
+                button.Opacity = current() ? 1 : .58;
+                button.Content = current() ? text : text == "平滑光照" ? "平滑已关" : "阴影已关";
+            };
+            AddStageCommand(button);
+        }
+        LightingButton("平滑光照", "平滑相邻方块的亮度和角落遮蔽", () => viewer.SmoothLightingEnabled, value => viewer.SmoothLightingEnabled = value);
+        LightingButton("方向阴影", "切换阳光投射的阴影", () => viewer.LightingEnabled, value => viewer.LightingEnabled = value);
         AddStageCommand(RoundButton("M20,4 V10 H14 M19.5,10 A7,7 0 1 0 20,15", "重置视角（R）", () => {
             viewer.ResetView();
             viewer.Focus();
@@ -328,36 +331,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         }
     }
 
-    private Grid SceneOverlay(UIElement content, Thickness padding)
-    {
-        var surface = new Border { Child = content, CornerRadius = new CornerRadius(ControlRadius(LayerBarRadius)), Padding = padding,
-            BorderThickness = new Thickness(StageRim) };
-        surface.SetResourceReference(Border.BackgroundProperty, "GlassPresentationPopup");
-        surface.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationDockEdge");
-        var frost = new GlassSceneFrost();
-        var bar = new Grid { Children = { frost, surface } };
-        _sceneOverlays.Add((bar, surface, frost));
-        return bar;
-    }
-
-    private void OnOverlayLayout(object? sender, EventArgs args) => RefreshSceneOverlays();
-
-    private void RefreshSceneOverlays()
-    {
-        if (_disposed) return;
-        PresentationSource? source = PresentationSource.FromVisual(_scene);
-        foreach (var (bar, surface, frost) in _sceneOverlays) {
-            bool wasFrosted = frost.Visibility == Visibility.Visible;
-            if (source is not null && bar.IsVisible && GlassMaterial.AllowsTransparency(bar) &&
-                ReferenceEquals(PresentationSource.FromVisual(bar), source))
-                frost.UpdateBackdrop(bar, _scene, _scene, ControlRadius(LayerBarRadius));
-            else
-                frost.ClearBackdrop();
-            bool frosted = frost.Visibility == Visibility.Visible;
-            if (wasFrosted != frosted)
-                surface.SetResourceReference(Border.BackgroundProperty, frosted ? "GlassPresentationDockFill" : "GlassPresentationPopup");
-        }
-    }
+    private Grid SceneOverlay(UIElement content, Thickness padding) => _stage.Overlay(content,padding);
 
     private void AddBlockCounts(SchematicSession session)
     {
@@ -559,8 +533,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         if (!_started) _cancel.Dispose();
         else if (_session is null && _loading.IsActive) _cancel.Cancel();
         _statisticsMotion?.Dispose();
-        LayoutUpdated -= OnOverlayLayout;
-        foreach (var overlay in _sceneOverlays) overlay.Frost.ClearBackdrop();
+        _stage.Dispose();
         _overlays.Children.Clear();
         _viewport.Children.Clear();
         _session?.Dispose();

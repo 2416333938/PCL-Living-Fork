@@ -43,7 +43,11 @@ if (account.Target is { } target && selectedSkin is { } skin)
 
 ## 游戏和验证
 
-普通实例和受管理的 MMC 实例会在启动时读取选定离线玩家的纹理。有分配的纹理时，启动器用 Authlib-Injector 接入仅监听 `127.0.0.1` 的本地 Yggdrasil，沿用游戏启动所用的玩家 UUID。首次使用需要下载和校验代理，之后可使用本机缓存。服务跟随本次游戏进程，启动器关闭后仍可继续提供纹理。这条路径需要 Java 8 或更高版本，面向本机离线外观。
+普通实例和受管理的 MMC / Prism 实例会在启动时读取选定离线玩家的纹理。分配了皮肤或披风时，启动器使用随包提供的 authlib-injector 接入仅监听 `127.0.0.1` 的本地 Yggdrasil，沿用游戏启动所用的玩家 UUID。首次使用也可离线准备代理。服务跟随本次游戏进程，启动器关闭后仍可继续提供纹理。这条路径需要 Java 8 或更高版本，面向本机离线外观。
+
+普通实例将代理按固定 SHA-256 缓存到 `LocalSkinAgent`，缺失或损坏时由内置资源恢复。MMC / Prism 将同一份校验过的内置资源交给实例启动支持文件管理器。外置登录和统一通行证沿用原有的认证流程。
+
+更新 [上游原版 JAR](https://github.com/yushijinhun/authlib-injector/releases/tag/v1.2.8) 时，需一并更新 `LocalSkinLaunchSupport` 中的哈希、[许可清单](../licenses/manifest.json) 中的对应源码和许可文本，并重新生成离线声明。
 
 ```powershell
 dotnet build tests/PCLLF.Native.Facade.Tests/PCLLF.Native.Facade.Tests.csproj -c Debug

@@ -316,9 +316,6 @@ public sealed class GlassSurface : Border {
         return new Rect(RenderSize);
     }
 
-    private static bool IsZeroRadius(CornerRadius corners) =>
-        corners.TopLeft <= 0 && corners.TopRight <= 0 && corners.BottomRight <= 0 && corners.BottomLeft <= 0;
-
     private sealed class MaterialLayer : FrameworkElement {
         private readonly GlassSurface _owner;
         private readonly WallpaperPlane _wallpaper;
@@ -329,7 +326,6 @@ public sealed class GlassSurface : Border {
         private Size _arrangedSize;
         private CornerRadius _outerCorners;
         private Geometry? _outerGeometry;
-        private bool _hasWallpaperClip;
 
         internal MaterialLayer(GlassSurface owner) {
             _owner = owner;
@@ -362,7 +358,6 @@ public sealed class GlassSurface : Border {
             PrepareWallpaper();
             bool showWallpaper = _owner.PaintsWallpaper && _owner.WallpaperSource is not null && _owner.CanUseTransparency;
             _wallpaper.Visibility = showWallpaper ? Visibility.Visible : Visibility.Hidden;
-            UpdateMask(RenderSize, showWallpaper);
             _wallpaper.InvalidateVisual();
             _finish.InvalidateVisual();
         }
@@ -432,7 +427,6 @@ public sealed class GlassSurface : Border {
             // The host-level texture already includes the blur halo. Moving a card only changes sampling.
             _wallpaper.Arrange(new Rect(finalSize));
             _finish.Arrange(new Rect(finalSize));
-            UpdateMask(finalSize, _wallpaper.Visibility == Visibility.Visible);
             if (_arrangedSize != finalSize) {
                 _arrangedSize = finalSize;
                 _wallpaper.InvalidateVisual();
@@ -441,15 +435,6 @@ public sealed class GlassSurface : Border {
             return finalSize;
         }
 
-        private void UpdateMask(Size size, bool showWallpaper) {
-            if (!showWallpaper || size.Width <= 0 || size.Height <= 0 || IsZeroRadius(_owner.CornerRadius)) {
-                if (_hasWallpaperClip) { _wallpaper.Clip = null; _hasWallpaperClip = false; }
-                return;
-            }
-            Geometry clip = GetOuterGeometry(size);
-            if (!ReferenceEquals(_wallpaper.Clip, clip)) _wallpaper.Clip = clip;
-            _hasWallpaperClip = true;
-        }
     }
 
     private sealed class WallpaperPlane : FrameworkElement {
@@ -486,11 +471,13 @@ public sealed class GlassSurface : Border {
                 if (_fallback?.Color != opaque) { _fallback = new SolidColorBrush(opaque); _fallback.Freeze(); }
                 fallback = _fallback;
             }
-            var rect = new Rect(RenderSize);
-            drawingContext.DrawRectangle(fallback, null, rect);
+            // Paint the backdrop itself inside the same contour as the tint and rim.
+            // A separate visual clip can be stale when a collapsed surface is reattached.
+            var outline = _owner._material.GetOuterGeometry(RenderSize);
+            drawingContext.DrawGeometry(fallback, null, outline);
             double opacity = _owner.ImageOpacity;
             if (opacity < 0.999) drawingContext.PushOpacity(opacity);
-            drawingContext.DrawRectangle(_brush, null, rect);
+            drawingContext.DrawGeometry(_brush, null, outline);
             if (opacity < 0.999) drawingContext.Pop();
         }
     }

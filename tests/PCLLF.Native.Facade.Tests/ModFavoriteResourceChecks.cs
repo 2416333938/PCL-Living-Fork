@@ -24,6 +24,29 @@ internal static partial class ModFavoriteChecks {
     }
 
     private static void CheckListStatistics(ResourceProject project, GlassResourceBrowserPage page) {
+        var palette = new GlassPageResources(page);
+        var name = palette.Text("DeceasedCraft - Urban Zombie Apocalypse");
+        name.TextWrapping = TextWrapping.NoWrap;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        string[] tags = ["多人", "冒险", "轻量", "性能优化", "魔法", "科技"];
+        var panel = new ProjectTitlePanel(name, tags, palette);
+        var more = (Border)panel.Children[panel.Children.Count - 1];
+        foreach (double width in new double[] { 800, 365, 200, 82, 33, 380, 800 }) {
+            panel.Measure(new Size(width, 24));
+            panel.Arrange(new Rect(0, 0, width, 24));
+            panel.UpdateLayout();
+            var visible = panel.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible).ToArray();
+            double right = 0;
+            foreach (var element in visible) {
+                var bounds = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(element);
+                Native.Check(bounds.Left >= right - .01 && bounds.Right <= width + .01, "Overlapping project tags at " + width);
+                right = bounds.Right;
+            }
+            Native.Check(width == 800 ? visible.Length == tags.Length + 1 && more.Visibility == Visibility.Hidden :
+                width < 40 ? visible.Length == 1 : more.Visibility == Visibility.Visible &&
+                tags.All(tag => more.ToolTip.ToString()!.Contains(tag)), "Incorrect tag overflow at " + width);
+        }
+        Console.WriteLine("PASS resource labels: whole badges, overflow tooltip and width recovery.");
         Native.Check(HasStatistics(new GlassResourceProjectRow(project, new GlassPageResources(page), true, true, () => { })),
             "Online search rows lost their download statistics.");
         var resources = Application.Current.Resources;

@@ -160,24 +160,62 @@ public sealed partial class ModDependencyInspection<TContext, TMod, TDependency,
         public List<string> OnlineNotes = new();
         public Dictionary<string, List<TEdge>> ReverseDependencies = new(StringComparer.Ordinal);
         public bool HasErrors => Issues.Any(issue => issue.IsError);
+        public IEnumerable<string> LaunchLogDetails() {
+            int files = Mods.Where(mod => mod.Enabled && !mod.IsNested).Select(mod => mod.RootPath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            yield return $"已检查 {files} 个启用文件，{(PackLaunchProjected ? "仅核对原包基线以后的变化" : "普通实例")}，" +
+                $"发现 {Issues.Count} 项问题，{Notices.Count} 项说明，平台查询 {OnlineRequests} 次。";
+            if (MetadataIncomplete || OnlineIncomplete || OnlineTimedOut)
+                yield return "部分声明未确认：" + (MetadataIncomplete ? "本地元数据 " : "") +
+                    (OnlineTimedOut ? "平台查询超时" : OnlineIncomplete ? "平台数据不完整" : "");
+            foreach (var finding in Issues.Take(60)) {
+                string reason = finding.KindValue switch {
+                    ModDependencyIssueKind.MissingRequired => "缺少必需前置", ModDependencyIssueKind.LoaderMismatch => "加载器不匹配",
+                    ModDependencyIssueKind.DuplicateId => "重复模组", ModDependencyIssueKind.VersionMismatch => "版本不匹配",
+                    ModDependencyIssueKind.Incompatible => "不兼容", ModDependencyIssueKind.LoadOrderCycle => "加载顺序循环",
+                    _ => finding.KindValue.ToString()
+                };
+                yield return reason + " · " + System.IO.Path.GetFileName(finding.Owner?.RootPath) +
+                    (finding.Requirement == null ? "" : " · " + finding.Requirement.Display);
+            }
+            if (Issues.Count > 60) yield return $"另有 {Issues.Count - 60} 项，详见模组管理。";
+            if (OnlineFiles.Count > 0) {
+                var count = PlatformReviewNotes().Count;
+                if (count > 0) yield return $"计划生成前有 {count} 项平台声明待匹配，按本地声明和文件哈希复核。";
+            }
+        }
         // Platform declarations are reviewed alongside local constraints, never
         // promoted into loader errors or accepted from name-search candidates.
         public List<string> PlatformReviewNotes(Func<TOnlineFile, TOnlineDependency, bool>? planned = null) {
             List<string> notes = new();
+            var disabled = new Dictionary<string, List<(string Source, string Required)>>(StringComparer.OrdinalIgnoreCase);
             foreach (TOnlineFile file in OnlineFiles.Where(file => file.Enabled && file.IsSupplementTarget))
                 foreach (TOnlineProject project in file.Matches.Where(project => project.IsExact))
                     foreach (TOnlineDependency dependency in project.Dependencies) {
                         if (LaunchPlatformFilter?.Invoke(file, dependency) == false) continue;
                         string source = System.IO.Path.GetFileName(file.FullPath) + " · " + project.Platform + " 版本 " + project.VersionId;
                         string requested = dependency.DisplayName + (string.IsNullOrEmpty(dependency.VersionId) ? "" : "（平台版本 " + dependency.VersionId + "）");
-                        if (dependency.Kind == "required" && dependency.EnabledPaths.Count == 0 && RuntimeProvidersForPlatformDependency((TReport)this,file.FullPath,dependency).Count == 0 && !(planned?.Invoke(file, dependency) ?? false))
-                            notes.Add(source + "\r\n平台声明必需：" + requested + "\r\n" + dependency.Status + "。请结合内嵌声明核对，未据此判定加载器错误。");
+                        if (dependency.Kind == "required" && dependency.EnabledPaths.Count == 0 && RuntimeProvidersForPlatformDependency((TReport)this,file.FullPath,dependency).Count == 0 && !(planned?.Invoke(file, dependency) ?? false)) {
+                            if (dependency.MatchedPaths.Count == 1 && OnlineFiles.Any(provider => !provider.Enabled &&
+                                SameFilePath(provider.FullPath, dependency.MatchedPaths[0]))) {
+                                string path = dependency.MatchedPaths[0];
+                                if (!disabled.TryGetValue(path, out var consumers)) disabled[path] = consumers = new();
+                                consumers.Add((source, requested));
+                            } else {
+                                notes.Add(source + "\r\n平台声明必需：" + requested + "\r\n" + dependency.Status + "。请结合内嵌声明核对，未据此判定加载器错误。");
+                            }
+                        }
                         else if (dependency.Kind == "incompatible" && dependency.EnabledPaths.Count > 0)
                             notes.Add(source + "\r\n平台声明不兼容：" + requested + "\r\n当前启用：" + string.Join("、", dependency.EnabledPaths.Select(System.IO.Path.GetFileName)) + "。请核对平台与内嵌声明的差异。");
                         else if (dependency.Kind == "required" && dependency.EnabledPaths.Count > 0 && Issues.Any(issue => issue.IsError && issue.Owner is not null &&
                             SameFilePath(issue.Owner.RootPath, file.FullPath) && issue.RelatedMods.Any(mod => !mod.IsBuiltin && !string.IsNullOrWhiteSpace(mod.RootPath) && dependency.EnabledPaths.Any(path => SameFilePath(path, mod.RootPath)))))
                             notes.Add(source + "\r\n平台依赖已匹配：" + requested + "；但内嵌声明的版本或冲突检查未通过，仍须处理下方本地声明问题。");
                     }
+            foreach (var pair in disabled) {
+                var requests = pair.Value.GroupBy(item => item.Required).Select(group =>
+                    "平台声明必需：" + group.Key + "\r\n需要它：" + string.Join("、", group.Select(item => item.Source).Distinct()));
+                notes.Add("已禁用文件：" + System.IO.Path.GetFileName(pair.Key) + "\r\n" +
+                    string.Join("\r\n", requests) + "\r\n请在模组管理中核对版本和冲突后启用，无需重复下载。");
+            }
             return notes.Distinct(StringComparer.Ordinal).ToList();
         }
         public string ToSummary(int maxIssues = 30) {

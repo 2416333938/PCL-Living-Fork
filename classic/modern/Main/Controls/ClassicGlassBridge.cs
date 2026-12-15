@@ -34,6 +34,29 @@ internal static class ClassicGlassBridge
         ("GlassPresentationDangerEdge", "DangerBorder"), ("GlassPresentationDockEdge", "Gray5")
     ];
 
+    // Shared pages also use input, popup, pressed and warning roles inside templates.
+    private static readonly (string Glass, string Classic)[] PagePalette = [
+        ("DialogFill", "Card"), ("DialogEdge", "Gray5"), ("FieldFocused", "White"),
+        ("InputEdge", "Gray5"), ("Pressed", "6"), ("HoverBand", "7"),
+        ("AccentStroke", "3"), ("ThumbFill", "White"), ("PrimaryFill", "HalfWhite"),
+        ("PrimaryEdge", "3"), ("DockBadgeFill", "7"), ("DockEdge", "Gray5"),
+        ("WarnFill", "DangerBack"), ("WarnText", "DangerText"), ("WarnEdge", "DangerBorder"),
+        ("CautionText", "WarningText"), ("CautionFill", "WarningBack"), ("CautionEdge", "WarningBorder")
+    ];
+
+    internal static void AdoptPage(FrameworkElement view)
+    {
+        void Refresh()
+        {
+            if (SystemParameters.HighContrast) return;
+            WritePalette(view, copy: true);
+            foreach (var (glass, classic) in PagePalette)
+                view.Resources["GlassPresentation" + glass] = Frozen(ModTheme.ThemeBrush("ColorBrush" + classic).Color);
+        }
+        Refresh();
+        ModTheme.WatchTheme(view, Refresh);
+    }
+
     // Plates floating over a 3D scene let its frosted sample show through a little.
     private const byte DockAlpha = 0xD8;
 

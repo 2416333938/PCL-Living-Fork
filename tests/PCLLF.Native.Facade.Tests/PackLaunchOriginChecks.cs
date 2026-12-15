@@ -84,7 +84,71 @@ internal static class PackLaunchOriginChecks
             !Directory.Exists(Path.Combine(version, "PCL", "PackUpdateBackups")), "PACK-LAUNCH-readonly: constructing the origin report/view changed the baseline or started a file transaction.");
         ContextReadsRealVersionDirectory(Path.Combine(root, "context"));
         GenuineChanges(Path.Combine(root, "changes"), context);
+        if (Environment.GetEnvironmentVariable("PCLLF_TEST_DISABLED_PACK") is { Length: > 0 } source)
+            DisabledPackCopy(Path.Combine(root, "restore"), source);
         Console.WriteLine("PASS pack launch provenance: original findings stay silent, later additions, upgrades and disabled providers appear in the actual launch report and WPF view.");
+    }
+
+    private static void DisabledPackCopy(string root, string source)
+    {
+        string mods = Path.Combine(root, "mods");
+        Directory.CreateDirectory(mods);
+        Directory.CreateDirectory(Path.Combine(root, "PCL"));
+        string manifest = Path.Combine(root, "PCL", "ModpackOrigin.json");
+        File.Copy(Path.Combine(source, "PCL", "ModpackOrigin.json"), manifest);
+        foreach (var file in new DirectoryInfo(Path.Combine(source, "mods")).EnumerateFiles())
+            if ((file.Attributes & FileAttributes.ReparsePoint) == 0 && (file.Name.EndsWith(".jar") || file.Name.EndsWith(".jar.disabled")))
+                file.CopyTo(Path.Combine(mods, file.Name));
+        string original = Digest(manifest);
+        foreach (string file in Directory.GetFiles(mods, "sodium-fabric-*.jar")) File.Move(file, file + ".disabled");
+        var context = new ModDependencyInspector.InspectionContext { MinecraftVersion = "1.21.11", LoaderKnown = true, IgnoreJavaRequirements = true };
+        context.LoaderVersions["fabricloader"] = "0.19.3";
+        var report = (ModDependencyInspector.InspectionReport)ReadReport(mods, context, ReadOrigin(root, root));
+        string sodium = Directory.GetFiles(mods, "sodium-fabric-*.jar.disabled").Single();
+        string hash = Digest(sodium);
+        report.OnlineFiles.Add(new() { FullPath = sodium, Enabled = false, Sha1 = hash[5..], Matches = [
+            new() { Platform = "Modrinth", ProjectId = "AANobbMI", IsExact = true }
+        ] });
+        foreach (var pattern in new[] {"bbe-fabric-*", "reeses-sodium-options-*", "sodium-extra-*", "sodium-shadowy-path-blocks-*"}) {
+            var path = Directory.GetFiles(mods, pattern).Single();
+            report.OnlineFiles.Add(new() { FullPath = path, Enabled = true, IsSupplementTarget = true, Sha1 = Digest(path)[5..],
+                Matches = [new() { Platform = "Modrinth", IsExact = true, VersionId = "sample",
+                    Dependencies = [new() { Platform = "Modrinth", ProjectId = "AANobbMI", ProjectName = "Sodium",
+                        Kind = "required", MatchedPaths = [sodium], ProjectPaths = [sodium] }] }] });
+        }
+        var port = ReportPort(mods, report);
+        Native.Check(!report.PackOrigin!.Complete && report.PlatformReviewNotes().Single().Contains("Sodium"),
+            "Multiple consumers of the same disabled file must share one review entry.");
+        var restore = port.BuildAutoFill(CancellationToken.None);
+        var planned = (ModDependencyAutoFill.Plan)restore.Source;
+        Native.Check(planned.Enables.Count == 1 && planned.Enables.Single().Source == sodium &&
+            restore.ItemsCount == 0 && !Text(View(port.Source, restore.Source)).Contains("平台声明待核对"),
+            "Expected one local Sodium activation, no duplicate download or platform reviews. " + string.Join(" / ", planned.Notes));
+        restore.ConfirmAuthorReplacement!.Invoke();
+        Native.Check(restore.Install(CancellationToken.None) == restore.EnablesCount && !File.Exists(sodium) &&
+            Digest(sodium[..^9]) == hash && Digest(manifest) == original, "Restoration changed bytes or origin.");
+        Native.Check(!ReportPort(mods, ReadReport(mods, context, ReadOrigin(root, root))).NeedsAttention, "Original pack still prompts.");
+        Console.WriteLine("PASS schema-1 pack copy: four platform declarations, one confirmed restore, no download or remaining launch warning.");
+        var history = Native.Property(Native.Type("PCL.EnvironmentHistory"), "TestRoot");
+        var previous = history.GetValue(null);
+        try {
+            history.SetValue(null, Path.Combine(root, "history"));
+            string store = (string)Native.Static("PCL.EnvironmentHistory", "Store", root)!;
+            string blob = Path.Combine(store, "objects", hash[5..]);
+            Directory.CreateDirectory(Path.GetDirectoryName(blob)!);
+            File.Move(sodium[..^9], blob);
+            var deleted = ReportPort(mods, ReadReport(mods, context, ReadOrigin(root, root)));
+            Native.Check(deleted.NeedsAttention && deleted.BuildActivation(default).ItemsCount == 0, "Missing file bypassed the download switch.");
+            var fill = deleted.BuildAutoFill(default);
+            var shown = Text(View(deleted.Source, fill.Source));
+            Native.Check(fill.ItemsCount == 1 && fill.EnablesCount == 0 && fill.ActionText == "补全并启动" &&
+                shown.Contains("本地还原点") && !shown.Contains("缺少依赖（5）"), "Deleted pack mod has no restore action.");
+            fill.ConfirmAuthorReplacement!.Invoke();
+            Native.Check(fill.Install(default) == 1 && Digest(blob) == hash && Digest(sodium[..^9]) == hash &&
+                Digest(manifest) == original && !ReportPort(mods, ReadReport(mods, context, ReadOrigin(root, root))).NeedsAttention,
+                "Pack prerequisite was not restored byte-for-byte.");
+            Console.WriteLine("PASS deleted Sodium: five missing edges, one exact history restore and clean recheck.");
+        } finally { history.SetValue(null, previous); }
     }
 
     private static void ContextReadsRealVersionDirectory(string root)
@@ -154,6 +218,30 @@ internal static class PackLaunchOriginChecks
             !disabledText.Contains("original_gap_api", StringComparison.Ordinal) && !disabledText.Contains("legacy_optional_user", StringComparison.Ordinal),
             "Disabling an author provider failed to expose its unchanged consumer's new issue or leaked the original issues.");
         Render(View(disabled.Source, null), Path.Combine(root, "disabled-provider.png"));
+
+        var restore = disabled.BuildActivation(CancellationToken.None);
+        Native.Check(restore.EnablesCount == 1 && restore.ItemsCount == 0 && restore.ActionText == "启用并启动" &&
+            ((ModDependencyAutoFill.Plan)restore.Source).Enables.Single().Source == provider + ".disabled",
+            "Only the originally enabled provider should be offered for restoration.");
+        try {
+            restore.Install(CancellationToken.None);
+            throw new InvalidOperationException("Unconfirmed author restore succeeded.");
+        } catch (IOException) { }
+        Native.Check(File.Exists(provider + ".disabled") && !File.Exists(provider), "Preview changed the real file.");
+        restore.ConfirmAuthorReplacement!.Invoke();
+        File.Copy(provider + ".disabled", provider);
+        Native.Check(Inspect().BuildActivation(CancellationToken.None).EnablesCount == 0,
+            "Occupied activation target was offered.");
+        try {
+            restore.Install(CancellationToken.None);
+            throw new InvalidOperationException("A stale activation overwrote an occupied target.");
+        } catch (IOException) { }
+        File.Delete(provider);
+        byte[] bytes = File.ReadAllBytes(provider + ".disabled");
+        File.AppendAllText(provider + ".disabled", "changed");
+        Native.Check(Inspect().BuildActivation(CancellationToken.None).EnablesCount == 0,
+            "Modified author bytes were offered for restoration.");
+        File.WriteAllBytes(provider + ".disabled", bytes);
 
         object onlineReport = ReadReport(mods, context, ReadOrigin(version, game));
         AddPlatformRequirements(onlineReport, consumer, provider + ".disabled");

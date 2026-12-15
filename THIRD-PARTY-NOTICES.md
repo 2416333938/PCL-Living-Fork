@@ -12,12 +12,15 @@ PCL、第三方代码、字体图标与其他资产保留各自许可；整个�
 
 | 组件 | 版本／范围 | 适用许可 |
 | --- | --- | --- |
+| [authlib-injector](https://github.com/yushijinhun/authlib-injector/tree/5437f5b465ee3f5be0a1e5e1ae3c50978114f6fb) | 1.2.8 (build 56) | AGPL-3.0-or-later WITH AUTHLIB-INJECTOR exception；[authlib-injector-AGPL-3.0-exception.txt](licenses/texts/authlib-injector-AGPL-3.0-exception.txt) |
 | [PCL](https://github.com/Meloong-Git/PCL/tree/5ef81e490ae46b1100d61e33d0183094c7a80ca8) | inherited source/assets; PCL 2.99 daily-luck reconstruction (see modern/Main/SOURCE_PROVENANCE.md) | LicenseRef-PCL；[LICENCE](LICENCE) |
 | [PCL-CE](https://github.com/PCL-Community/PCL-CE/tree/1a7653127d578efdb2a9388999a3fdc67d9e49d5) | reference/selectively adapted source; license depends on path | Apache-2.0 AND LicenseRef-PCL-CE-Application；[PCL-CE-Apache-2.0.txt](licenses/texts/PCL-CE-Apache-2.0.txt)、[PCL-CE-Application-LICENCE.txt](licenses/texts/PCL-CE-Application-LICENCE.txt) |
 | [MeloongCore](https://github.com/Meloong-Git/MeloongCore/tree/c774ae4c85fd94e0eaa171db21e78a65870df19b) | c774ae4c85fd94e0eaa171db21e78a65870df19b | Apache-2.0；[MeloongCore-Apache-2.0.txt](licenses/texts/MeloongCore-Apache-2.0.txt) |
 | [Apache Maven Artifact](https://github.com/apache/maven/tree/maven-3.8.5/maven-artifact) | 3.8.5 | Apache-2.0；[Apache-Maven-3.8.5-LICENSE.txt](licenses/texts/Apache-Maven-3.8.5-LICENSE.txt)、[Apache-Maven-3.8.5-NOTICE.txt](licenses/texts/Apache-Maven-3.8.5-NOTICE.txt) |
 | [fNbt](https://github.com/mstefarov/fNbt) | 1.0.0 | BSD-3-Clause；[fNbt-BSD-3-Clause.txt](licenses/texts/fNbt-BSD-3-Clause.txt) |
 | [Markdig](https://github.com/xoofx/markdig/tree/8b4ffd59be3c5d7e80b5c097ec384e7c583ceb0f) | 1.6.0 | BSD-2-Clause；[Markdig-BSD-2-Clause.txt](licenses/texts/Markdig-BSD-2-Clause.txt) |
+| [cubiomes](https://github.com/Cubitect/cubiomes/tree/53b86c8bee85806347d3051b2f43d7ca206f7aba) | 53b86c8bee85806347d3051b2f43d7ca206f7aba + btree215.h (ca9fcb4e2b4f29a88b15a19fe1f00a73bf503ec2) | MIT；[cubiomes-MIT.txt](licenses/texts/cubiomes-MIT.txt) |
+| [Tomlyn](https://github.com/xoofx/Tomlyn/tree/fcfe30f3887390cefb45a7c29adf8d2d79b137b9) | 2.11.2 | BSD-2-Clause；[Tomlyn-BSD-2-Clause.txt](licenses/texts/Tomlyn-BSD-2-Clause.txt) |
 | [Newtonsoft.Json](https://github.com/JamesNK/Newtonsoft.Json/tree/0a2e291c0d9c0c7675d445703e51750363a549ef) | 13.0.3 | MIT；[Newtonsoft.Json-MIT.txt](licenses/texts/Newtonsoft.Json-MIT.txt) |
 | [Ookii.Dialogs.Wpf](https://github.com/ookii-dialogs/ookii-dialogs-wpf/tree/edf9e7a07044ba72d69da9f41b52dd7964e79125) | 5.0.1 | BSD-3-Clause；[Ookii.Dialogs-BSD-3-Clause.txt](licenses/texts/Ookii.Dialogs-BSD-3-Clause.txt) |
 | [NAudio](https://github.com/naudio/NAudio/blob/f98664ba3d5966a736dd5cf45329e542be5fece8/license.txt) | 1.7.3.0 | MS-PL；[NAudio-Ms-PL.txt](licenses/texts/NAudio-Ms-PL.txt) |
@@ -37,6 +40,16 @@ PCL、第三方代码、字体图标与其他资产保留各自许可；整个�
 | [Tabler Icons](https://github.com/tabler/tabler-icons/tree/ed177a085b652fe04ec4f37ced867c94621e7840) | ed177a085b652fe04ec4f37ced867c94621e7840 | MIT；[Tabler-Icons-MIT.txt](licenses/texts/Tabler-Icons-MIT.txt) |
 | [PolySharp](https://github.com/Sergio0694/PolySharp/tree/02753db24d9685e54db06739eb63183d86eb5b62) | 1.15.0 | MIT；[PolySharp-MIT.txt](licenses/texts/PolySharp-MIT.txt) |
 | [PCLLF.MMCC.Core](https://github.com/DDZmumo/PCL-Living-Fork/tree/main/PCLLF.MMCC.Core) | original independent MMC component, patch and launch-definition semantic core; host and inherited sources retain their existing scope | MPL-2.0；[LICENSE](PCLLF.MMCC.Core/LICENSE) |
+| [PCLLF.Agent.Core](https://github.com/DDZmumo/PCL-Living-Fork/tree/main/PCLLF.Agent.Core) | original independent embedded C# agent harness core, multi-root workspace guard, and launcher toolchains | MPL-2.0；[LICENSE](PCLLF.Agent.Core/LICENSE) |
+| [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) | 1.29.0 | MIT；[Microsoft-Agent-Framework-MIT.txt](licenses/texts/Microsoft-Agent-Framework-MIT.txt) |
+| [Microsoft.Extensions.AI and .NET Extensions](https://github.com/dotnet/extensions) | 10.0.10–11.1.0 | MIT；[Dotnet-runtime-MIT.txt](licenses/texts/Dotnet-runtime-MIT.txt) |
+| [Microsoft.ML.Tokenizers](https://github.com/dotnet/machinelearning) | 2.0.0 | MIT；[Microsoft.ML.Tokenizers-MIT.txt](licenses/texts/Microsoft.ML.Tokenizers-MIT.txt) |
+| [System.ClientModel](https://github.com/Azure/azure-sdk-for-net) | 1.17.0 | MIT；[Azure-SDK-for-NET-MIT.txt](licenses/texts/Azure-SDK-for-NET-MIT.txt) |
+| [OpenAI](https://github.com/openai/openai-dotnet) | 2.15.0 | MIT；[OpenAI-DotNet-MIT.txt](licenses/texts/OpenAI-DotNet-MIT.txt) |
+| [Anthropic](https://github.com/anthropics/anthropic-sdk-csharp) | 12.53.0 | MIT AND Apache-2.0；[Anthropic-DotNet-Apache-2.0.txt](licenses/texts/Anthropic-DotNet-Apache-2.0.txt) |
+| [ModelContextProtocol](https://github.com/modelcontextprotocol/csharp-sdk) | 2.4.1 | Apache-2.0；[ModelContextProtocol-Apache-2.0.txt](licenses/texts/ModelContextProtocol-Apache-2.0.txt) |
+| [Google.Protobuf](https://github.com/protocolbuffers/protobuf) | 3.30.2 | BSD-3-Clause；[Google-Protobuf-BSD-3-Clause.txt](licenses/texts/Google-Protobuf-BSD-3-Clause.txt) |
+| [Lobe Icons](https://github.com/lobehub/lobe-icons) | official AI provider SVG vector paths embedded in modern/Main/Glass/GlassAgentBrandIcons.cs (DeepSeek, OpenAI, Claude, Gemini, Qwen, Zhipu/GLM, Kimi, MiniMax, Doubao, Grok, SiliconCloud, OpenRouter, Ollama) | MIT；[lobe-icons-MIT.txt](licenses/texts/lobe-icons-MIT.txt) |
 
 完整范围、核实方法与未确认项目见 [许可审计](docs/licensing-audit.md)。
 

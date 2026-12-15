@@ -48,6 +48,8 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         performance.Unchecked += (_, _) => ApplyShellNow();
         GlassSettingRows.Row(basic, "性能模式", "启动时仅显示加载进度，跳过开场动画。关闭日常动效、面板模糊和音频可视化，暂停动态壁纸。",
             performance);
+        GlassSettingRows.Row(basic, "投影与地图预览强制使用 CPU", "重新打开预览后生效。遇到显卡兼容问题时可开启，可能降低 3D 预览帧率。",
+            Toggle("UiPreviewForceCpu"));
 
         var wallpaper = GlassSettingRows.Group(_sections, "背景图片");
         var wallpaperRow = new GlassWallpaperSettingRow(chooseWallpaper, clearWallpaper, readWallpaper) { Margin = new Thickness(0, 12, 0, 12) };

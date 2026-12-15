@@ -217,6 +217,8 @@ namespace PCL
                 Logger.Info($"第一阶段加载用时：{ModBase.GetTimeMs() - ModBase.ApplicationStartTick} ms");
                 ModBase.ApplicationStartTick = ModBase.GetTimeMs();
                 LauncherShellSession.Start(this);
+                if (Environment.ProcessPath is { } executable)
+                    _ = LauncherUpdateCleanup.AfterStartupAsync(executable);
             }
             catch (Exception ex)
             {

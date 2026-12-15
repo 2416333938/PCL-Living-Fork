@@ -1439,6 +1439,18 @@ internal static class GlassWindowIntegrationChecks {
             Apply();
             Native.Check(Settings.Get<string>(GlassSidebarPalette.SettingKey) == "#19D750", "The typed color did not save again.");
 
+            var cpuRow = Descendants<GlassSettingRow>(page).Single(candidate => candidate.Title.Text == "投影与地图预览强制使用 CPU");
+            var cpuToggle = Descendants<CheckBox>(cpuRow).Single();
+            bool priorCpu = Settings.Get<bool>("UiPreviewForceCpu");
+            try {
+                foreach (bool forced in new[] { true, false }) {
+                    Native.Cache("UiPreviewForceCpu", forced);
+                    page.Refresh();
+                    Native.Check(cpuToggle.IsChecked == forced && LauncherEntryPoint.ForceCpuPreview == forced,
+                        "Workbench CPU preview setting disagrees with the renderer.");
+                }
+            } finally { Native.Cache("UiPreviewForceCpu", priorCpu); page.Refresh(); }
+
             var row = Descendants<GlassSettingRow>(page).Single(candidate => candidate.Title.Text == "染色强度");
             var slider = Descendants<Slider>(row).Single();
             var secondary = Part<GlassSurface>(view, "SecondarySurface");
@@ -1842,9 +1854,12 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(!Contains(gap) && !Contains(topStep) && Contains(rightStep) &&
                 Contains(new Point(view.ActualWidth - 2, view.ActualHeight - 2)),
                 "The actual HWND must keep the gaps open while including the right and bottom resize margins.");
-            if (!view.IsRailExpanded && !view.IsRailAnimating && regions[0].Bounds.Left > 1)
-                Native.Check(!Contains(new Point(regions[0].Bounds.Left / 2, view.ActualHeight / 2)),
-                    "The collapsed rail's invisible expansion space still intercepts pointer input.");
+            if (!view.IsRailExpanded && !view.IsRailAnimating && regions[0].Bounds.Left > 1) {
+                Native.Check(!view.ReserveRailInset, "The resting blur companion still reserves the left inset.");
+                foreach (double y in new[] { regions[0].Bounds.Top + 8, view.ActualHeight / 2, regions[GlassLauncherView.AccountRegionIndex].Bounds.Bottom - 8 })
+                    Native.Check(!Contains(new Point(regions[0].Bounds.Left / 2, y)) && !Contains(new Point(regions[0].Bounds.Left - 1, y)),
+                        $"The collapsed rail's invisible expansion space still intercepts pointer input at y={y}.");
+            }
             foreach (GlassWindowRegion surface in regions) {
                 Rect area = surface.Bounds;
                 Native.Check(Contains(new Point(area.Left + area.Width / 2, area.Top + area.Height / 2)), "A painted workspace surface lies outside its native region.");

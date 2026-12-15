@@ -21,7 +21,7 @@ public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnima
         if (host.PackBlocksPage(stack.PageCode)) { Hint("整合包模式已隐藏此功能，可在 设置 → 启动器 中关闭整合包模式。"); return; }
         if (stack.PageCode == (int)LegacyMainPage.Setup) subType = host.NormalizeSetupPage(subType);
         if (stack.PageCode == (int)LegacyMainPage.InstanceSetup) subType = host.NormalizeInstancePage(subType);
-        if (stack.PageCode == (int)LegacyMainPage.Other && subType > 2) subType = 1;
+        if (stack.PageCode == (int)LegacyMainPage.Other) subType = LegacyAuxiliaryNavigationHost.NormalizeOther(subType);
         if (stack.PageCode != (int)LegacyMainPage.InstanceSetup && string.IsNullOrEmpty(PageNameGet(stack))) {
             PageChangeExit(); host.WriteChangingPage(true);
             // Page codes are stable persisted identities, not title-panel indexes.

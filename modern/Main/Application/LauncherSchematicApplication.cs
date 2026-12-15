@@ -28,16 +28,21 @@ internal static class LauncherSchematicApplication
         string? jar = await Task.Run(() => {
             if (entry.IsDirectory || !SchematicFormats.IsSchematicFile(entry.FullPath)) throw new InvalidDataException("请选择投影文件。");
             InstanceResourceStore.ValidateEntry(root, entry);
-            try { return FindClientJar(owner); }
-            catch (Exception error) {
-                Logger.Warn(error, "无法读取投影预览所用的客户端贴图");
-                return null;
-            }
+            return FindClientJar(owner);
         }, token).ConfigureAwait(false);
         return await SchematicService.LoadAsync(entry.FullPath, jar, Path.Combine(gameFolder, "mods"), token).ConfigureAwait(false);
     }
 
-    private static string? FindClientJar(Instance instance)
+    internal static string? FindClientJar(Instance instance)
+    {
+        try { return ResolveClientJar(instance); }
+        catch (Exception error) {
+            Logger.Warn(error, "无法读取预览所用的客户端贴图");
+            return null;
+        }
+    }
+
+    private static string? ResolveClientJar(Instance instance)
     {
         string? versions = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(instance.PathVersion));
         if (versions is null) return null;

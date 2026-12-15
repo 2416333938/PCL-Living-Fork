@@ -9,6 +9,11 @@ flowchart TD
     Main[Main：程序入口与现有页面] --> Presentation[Presentation：控件、动画、窗口表现]
     Main --> Wpf[PCLLF.WPF.Core：Windows / WPF 适配]
     Main --> Core[PCLLF.Core 项目：PCLCS.dll]
+    Main --> WorldWpf[PCLLF.WorldPreview.Wpf]
+    WorldWpf --> SchematicKit
+    WorldWpf --> Wpf
+    WorldWpf --> WorldCore[PCLLF.WorldPreview.Core]
+    SchematicKit --> WorldCore
     Presentation --> Wpf
     Presentation --> Core
     Wpf --> Core
@@ -32,6 +37,21 @@ Core 不允许引用 Main、Presentation、WPF 适配层或 WindowsDesktop。WPF
 
 - `LegacyMinecraftListOrder.SortByComparison` 保留原选择顺序、同值顺序和消耗输入列表的行为，供实例引擎和列表适配器共同使用。
 - `InstanceResourcePackageRules.OpenRead(Stream, bool)` 统一 ZIP 条目名称解码；默认随 archive 关闭输入流，`leaveOpen: true` 将流生命周期留给调用者。入口不替代调用者的路径、条目名和读取大小检查。
+
+## 投影、存档和种子共用的预览控件
+
+在现代工作台中，点击实例存档的名称可以预览世界，勾选框保留多选操作。「更多 → 种子探索器」可输入种子，也可以从存档工具栏带入种子。投影页保留方块统计和分层，地图页单独提供坐标、群系、结构、标记与自由飞行。
+
+| 层 | 入口与职责 |
+| --- | --- |
+| [PCLLF.WorldPreview.Core](../PCLLF.WorldPreview.Core/PCLLF.WorldPreview.Core.csproj) | 纯 `net10.0`。通过 `IWorldTileSource` 和 `IVoxelChunkSource` 读取地图数据。`BoundedVoxelVolume` 用于投影，`ChunkedVoxelVolume` 用于随视角移动的世界，两者由 `IVoxelFrameRenderer` 绘制。 |
+| [SchematicKit](../SchematicKit/Rendering/VoxelPreviewSurface.cs) | 投影和地图共用 `VoxelPreviewSurface`，合并过期帧、处理静止精绘和图形资源释放。`VoxelMaterialLibrary` 从客户端、模组和 KubeJS 资源读取材质。 |
+| [PCLLF.WorldPreview.Wpf](../PCLLF.WorldPreview.Wpf/HybridMapViewport.cs) | `HybridMapViewport` 继承共用控件，叠加俯视瓦片、区块调度、点选和相机。可用时通过 D3D11 和 WPF 共享表面绘制，图形设备不可用时自动回退 CPU。 |
+| [Main](../modern/Main/Glass/GlassVoxelStage.cs) | `GlassVoxelStage` 统一场景裁剪和磨砂浮层。[宿主桥接](../modern/Main/Application/WorldPreview/LauncherWorldApplication.cs)负责定位实例、Java 和贴图，管理生成子进程。 |
+
+存档文件只读。种子叠层只填补未生成的区域，已经生成又被玩家挖空的位置保留原状。结构标记是预测位置。缺少对应客户端、运行库、映射或 Java 时，种子 3D 仍能显示估算地形。首次使用混淆版客户端可能需要联网下载并校验 Mojang 映射文件。
+
+原版生成在独立临时目录内运行，关闭预览会回收 Java。加载世界生成数据与运行第三方模组是两个独立选项。后者需要用户当次确认，临时工作目录不能隔离模组访问本机文件的权限。标记位于 `%APPDATA%/PCL Living Fork/WorldPreview/pins.json`，地图缓存位于 `%LOCALAPPDATA%/PCL Living Fork/WorldPreviewCache`。
 
 ## 应用服务与状态归属
 

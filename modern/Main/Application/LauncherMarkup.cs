@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Xml;
@@ -183,6 +184,8 @@ internal static class LauncherMarkup
 
     private static void AttachCommands(DependencyObject element)
     {
+        if (element is Viewbox { Child: StackPanel { Orientation: Orientation.Horizontal } strip })
+            foreach (var card in strip.Children.OfType<LauncherMarkupCard>()) FitPreviewCard(card);
         if (element is LauncherMarkupTextBox or (ButtonBase and not LauncherMarkupButton) &&
             (CustomEventService.GetEventType(element) != CustomEvent.EventType.None || CustomEventService.GetEvents(element).Any())) {
             if (element is ButtonBase button) button.Click += (_, _) => button.RaiseCustomEvent();
@@ -193,5 +196,45 @@ internal static class LauncherMarkup
             };
         }
         foreach (DependencyObject child in LogicalTreeHelper.GetChildren(element).OfType<DependencyObject>()) AttachCommands(child);
+    }
+
+    // The skin gallery assumes all remote previews have the same natural dimensions.
+    // Its negative bottom offset encodes the preview height. Keep that frame stable
+    // while differently sized bitmaps replace the loading placeholders.
+    private static void FitPreviewCard(LauncherMarkupCard card)
+    {
+        var layers = card.Children;
+        if (card.CanSwap || !string.IsNullOrEmpty(card.Title) || layers.Count != 4 ||
+            layers[0] is not LauncherMarkupImage image || layers[1] is not System.Windows.Shapes.Rectangle band ||
+            layers[2] is not LauncherMarkupButton button || layers[3] is not TextBlock label ||
+            !double.IsNaN(image.Width) || !double.IsNaN(image.Height) ||
+            band.Width is not (> 0 and <= 4096) || band.Height is not (> 0 and <= 1024) ||
+            band.Width != button.Width || band.Height != button.Height || band.Margin != button.Margin ||
+            band.Margin.Bottom is not (< 0 and >= -4096) || image.Margin.Bottom != band.Height ||
+            label.MaxWidth != band.Width || label.Margin.Top < -band.Margin.Bottom ||
+            label.Margin.Top >= band.Height - band.Margin.Bottom) return;
+
+        double previewHeight = -band.Margin.Bottom;
+        image.Width = band.Width;
+        image.Height = previewHeight;
+        image.Stretch = System.Windows.Media.Stretch.Uniform;
+        image.VerticalAlignment = VerticalAlignment.Top;
+        band.Margin = button.Margin = new Thickness(0, previewHeight, 0, 0);
+        band.VerticalAlignment = button.VerticalAlignment = VerticalAlignment.Top;
+        label.Margin = new Thickness(0);
+        label.TextWrapping = TextWrapping.NoWrap;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.TextAlignment = TextAlignment.Center;
+        label.MaxWidth = Math.Max(1, band.Width - 16);
+        label.IsHitTestVisible = false;
+        layers.Remove(label);
+        var caption = new Grid {
+            Width = band.Width, Height = band.Height, Margin = band.Margin,
+            VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, ClipToBounds = true
+        };
+        Panel.SetZIndex(caption, Panel.GetZIndex(label));
+        label.VerticalAlignment = VerticalAlignment.Center;
+        caption.Children.Add(label);
+        layers.Add(caption);
     }
 }

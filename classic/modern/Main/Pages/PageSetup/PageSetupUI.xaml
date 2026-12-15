@@ -51,6 +51,8 @@
                         </Grid>
                         <local:MyCheckBox local:SettingService.Key="UiSkipWindowAnimations" Text="跳过关闭动画" Margin="-1,0,0,8" Height="22"
                                           ToolTip="保留经典界面的加载画面。此选项与现代工作台共用，开启后现代工作台也会跳过启动和关闭动画。" />
+                        <local:MyCheckBox local:SettingService.Key="UiPreviewForceCpu" Text="投影与地图预览强制使用 CPU" Margin="-1,0,0,8" Height="22"
+                                          ToolTip="重新打开预览后生效。遇到显卡兼容问题时可开启，可能降低 3D 预览帧率。新旧界面共用此设置。" />
                         <Border x:Name="PanOfficialTheme" CornerRadius="4" Background="{DynamicResource ColorBrushBg1}" Padding="16" Margin="0,4,0,12">
                             <StackPanel>
                                 <TextBlock Text="想要使用自定义主题和使用其他颜色主题？请前往赞助，获取官方快照版" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" FontWeight="Bold" Margin="0,0,0,10" />

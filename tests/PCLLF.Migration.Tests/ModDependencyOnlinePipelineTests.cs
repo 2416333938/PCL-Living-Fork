@@ -26,6 +26,8 @@ internal static partial class ModDependencyOnlinePipelineTests {
         yield return ("NeoForge 1.21.8 compatibility matrix includes its official beta alias without broad relaxation", NeoForge1218Matrix);
         yield return ("NeoForge hotfix matrix is scoped to builtin Maven dependencies in a known matching runtime", NeoForgeHotfixCompatibility);
         yield return ("FML dependency fields and load ordering follow the selected Forge or NeoForge generation", FmlDependencyDialects);
+        yield return ("Forge and NeoForge read typed TOML tables, inline arrays and quoted keys without parsing descriptions", FmlTomlForms);
+        yield return ("FML 7.0.3 defaults and invalid TOML stay distinct across cached scans", FmlLanguageDefaults);
         yield return ("FML version defaults, main manifest attributes, and runtime substitutions remain valid across cache refreshes", FmlVersionsAndManifest);
         yield return ("Universal JARs follow the selected loader's actual startup entries and descriptor precedence", FmlUniversalLoaderEntrypoints);
         yield return ("verified replacement aliases satisfy required recommended and suggested platform dependencies", ReplacementPlatformDependencies);

@@ -60,6 +60,7 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
     private readonly ScaleTransform _scale = new();
     private readonly TransformGroup _cardTransform;
     private readonly Button[] _buttons;
+    private Button? _agentDiagnosis;
     private readonly TextBox? _input;
     private readonly TextBlock? _validation;
     private readonly DialogContentHost? _nativeContentHost;
@@ -196,6 +197,28 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
         }
         // A stepped flow keeps "back" next to the primary action and leaves cancel at the end.
         foreach (Button button in _flow is null ? _buttons : [_buttons[0], _buttons[2], _buttons[1]]) actions.Children.Add(button);
+        if (request.Title == "Minecraft 出现错误" && LauncherAgentConfigStore.Current.Enabled) {
+            // Same size and spacing as the dialog's own buttons (CreateButton), so the row stays on one baseline.
+            var aiDiagnose = _agentDiagnosis = new Button {
+                Content = CreateAgentDiagnosisButtonContent(),
+                Style = _resources.Style("GlassPresentationButton"),
+                MinWidth = 88,
+                Padding = new Thickness(13, 0, 13, 0),
+                Margin = new Thickness(8, 5, 0, 0),
+                ToolTip = "关闭弹窗，让 LivingAgent 结合最新日志和 Mod 环境排查这次崩溃"
+            };
+            System.Windows.Automation.AutomationProperties.SetName(aiDiagnose, "Agent 审查");
+            LauncherAgentConfigStore.Changed += UpdateAgentDiagnosis;
+            aiDiagnose.Click += (_, _) => {
+                if (_request.IsExited || _disposed || !LauncherAgentConfigStore.Current.Enabled) return;
+                string crashDetail = _request.Text ?? string.Empty;
+                _request.Result = 1;
+                _request.IsExited = true;
+                BeginClose();
+                ModMain.FrmMain?.OpenAgentCrashDiagnosis(crashDetail);
+            };
+            actions.Children.Add(aiDiagnose);
+        }
         Grid.SetRow(actions, 2);
         content.Children.Add(actions);
         if (_input is not null) {
@@ -384,9 +407,31 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
         }
     }
 
+    private void UpdateAgentDiagnosis() {
+        if (!Dispatcher.CheckAccess()) {
+            Dispatcher.BeginInvoke(new Action(UpdateAgentDiagnosis));
+            return;
+        }
+        if (!_disposed && _agentDiagnosis != null) {
+            _agentDiagnosis.Visibility = LauncherAgentConfigStore.Current.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            _agentDiagnosis.Content = CreateAgentDiagnosisButtonContent();
+        }
+    }
+
+    private static object CreateAgentDiagnosisButtonContent() {
+        if (!GlassLivingPersonaAssets.IsEnabled || GlassLivingPersonaAssets.CreateAvatarBadge(18, 0.75, new Thickness(0, 0, 6, 0)) is not { } avatar)
+            return "Agent 审查";
+        return new StackPanel {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { avatar, new TextBlock { Text = "Agent 审查", VerticalAlignment = VerticalAlignment.Center } }
+        };
+    }
+
     public void Dispose() {
         if (_disposed) return;
         _disposed = true;
+        if (_agentDiagnosis != null) LauncherAgentConfigStore.Changed -= UpdateAgentDiagnosis;
         _motion.Dispose();
         if (_confirmation is not null) _confirmation.ConfirmationChanged -= OnConfirmationChanged;
         _nativeContentHost?.Detach();

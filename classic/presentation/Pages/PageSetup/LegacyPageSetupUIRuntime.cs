@@ -114,17 +114,14 @@ public sealed class LegacyPageSetupUIRuntime {
                 if (!Read("UiHiddenSetupSystem")) available = checked(available + 1);
                 Host.Shell(LegacySetupShellElement.SetupNavigation).Visibility = Hidden(available < 2 && !HiddenForceShow);
             }
-            int otherAvailable = 0;
-            if (!Read("UiHiddenOtherHelp")) otherAvailable = checked(otherAvailable + 1);
-            if (!Read("UiHiddenOtherAbout")) otherAvailable = checked(otherAvailable + 1);
-            if (!Read("UiHiddenOtherTest")) otherAvailable = checked(otherAvailable + 1);
+            // Logs, maps and LivingAgent remain available independently of the legacy optional items.
             if (Host.HasShell(LegacySetupShellPart.OtherLeft)) {
                 Host.Shell(LegacySetupShellElement.OtherHelp).Visibility = Hidden(!HiddenForceShow && Read("UiHiddenOtherHelp"));
                 Host.Shell(LegacySetupShellElement.OtherAbout).Visibility = Hidden(!HiddenForceShow && Read("UiHiddenOtherAbout"));
                 Host.Shell(LegacySetupShellElement.OtherTest).Visibility = Hidden(!HiddenForceShow && Read("UiHiddenOtherTest"));
-                Host.Shell(LegacySetupShellElement.OtherNavigation).Visibility = Hidden(otherAvailable < 2 && !HiddenForceShow);
+                Host.Shell(LegacySetupShellElement.OtherNavigation).Visibility = Visibility.Visible;
             }
-            ((MyRadioButtonView)Host.Shell(LegacySetupShellElement.TitleOther)).Text = otherAvailable == 1 && !HiddenForceShow ? !Read("UiHiddenOtherHelp") ? "帮助" : !Read("UiHiddenOtherAbout") ? "关于" : "工具百宝箱" : "更多";
+            ((MyRadioButtonView)Host.Shell(LegacySetupShellElement.TitleOther)).Text = "更多";
             if (Host.IsPage(LegacySetupShellPage.InstanceSelect)) Host.RefreshEmptyDownload();
             if (Host.IsPage(LegacySetupShellPage.Launch)) Host.RefreshLaunchButtons();
             if (Host.IsPage(LegacySetupShellPage.InstanceSetup) && Host.HasDisabledModsPage()) Host.RefreshDisabledModsDownload();

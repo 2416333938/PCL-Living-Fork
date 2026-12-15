@@ -27,6 +27,12 @@ public sealed class WorldMetadataInfo {
     public int? SpawnX { get; set; }
     public int? SpawnY { get; set; }
     public int? SpawnZ { get; set; }
+    public int? PlayerX { get; set; }
+    public int? PlayerZ { get; set; }
+    public string? PlayerDimension { get; set; }
+    internal string? LocalPlayerId { get; set; }
+    public string? SpawnDimension { get; set; }
+    public string[]? EnabledDataPacks { get; set; }
     public long? DayTime { get; set; }
     public long? Time { get; set; }
 }
@@ -47,6 +53,9 @@ public static class WorldMetadataReader {
         return new Parser(input).Read(details);
     }
 
+    internal static WorldMetadataInfo ReadCompanion(Stream input, bool player) =>
+        new Parser(input).ReadCompanion(player);
+
     private sealed class Parser {
         private readonly Stream _input;
         private readonly WorldMetadataInfo _result = new();
@@ -54,6 +63,21 @@ public static class WorldMetadataReader {
 
         internal Parser(Stream input) {
             _input = input;
+        }
+
+        internal WorldMetadataInfo ReadCompanion(bool player) {
+            if (ByteValue()!=10) throw new InvalidDataException();
+            StringValue();
+            if (player) ReadExtra("Player");
+            else {
+                while (true) {
+                    int kind = ByteValue();
+                    if (kind == 0) break;
+                    if (StringValue()=="data" && kind==10) ReadExtra("WorldGenSettings");
+                    else Skip(kind,0);
+                }
+            }
+            return _result;
         }
 
         internal WorldMetadataInfo? Read(bool details) {
@@ -107,7 +131,13 @@ public static class WorldMetadataReader {
                     case "Time": _result.Time = number; break;
                     case "DayTime": _result.DayTime = number; break;
                     }
-                } else if (details && kind == 10 && (key == "Version" || key == "WorldGenSettings")) {
+                } else if (details && kind==11 && key=="singleplayer_uuid") {
+                    int count=IntValue();
+                    if(count==4) {
+                        string value=$"{IntValue():x8}{IntValue():x8}{IntValue():x8}{IntValue():x8}";
+                        _result.LocalPlayerId=Guid.ParseExact(value,"N").ToString("D");
+                    } else Discard((long)count*4);
+                } else if (details && kind == 10 && (key == "Version" || key == "WorldGenSettings" || key == "Player" || key == "spawn" || key == "DataPacks")) {
                     ReadExtra(key);
                 } else {
                     Skip(kind, 0);
@@ -127,6 +157,37 @@ public static class WorldMetadataReader {
                     _result.Snapshot = ByteValue() != 0;
                 } else if (section == "WorldGenSettings" && key == "seed" && kind == 4) {
                     _result.Seed = LongValue();
+                } else if (section == "Player" && key == "Dimension" && (kind == 8 || kind == 3)) {
+                    _result.PlayerDimension = kind == 8 ? StringValue() : IntValue().ToString();
+                } else if (section == "Player" && key == "Pos" && kind == 9) {
+                    int element = ByteValue(), count = IntValue();
+                    if (count < 0 || count > 100000) throw new InvalidDataException();
+                    if (element == 6 && count == 3) {
+                        double x = BitConverter.Int64BitsToDouble(LongValue());
+                        LongValue();
+                        double z = BitConverter.Int64BitsToDouble(LongValue());
+                        if (Math.Abs(x) <= 30000000 && Math.Abs(z) <= 30000000) {
+                            _result.PlayerX = (int)Math.Floor(x);
+                            _result.PlayerZ = (int)Math.Floor(z);
+                        }
+                    } else for (int i=0; i<count; i++) Skip(element,2);
+                } else if (section=="DataPacks" && key=="Enabled" && kind==9) {
+                    int type=ByteValue(),count=IntValue();
+                    if(count<0 || count>100000) throw new InvalidDataException();
+                    if(type==8 && count<=4096) {
+                        var dataPacks=new string[count];
+                        for(int i=0;i<count;i++) dataPacks[i]=StringValue();
+                        _result.EnabledDataPacks=dataPacks;
+                    } else for(int i=0;i<count;i++) Skip(type,2);
+                } else if (section == "spawn" && key == "dimension" && kind == 8) {
+                    _result.SpawnDimension=StringValue();
+                } else if (section == "spawn" && key == "pos" && kind == 11) {
+                    int count = IntValue();
+                    if (count == 3) {
+                        _result.SpawnX = IntValue();
+                        _result.SpawnY = IntValue();
+                        _result.SpawnZ = IntValue();
+                    } else Discard(checked(count*4));
                 } else {
                     Skip(kind, 1);
                 }
