@@ -1,5 +1,7 @@
 using System.Collections;
+using System.Net.Http;
 using System.Windows;
+using System.Windows.Controls;
 using Newtonsoft.Json.Linq;
 using PCL;
 
@@ -7,6 +9,150 @@ namespace PCLLF.Native.Facade.Tests;
 
 internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge, TIssue, TImpact, TReport, TOnlineProject, TOnlineDependency, TOnlineFile, TOptions, TCache>
 {
+    private static void DisableRepairs(string parent)
+    {
+        string folder = Path.Combine(parent, "conflicting-addons");
+        string first = Fabric(folder, "red.jar", "red_addon", "1.0", Obj("""{"breaks":{"blue_addon":"*"}}"""));
+        string second = LaunchFabric(Path.Combine(folder, "blue.jar"), "blue_addon");
+        PCLCS.LegacyLaunchDependencyPlan Choices(string mods, TReport? source = null) {
+            var report = source ?? Scan(mods);
+            var port = (PCLCS.LegacyLaunchDependencyReport)Native.Static("PCL.ModLaunch", "DependencyReport", mods, report, CancellationToken.None)!;
+            return port.BuildActivation(default);
+        }
+        var plan = Choices(folder);
+        var options = (ModDependencyAutoFill.Plan)plan.Source;
+        var view = (GlassModDependencyCheckView)LaunchCheckView(Scan(folder), options);
+        Native.Check(plan.ActionText == "选择其一并启动" && options.DisableOptions.Count == 2 && !view.CanConfirm,
+            "Either conflicting file can be retained; a choice is required.");
+        var buttons = LaunchElements(view).OfType<RadioButton>().ToArray();
+        Native.Check(buttons.Length == 2, "Conflict options not shown.");
+        buttons[options.DisableOptions.FindIndex(choice => choice.Keep == "red.jar")].IsChecked = true;
+        Native.Check(view.CanConfirm && options.SelectedDisable?.Disable == "blue.jar", "Wrong file would be disabled.");
+        try { plan.Install(default); throw new InvalidOperationException("Selection bypassed confirmation."); }
+        catch (IOException) { }
+        plan.ConfirmAuthorReplacement!.Invoke();
+        string hash = Hash(second);
+        Native.Check(plan.Install(default) == 1 && File.Exists(first) && !File.Exists(second) && Hash(second + ".disabled") == hash &&
+            !Scan(folder).HasErrors, "Conflicting file was not disabled safely.");
+        File.Move(second + ".disabled", second);
+        LaunchFabric(Path.Combine(folder, "keep-red.jar"), "red_user", new JObject { ["red_addon"] = "*" });
+        var only = Choices(folder);
+        Native.Check(only.ActionText == "禁用并启动" && only.ReadDisableAction!()!.Contains("blue.jar"),
+            "A required provider could be disabled.");
+        LaunchFabric(Path.Combine(folder, "keep-blue.jar"), "blue_user", new JObject { ["blue_addon"] = "*" });
+        Native.Check(!Choices(folder).HasDisableOptions, "Both providers have dependents, neither is safe to disable.");
+        only.ConfirmAuthorReplacement!.Invoke();
+        try { only.Install(default); throw new InvalidOperationException("Stale selection changed the folder."); }
+        catch (IOException) { }
+        string broken = Path.Combine(parent, "bad-archive");
+        Directory.CreateDirectory(broken);
+        File.WriteAllText(Path.Combine(broken, "broken.jar"), "bad archive");
+        Native.Check(Choices(broken).ActionText == "禁用并启动", "Corrupt jar not handled.");
+        string foreign = Path.Combine(parent, "wrong-loader");
+        Jar(foreign, "wrong.jar", Entries(("META-INF/neoforge.mods.toml", NativeDependencyLocalData.Neo)));
+        Native.Check(Choices(foreign).ActionText == "禁用并启动", "Wrong loader has no disable action.");
+        string duplicates = Path.Combine(parent, "duplicate-versions");
+        foreach (var v in new[] { "1", "2", "3" })
+            Jar(duplicates, $"lib-{v}.jar", Entries(("META-INF/neoforge.mods.toml",
+                $"modLoader='javafml'\nloaderVersion='*'\n[[mods]]\nmodId='shared_lib'\nversion='{v}'")));
+        var neo = Context("neoforge", "21.1.217");
+        var versions = Choices(duplicates, Scan(duplicates, neo));
+        var duplicatePlan = (ModDependencyAutoFill.Plan)versions.Source;
+        Native.Check(duplicatePlan.DisableOptions.Count == 3, "Expected three validated versions.");
+        duplicatePlan.Choose(duplicatePlan.DisableOptions.FindIndex(choice => choice.Keep == "lib-2.jar"));
+        versions.ConfirmAuthorReplacement!.Invoke();
+        Native.Check(versions.Install(default) == 2 && Directory.GetFiles(duplicates, "*.jar").Single().EndsWith("lib-2.jar") &&
+            !Scan(duplicates, neo).HasErrors, "Wrong duplicate version was retained.");
+        string peers = Path.Combine(parent, "platform-conflict");
+        string one = LaunchFabric(Path.Combine(peers, "a.jar"), "first_peer");
+        string two = LaunchFabric(Path.Combine(peers, "b.jar"), "second_peer");
+        var online = Scan(peers);
+        online.OnlineFiles.Add(new() { FullPath = one, Enabled = true, IsSupplementTarget = true, Sha1 = Hash(one),
+            Matches = [new() { Platform = "Modrinth", ProjectId = "first", IsExact = true, Dependencies = [
+                new() { Platform = "Modrinth", ProjectId = "second", Kind = "incompatible", EnabledPaths = [two] }] }] });
+        online.OnlineFiles.Add(new() { FullPath = two, Enabled = true, Sha1 = Hash(two),
+            Matches = [new() { Platform = "Modrinth", ProjectId = "second", IsExact = true }] });
+        Native.Check(!online.HasErrors && Choices(peers, online).ActionText == "选择其一并启动",
+            "Exact platform conflict was ignored or classified as a loader error.");
+        online.OnlineFiles[1].Sha1 = new string('0', 40);
+        Native.Check(!Choices(peers, online).HasDisableOptions, "Outdated evidence offered a platform-only disable.");
+        Console.WriteLine("PASS conflict choice, protected dependents, explicit confirmation, stale plans, damaged archive and loader mismatch.");
+    }
+
+    private static void MixedCatalogRepair(string parent)
+    {
+        CheckMissingChain(Path.Combine(parent, "missing-chain"));
+        string quoted = Path.Combine(parent, "quoted-fml");
+        Jar(quoted, "quoted.jar", Entries(("META-INF/neoforge.mods.toml",
+            NativeDependencyLocalData.Neo.Replace("[[dependencies.neo]]", "[[dependencies.\"neo\"]]")
+                .Replace("type=\"incompatible\"", "type=\"required\""))));
+        var scanned = Scan(quoted, Context("neoforge", "21.1.217"));
+        Native.Check(!scanned.MetadataIncomplete && scanned.Issues.Any(issue =>
+            issue.IsError && issue.Requirement?.Id == "bad"), "Quoted TOML key lost a required dependency.");
+        var f = new LaunchFixture(Path.Combine(parent, "dual-source")) { Mixed = true };
+        object both = f.Plan();
+        Native.Check(PlanList(both, "Items").Count == 2 &&
+            !LaunchViewText(LaunchCheckView(PlanReport(both), both)).Any(text => text.Contains("平台声明待核对")),
+            "An identical jar from two catalogs must be offered once without duplicate review.");
+        var fault = f.Options();
+        var request = fault.Request!;
+        fault.Request = (url, method, body, token) => url.Contains("/mods/1002")
+            ? throw new HttpRequestException("fixture") : request(url, method, body, token);
+        Native.Check(PlanList(LaunchPlan(f.Mods, f.Scan(), fault), "Items").Count == 2,
+            "Unreachable secondary catalog erased a working primary plan.");
+        f.ParentData["dependencies"] = new JArray();
+        object secondary = f.Plan();
+        Native.Check(PlanList(secondary, "Items").Count == 2 &&
+            PlanList(secondary, "Items").Cast<object>().All(i => (string)Native.Get(i, "Platform")! == "CurseForge"),
+            "An empty Modrinth dependency list hid the exact CurseForge requirements.");
+        Native.Check(LaunchInstall(secondary, download: (files, _) => {
+            File.Copy(f.Library, files[0].LocalPath);
+            File.Copy(f.Base, files[1].LocalPath);
+        }) == 2 && !f.Scan().HasErrors, "Secondary-catalog install or local recheck failed.");
+        var checkedPlan = f.Plan();
+        Native.Check(PlanList(checkedPlan, "Items").Count == 0 && PlanReport(checkedPlan).PlatformReviewNotes().Count == 0,
+            "Matching local file hashes did not resolve the secondary platform declaration.");
+        Console.WriteLine("PASS quoted FML keys, secondary-only prerequisites, catalog outage, cross-catalog SHA-1 deduplication and repair recheck.");
+    }
+
+    private static void CheckMissingChain(string folder)
+    {
+        var f = new LaunchFixture(folder);
+        JObject Record(string file, string project) => new() { ["hash"] = "sha1:" + Hash(file), ["identity"] = "modrinth:" + project };
+        var document = new JObject {
+            ["schema"] = 2, ["complete"] = true,
+            ["files"] = new JObject {
+                ["mods/consumer.jar"] = Record(f.Source, "parent01"),
+                ["mods/original-lib.jar"] = Record(f.Library, "libproj1"),
+                ["mods/original-base.jar"] = Record(f.Base, "basepr01")
+            }
+        };
+        var report = (ModDependencyInspector.InspectionReport)(object)f.Scan();
+        report.PackOrigin = PCLCS.PackDependencyOrigin.Read(folder, folder, false, _ => document,
+            (path, _, _) => "sha1:" + Hash(path));
+        var transport = (ModDependencyOnline.LookupOptions)(object)f.Options();
+        bool corrupt = true;
+        transport.ArchiveRequest = (url, _, _) => {
+            var bytes = File.ReadAllBytes(url.Contains("libproj1") ? f.Library : f.Base);
+            if (corrupt) bytes[^1] ^= 1;
+            return bytes;
+        };
+        ModDependencyAutoFill.Plan? Plan() => ModDependencyAutoFill.Service.PrepareMissingArchives(f.Mods, report,
+            default, _ => null, transport);
+        Native.Check(Plan() == null, "Remote bytes with a different hash were accepted.");
+        corrupt = false;
+        var plan = Plan();
+        Native.Check(plan?.Restores.Count == 2 && plan.Restores.All(item => item.SourceLabel == "原包下载源"),
+            "Catalog fallback did not resolve the complete original chain.");
+        var port = (PCLCS.LegacyLaunchDependencyPlan)Native.Static("PCL.ModLaunch", "DependencyPlan", plan)!;
+        port.ConfirmAuthorReplacement!.Invoke();
+        Native.Check(port.Install(default) == 2 && !f.Scan().HasErrors &&
+            Hash(Path.Combine(f.Mods, "original-lib.jar")) == Hash(f.Library) &&
+            Hash(Path.Combine(f.Mods, "original-base.jar")) == Hash(f.Base),
+            "Original filenames, hashes or transitive requirements were not restored.");
+        Console.WriteLine("PASS exact catalog recovery without a restore point, transitive dependencies and wrong hash refusal.");
+    }
+
     private static void LaunchPlatformActivation(string parent)
     {
         LaunchFixture f = new(Path.Combine(parent, "platform-only-activation"));

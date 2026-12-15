@@ -181,7 +181,14 @@ internal static class SchematicPreviewChecks
             CheckBlockList((GlassSchematicPreview)page.Content, session);
             Native.Check(page.CloseSchematicPreview() && page.Content is Grid && ReferenceEquals(page.ActiveScroll, page.Scroll) &&
                 view.PanList.Children.Contains(row), "Closing the preview discarded the originating resource list.");
-            CheckLayerBackdrop(instance, entries.Single());
+            var renderMode = Settings.Entries["UiPreviewForceCpu"].ValueCache;
+            bool cachedMode = renderMode.TryGetValue("", out var oldMode);
+            try {
+                Native.Cache("UiPreviewForceCpu", true);
+                CheckLayerBackdrop(instance, entries.Single());
+            } finally {
+                if (cachedMode) renderMode[""] = oldMode!; else renderMode.TryRemove("", out _);
+            }
             CheckModAssets(instance, folder);
             main.PageChange(FormMain.PageType.Other, FormMain.PageSubType.OtherSchematics);
             Native.Check(main.PageCurrent.Page == FormMain.PageType.Other && main.PageCurrentSub == FormMain.PageSubType.OtherSchematics,
@@ -189,7 +196,7 @@ internal static class SchematicPreviewChecks
         } finally { FileTaskShell.CloseUnshownHosts(); }
     }
 
-    private static void CheckModAssets(ModMinecraft.McInstance instance, string folder)
+    internal static void WriteModAssets(ModMinecraft.McInstance instance)
     {
         string mods = Directory.CreateDirectory(Path.Combine(instance.PathIndie, "mods")).FullName;
         using (var shapes = ZipFile.Open(Path.Combine(mods, "shapes.jar"), ZipArchiveMode.Create)) {
@@ -213,7 +220,11 @@ internal static class SchematicPreviewChecks
         }
         using (var disabled = ZipFile.Open(Path.Combine(mods, "example.jar.disabled"), ZipArchiveMode.Create))
             WriteTexture(disabled, "assets/machines/textures/block/hidden.png", Colors.Magenta);
+    }
 
+    private static void CheckModAssets(ModMinecraft.McInstance instance, string folder)
+    {
+        WriteModAssets(instance);
         string[] blockNames = ["machines:frame", "shapes:frame", "machines:runtime", "machines:plate", "machines:hidden"];
         Save(folder, "mod-blocks.nbt", new NbtCompound("") {
             new NbtList("size", [new NbtInt(blockNames.Length), new NbtInt(1), new NbtInt(1)]),
@@ -348,7 +359,7 @@ internal static class SchematicPreviewChecks
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         try {
-            var viewer = new SchematicViewer3D(atlas, animate: false);
+            var viewer = new SchematicViewer3D(atlas, animate: false) { PreferMesh=true };
             Task ready = viewer.InitializeAsync(data);
             VisualAssetChecks.Pump(() => ready.IsCompleted, "build rotated pillars against a wall");
             ready.GetAwaiter().GetResult();
@@ -402,7 +413,7 @@ internal static class SchematicPreviewChecks
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         try {
-            var viewer = new SchematicViewer3D(atlas, animate: false);
+            var viewer = new SchematicViewer3D(atlas, animate: false) { PreferMesh=true };
             Task ready = viewer.InitializeAsync(data);
             VisualAssetChecks.Pump(() => ready.IsCompleted, "build partial blocks");
             ready.GetAwaiter().GetResult();
@@ -421,6 +432,7 @@ internal static class SchematicPreviewChecks
                 At(20).Where(p => p.Y == 1).Min(p => p.X) > 20.25 &&
                 At(22).Max(p => p.Z) == 1 && At(22).Max(p => p.Y) < .6,
                 "An entity or horizontal chain became a solid cube or faced away from its support.");
+            CheckSharedSurface(atlas,data,true);
         } finally { SynchronizationContext.SetSynchronizationContext(previous); }
     }
 
@@ -429,7 +441,8 @@ internal static class SchematicPreviewChecks
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         try {
-            var viewer = new SchematicViewer3D(session.Textures!, animate: false);
+            CheckSharedSurface(session.Textures!,session.Data,false);
+            var viewer = new SchematicViewer3D(session.Textures!, animate: false) { PreferMesh=true };
             Task ready = viewer.InitializeAsync(session.Data);
             VisualAssetChecks.Pump(() => ready.IsCompleted, "build the schematic mesh");
             ready.GetAwaiter().GetResult();
@@ -444,6 +457,34 @@ internal static class SchematicPreviewChecks
             VisualAssetChecks.Pump(() => !ReferenceEquals(model.Geometry, original), "rebuild one visible schematic layer");
             Native.Check(((MeshGeometry3D)model.Geometry).Positions.Count < original.Positions.Count, "Layer slicing did not update the viewport.");
         } finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static void CheckSharedSurface(TextureAtlas atlas,SchematicData data,bool shaped)
+    {
+        var viewer=new SchematicViewer3D(atlas,false);
+        using var surface=viewer.Surface;
+        var ready=viewer.InitializeAsync(data);
+        VisualAssetChecks.Pump(()=>ready.IsCompleted,"default voxel initialization",timeout:20000);
+        ready.GetAwaiter().GetResult();
+        var window=new Window {Width=560,Height=380,Left=-30000,Top=-30000,ShowActivated=false,ShowInTaskbar=false,Content=viewer};
+        try {
+            window.Show();
+            VisualAssetChecks.Pump(()=>surface.Frame is {Sharp:true},"common voxel surface",timeout:20000);
+            var volume=surface.Frame!.View.Volume;
+            Native.Check(!viewer.PreferMesh && surface.Frame.View.Quality.Shadows && volume is PCLLF.WorldPreview.Core.VoxelEngine.BoundedVoxelVolume,
+                "Default viewer did not use the shared lighting path");
+            if(shaped) Native.Check(volume.At(2,0,0,out _) is {Triangles.Length:>0} &&
+                volume.At(6,0,0,out _) is {Triangles.Length:>0},"partial model lost in common pipeline");
+            viewer.LightingEnabled=false;
+            viewer.VisibleTopLayer=viewer.MinLayer-1;
+            VisualAssetChecks.Pump(()=>surface.Frame is {Sharp:true} current && current.View.Camera.Top==-1 &&
+                !current.View.Quality.Shadows,"cancelled old frame during slice",timeout:15000);
+            var blank=(BitmapSource)surface.Source;
+            var pixels=new int[blank.PixelHeight*blank.PixelWidth];
+            blank.CopyPixels(pixels,blank.PixelWidth*4,0);
+            Native.Check(pixels.All(value=>value==0) && ReferenceEquals(volume,surface.Frame!.View.Volume),
+                "Layer clipping reindexed the scene or kept hidden blocks");
+        } finally {window.Close();}
     }
 
     private static void CheckLargeViewer(string root, string jarPath, bool sparse)
@@ -464,7 +505,8 @@ internal static class SchematicPreviewChecks
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         Window? window = null;
         try {
-            var viewer = new SchematicViewer3D(session.Textures!, animate: true);
+            if(!sparse) CheckSharedSurface(session.Textures!,session.Data,false);
+            var viewer = new SchematicViewer3D(session.Textures!, animate: true) { PreferMesh=!sparse };
             var allocated = GC.GetTotalAllocatedBytes(precise: true);
             var build = Stopwatch.StartNew();
             Task ready = viewer.InitializeAsync(session.Data);
@@ -486,7 +528,7 @@ internal static class SchematicPreviewChecks
                 int settledWidth = (int)(viewer.ActualWidth * settledScale);
                 BitmapSource WaitForFrame(BitmapSource? old)
                 {
-                    VisualAssetChecks.Pump(() => !(bool)Native.Get(viewer, "_renderingFrame")! &&
+                    VisualAssetChecks.Pump(() => !viewer.Surface.IsRendering &&
                         frame.Source is BitmapSource bitmap && bitmap.PixelWidth == settledWidth &&
                         !ReferenceEquals(bitmap, old), "complete the visible voxel frame", timeout: 20_000);
                     return (BitmapSource)frame.Source;
@@ -674,6 +716,12 @@ internal static class SchematicPreviewChecks
                 "attach the live backdrop to the hint, commands and layer bar");
             var frost = sceneOverlays[^1].Frost;
             var scene = (Grid)Native.Get(preview, "_scene")!;
+            var modelSurface=((Grid)Native.Get(preview,"_viewport")!).Children.OfType<SchematicViewer3D>().Single().Surface;
+            Native.Check(Native.Get(preview,"_stage") is GlassVoxelStage && modelSurface is VoxelPreviewSurface,
+                "Schematic bypassed shared preview controls.");
+            Native.Check(ReferenceEquals(modelSurface.Renderer, PCLLF.WorldPreview.Core.VoxelEngine.VoxelRayRenderer.Shared),
+                "Force CPU ignored by schematic preview.");
+            VisualAssetChecks.Pump(()=>modelSurface.Source!=null,"shared schematic frame");
             Native.Check(sceneOverlays.All(overlay => ReferenceEquals(((VisualBrush)Native.Get(overlay.Frost, "_body")!).Visual, scene)),
                 "The preview controls sampled a surface outside the model scene.");
             var sample = new Border { Background = Brushes.Red };

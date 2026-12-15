@@ -5,7 +5,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using MeloongCore;
@@ -62,18 +61,9 @@ internal sealed class GlassResourceProjectRow : Grid
         text.FontWeight = FontWeights.SemiBold;
         text.TextWrapping = TextWrapping.NoWrap;
         text.TextTrimming = TextTrimming.CharacterEllipsis;
-        text.Inlines.Add(new Run(title));
-        foreach (string tag in project.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.Ordinal))
-        {
-            var caption = resources.Note(tag, 10);
-            caption.TextWrapping = TextWrapping.NoWrap;
-            caption.FontWeight = FontWeights.Normal;
-            var badge = new Border { Child = caption, CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(4, 1, 4, 1), Margin = new Thickness(7, 0, 0, 0) };
-            badge.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
-            text.Inlines.Add(new InlineUIContainer(badge) { BaselineAlignment = BaselineAlignment.Center });
-        }
-        labels.Children.Add(text);
+        text.Text = title;
+        var tags = project.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.Ordinal).ToArray();
+        labels.Children.Add(tags.Length == 0 ? text : new ProjectTitlePanel(text, tags, resources));
         var description = ResourcePresentation.ProjectContext(project, showVersion, showLoader);
         string version = (showVersion, showLoader) switch {
             (true, true) => string.Join(" ", new[] { description.LoaderPart, description.GameVersion }.Where(part => part.Length > 0)),
@@ -104,7 +94,7 @@ internal sealed class GlassResourceProjectRow : Grid
             contents.Children.Add(downloads);
         }
         var details = new Button { Content = contents, Height = RowHeight, Style = resources.Style("GlassPresentationBandRow"),
-            ToolTip = string.Join("\n", new[] { title, subtitle, project.Description }.Where(line => !string.IsNullOrWhiteSpace(line))),
+            ToolTip = string.Join("\n", new[] { title, subtitle, string.Join(" · ", tags), project.Description }.Where(line => !string.IsNullOrWhiteSpace(line))),
             Focusable = open is not null, IsHitTestVisible = open is not null };
         AutomationProperties.SetName(details, title);
         if (open is not null) details.Click += (_, _) => open();
@@ -150,6 +140,83 @@ internal sealed class GlassResourceProjectRow : Grid
         catch (Exception error)
         {
             Logger.Warn(error, "读取资源图标失败");
+        }
+    }
+}
+
+/// <summary>Keep the title and a prefix of whole badges on one line. No layout event handlers
+/// or delayed width measurements, even when the resource list is recycled.</summary>
+internal sealed class ProjectTitlePanel : Panel
+{
+    private readonly TextBlock _title;
+    private readonly Border _more;
+    private double _naturalWidth;
+
+    internal ProjectTitlePanel(TextBlock title, string[] tags, GlassPageResources resources)
+    {
+        ClipToBounds = true;
+        _title = title;
+        Children.Add(title);
+        foreach (string tag in tags) Children.Add(Badge(tag));
+        _more = Badge("…");
+        _more.ToolTip = string.Join(" · ", tags);
+        AutomationProperties.SetName(_more, "全部标签");
+        Children.Add(_more);
+
+        Border Badge(string value)
+        {
+            var caption = resources.Note(value, 10);
+            caption.TextWrapping = TextWrapping.NoWrap;
+            caption.FontWeight = FontWeights.Normal;
+            var badge = new Border { Child = caption, CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(4, 1, 4, 1), Margin = new Thickness(7, 0, 0, 0) };
+            badge.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
+            return badge;
+        }
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var natural = new Size(double.PositiveInfinity, availableSize.Height);
+        double width = 0, height = 0;
+        foreach (UIElement child in InternalChildren)
+        {
+            child.Measure(natural);
+            if (child != _more) width += child.DesiredSize.Width;
+            height = Math.Max(height, child.DesiredSize.Height);
+        }
+        _naturalWidth = width;
+        double titleLimit = availableSize.Width - OverflowWidth(availableSize.Width);
+        if (_title.DesiredSize.Width > titleLimit)
+            _title.Measure(new Size(titleLimit, availableSize.Height));
+        return new Size(Math.Min(width, availableSize.Width), height);
+    }
+
+    private double OverflowWidth(double width) =>
+        _naturalWidth > width && width >= _more.DesiredSize.Width + 40 ? _more.DesiredSize.Width : 0;
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        double reserved = OverflowWidth(finalSize.Width);
+        double limit = finalSize.Width - reserved;
+        double used = Math.Min(limit, _title.DesiredSize.Width);
+        _title.Arrange(new Rect(0, (finalSize.Height - _title.DesiredSize.Height) / 2, used, _title.DesiredSize.Height));
+        bool fits = true;
+        for (int i = 1; i < InternalChildren.Count - 1; i++)
+        {
+            var badge = InternalChildren[i];
+            fits &= used + badge.DesiredSize.Width <= limit;
+            Place(badge, fits);
+        }
+        Place(_more, reserved > 0);
+        return finalSize;
+
+        void Place(UIElement badge, bool visible)
+        {
+            var size = badge.DesiredSize;
+            badge.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+            badge.Arrange(new Rect(visible ? used : 0, (finalSize.Height - size.Height) / 2, size.Width, size.Height));
+            if (visible) used += size.Width;
         }
     }
 }

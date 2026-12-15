@@ -17,8 +17,9 @@
 	<ItemGroup>
 		<!-- Historical net48 consumers retain the combined source graph. The modern
 		     product builds these adapters separately as PCLLF.WPF.Core. -->
-		<Compile Include="../PCLLF.WPF.Core/**/*.cs" Exclude="../PCLLF.WPF.Core/**/bin/**;../PCLLF.WPF.Core/**/obj/**;../PCLLF.WPF.Core/Glass/**;../PCLLF.WPF.Core/Motion/**"
+		<Compile Include="../PCLLF.WPF.Core/**/*.cs" Exclude="../PCLLF.WPF.Core/**/bin/**;../PCLLF.WPF.Core/**/obj/**;../PCLLF.WPF.Core/Glass/**;../PCLLF.WPF.Core/Motion/**;../PCLLF.WPF.Core/Agent/**"
 		         Link="Platform/Windows/%(RecursiveDir)%(Filename)%(Extension)" />
+		<PackageReference Include="Tomlyn" Version="2.11.2" ExcludeAssets="analyzers" />
 		<PackageReference Include="PolySharp" Version="1.15.0">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -63,6 +64,7 @@
 		<EmbeddedResource Include="Launch\JavaWrapper.jar" LogicalName="Launch\JavaWrapper.jar" />
 		<EmbeddedResource Include="Launch\LwjglUnsafeAgent.jar" LogicalName="Launch\LwjglUnsafeAgent.jar" />
 		<EmbeddedResource Include="Launch\ModKeybindPatch.jar" LogicalName="Launch\ModKeybindPatch.jar" />
+		<EmbeddedResource Include="Launch\authlib-injector.jar" LogicalName="Launch\authlib-injector.jar" />
 		<EmbeddedResource Include="Resource\WikiEntries.txt" LogicalName="Resource\WikiEntries.txt" />
 		<EmbeddedResource Include="Minecraft\OptifineHashes.json" LogicalName="Minecraft\OptiFineHashes.json" />
 	</ItemGroup>

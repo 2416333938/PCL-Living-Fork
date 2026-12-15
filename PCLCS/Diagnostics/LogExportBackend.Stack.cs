@@ -42,10 +42,10 @@ public sealed partial class LogExportBackend
         LogRedactionOptions, LogRedactionTimeoutMs)]
     private static partial Regex SplitCredential();
 
-    internal sealed class LineSanitizer
+    public sealed class LineSanitizer
     {
         private bool header, pendingValue;
-        internal string Clean(string line)
+        public string Clean(string line)
         {
             if (line.AsSpan().IndexOfAny('\r', '\n') >= 0)
                 return string.Join(Environment.NewLine, line.ReplaceLineEndings("\n").Split('\n').Select(Clean));

@@ -55,6 +55,7 @@ public sealed class TextureAtlas : IDisposable
 
     /// <summary>方块模型解析器（与贴图集共用同一份 JAR 资源）。</summary>
     public BlockModelLoader Models { get; }
+    internal SchematicAssets Assets => _assets;
 
     public void Dispose() => _assets.Dispose();
 
@@ -299,7 +300,7 @@ public sealed class TextureAtlas : IDisposable
     }
 
     /// <summary>生成候选贴图名，楼梯、台阶等会顺带尝试基础材质。</summary>
-    private static List<string> Candidates(string name)
+    internal static List<string> Candidates(string name)
     {
         var (scope, path) = SchematicAssets.SplitId(name);
         if (scope != "minecraft") return [SchematicAssets.WithNamespace(scope, "block/" + path), name];
@@ -337,7 +338,7 @@ public sealed class TextureAtlas : IDisposable
     }
 
     /// <summary>按后缀优先级在候选贴图名中查找存在的贴图。</summary>
-    private static string? Find(SchematicAssets assets, List<string> candidates, string[] suffixes)
+    internal static string? Find(SchematicAssets assets, List<string> candidates, string[] suffixes)
     {
         foreach (var candidate in candidates)
         foreach (var suffix in suffixes)
@@ -349,7 +350,7 @@ public sealed class TextureAtlas : IDisposable
         return null;
     }
 
-    private static Color? TintFor(string texture)
+    internal static Color? TintFor(string texture)
     {
         if (texture.Contains(':')) return null;
         // 没有游戏内实时红石信号和生物群系颜色时，给灰度底图一个可辨认的预览色。
@@ -358,7 +359,10 @@ public sealed class TextureAtlas : IDisposable
         if (texture == "block/leaf_litter") return Color.FromRgb(0xB5, 0x85, 0x46);
         if (texture.StartsWith("block/grass_block_top") || texture == "block/grass_top")
             return Color.FromRgb(0x91, 0xBD, 0x59);
-        if (texture.Contains("leaves") || texture is "block/vine" or "block/lily_pad")
+        if (texture == "block/spruce_leaves") return Color.FromRgb(0x61, 0x99, 0x61);
+        if (texture == "block/birch_leaves") return Color.FromRgb(0x80, 0xA7, 0x55);
+        if (texture is "block/oak_leaves" or "block/dark_oak_leaves" or "block/acacia_leaves" or
+            "block/jungle_leaves" or "block/mangrove_leaves" or "block/vine" or "block/lily_pad")
             return Color.FromRgb(0x48, 0xB5, 0x18);
         if (texture.StartsWith("block/water"))
             return Color.FromRgb(0x3F, 0x76, 0xE4);
@@ -390,7 +394,7 @@ public sealed class TextureAtlas : IDisposable
     ];
 
     /// <summary>解码贴图；动画贴图只取第一帧，随后缩放到贴图集格大小。</summary>
-    private static (byte[] Pixels, int Width, int Height)? DecodeTile(ZipArchiveEntry entry, Color? tint)
+    internal static (byte[] Pixels, int Width, int Height)? DecodeTile(ZipArchiveEntry entry, Color? tint, int size = TileSize)
     {
         try
         {
@@ -420,7 +424,7 @@ public sealed class TextureAtlas : IDisposable
                     pixels[i + 2] = (byte)(pixels[i + 2] * color.R / 255);
                 }
 
-            return (Resize(pixels, width, height), width, height);
+            return (width==size && height==size ? pixels : Resize(pixels, width, height, size), width, height);
         }
         catch (Exception ex)
         {
@@ -430,17 +434,17 @@ public sealed class TextureAtlas : IDisposable
     }
 
     /// <summary>最近邻缩放到贴图集格大小，保持像素风。</summary>
-    private static byte[] Resize(byte[] source, int sourceWidth, int sourceHeight)
+    private static byte[] Resize(byte[] source, int sourceWidth, int sourceHeight, int size)
     {
-        var target = new byte[TileSize * TileSize * 4];
-        var targetStride = TileSize * 4;
-        for (var y = 0; y < TileSize; y++)
+        var target = new byte[size * size * 4];
+        var targetStride = size * 4;
+        for (var y = 0; y < size; y++)
         {
-            var sourceRow = (int)((long)y * sourceHeight / TileSize) * sourceWidth;
+            var sourceRow = (int)((long)y * sourceHeight / size) * sourceWidth;
             var targetRow = y * targetStride;
-            for (var x = 0; x < TileSize; x++)
+            for (var x = 0; x < size; x++)
             {
-                var sourceIndex = (sourceRow + (int)((long)x * sourceWidth / TileSize)) * 4;
+                var sourceIndex = (sourceRow + (int)((long)x * sourceWidth / size)) * 4;
                 var targetIndex = targetRow + x * 4;
                 target[targetIndex] = source[sourceIndex];
                 target[targetIndex + 1] = source[sourceIndex + 1];

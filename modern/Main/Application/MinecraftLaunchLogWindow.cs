@@ -25,7 +25,7 @@ internal enum LaunchLogGameState { Starting, Running, Exited, NotStarted }
 /// game's resource use and carries the actions (wrap, copy, show the launcher, end the game); each shell
 /// (MinecraftLaunchLogWindow.Modern / .Classic) dresses it in its own look.
 /// </summary>
-internal sealed partial class MinecraftLaunchLogWindow : Window
+internal sealed partial class MinecraftLaunchLogWindow : Window, IMinecraftLaunchLogWindow
 {
     // Characters and lines kept on screen; beyond either, the oldest third goes.
     private const int DisplayLimit = 384 * 1024;
@@ -45,7 +45,7 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
     private FrameworkElement _exportButton = null!;
     private Action<string> _setExportText = null!;
     private readonly LaunchLogPalette _palette = new();
-    private readonly FormMain _launcher;
+    private FormMain _launcher;
     private readonly string _instance;
     private readonly UsageMeter _cpuMeter = new("CPU"), _gpuMeter = new("GPU"), _memoryMeter = new("内存");
     private GameResourceMonitor? _monitor;
@@ -57,11 +57,20 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
 
     internal static MinecraftLaunchLog? Open(string instance)
     {
+        ClosePrevious();
         if (!Settings.Get<bool>("LaunchShowLog") || ModMain.FrmMain is not { } launcher) return null;
         var window = new MinecraftLaunchLogWindow(launcher, instance);
         try { window.ShowForLaunch(); }
         catch { window.Close(); throw; }
         return window._log;
+    }
+
+    private static void ClosePrevious()
+    {
+        // Called on the UI dispatcher. Closing mutates the application's Windows collection.
+        if (System.Windows.Application.Current is not { } app) return;
+        foreach (var window in app.Windows.OfType<Window>().Where(w => w is IMinecraftLaunchLogWindow).ToArray())
+            window.Close();
     }
 
     internal MinecraftLaunchLogWindow(FormMain launcher, string instance)
@@ -90,9 +99,10 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
         _log.Write("正在启动 " + instance + " …");
         _timer.Tick += ReadOutput;
         Loaded += (_, _) => {
+            if (_closed) return;
             PlayEntrance();
             // A non-owned window stays available when the launcher hides or minimizes after launch.
-            launcher.Closed += OnLauncherClosed;
+            _launcher.Closed += OnLauncherClosed;
             _monitor ??= new GameResourceMonitor(() => _log.GameProcessIds,
                 sample => Dispatcher.BeginInvoke(DispatcherPriority.Background, () => OnSample(sample)));
             StateChanged += (_, _) => UpdateSampling();
@@ -457,6 +467,7 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
 
     private void BringLauncherToFront()
     {
+        if (_closed) return;
         try { _launcher.ShowWindowToTop(); }
         catch (Exception error) { MeloongCore.Logger.Warn(error, "从日志窗口显示启动器失败"); }
     }
@@ -737,5 +748,11 @@ internal sealed partial class MinecraftLaunchLogWindow : Window
         _monitor = null;
         _log.Close();
         base.OnClosed(e);
+        // UI Automation may keep the list's peers alive after the HWND has gone away.
+        // Release the shell and the buffered lines independently of that lifetime.
+        _launcher = null!;
+        _output.ItemsSource = null;
+        _all.Clear();
+        _lines.Clear();
     }
 }

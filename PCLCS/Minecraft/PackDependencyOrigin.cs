@@ -66,6 +66,26 @@ public sealed class PackDependencyOrigin {
         PackDependencyFile? match = FindLocal(fullPath);
         return match is not null && match.Role == PackDependencyFileRole.PersonalAdded && match.ActualHash is not null;
     }
+    // Schema 1 cannot prove ownership of unlisted files. It can still prove that a
+    // uniquely matched .disabled file is the exact jar originally enabled at this path.
+    private bool legacyRestore;
+    internal bool CanRestoreMissing(PackDependencyFile file) =>
+        (Complete || legacyRestore) && file.Role == PackDependencyFileRole.AuthorMissing &&
+        file.AuthorDeclared && !file.AuthorOptional && !Disabled(file.Relative) && file.Candidates.Count == 0 &&
+        file.LocalRelative == null && file.ExpectedHash?.StartsWith("sha1:", StringComparison.Ordinal) == true &&
+        file.Relative.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
+        Files.Count(other => Paths.Equals(other.Relative, file.Relative) || Paths.Equals(other.LocalRelative, file.Relative)) == 1;
+    internal bool CanRestoreDisabled(string path) {
+        if (!Complete && !legacyRestore) return false;
+        var file = FindLocal(path);
+        return file is { Role: PackDependencyFileRole.AuthorDisabled, AuthorOptional: false,
+                Disabled: true, ExactAuthorRelative: not null, ActualHash: not null } &&
+            AuthorEnabledForLaunch(file) && Paths.Equals(file.LocalRelative, file.Relative + ".disabled") &&
+            Paths.Equals(file.ExactAuthorRelative, file.LocalRelative);
+    }
+    internal bool IsOriginalConsumer(string path) => FindLocal(path) is {
+        Role: PackDependencyFileRole.AuthorUnchanged, AuthorOptional: false, Disabled: false
+    };
     public PackDependencyFile? FindLocal(string fullPath) {
         string path;
         try { path = Path.GetFullPath(fullPath); } catch (ArgumentException) { return null; }
@@ -155,6 +175,7 @@ public sealed class PackDependencyOrigin {
     private static bool ModName(string path) => Disabled(path) ||
         new[] { ".jar", ".zip", ".litemod" }.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
     private void UnverifiedVersionFolder() {
+        legacyRestore = false;
         Complete = false; NeedsAttention = true;
         const string note = "作者声明或本地文件包含 mods 版本子目录；当前来源服务尚不能按加载上下文完整核对它，未将任何额外文件认作可自动修改的个人新增。";
         if (!Notes.Contains(note)) Notes.Add(note);
@@ -188,6 +209,8 @@ public sealed class PackDependencyOrigin {
                     manifest["complete"]?.Type == JTokenType.Boolean && manifest["complete"]!.Value<bool>() &&
                     !(manifest["baselineNeedsRepair"]?.Type == JTokenType.Boolean && manifest["baselineNeedsRepair"]!.Value<bool>());
                 if (manifest["files"] is not JObject) throw new IOException("作者文件清单无效");
+                // Schema 1 marks the inventory as incomplete, but individual entries still have hashes.
+                legacyRestore = manifest["schema"]?.Type == JTokenType.Integer && manifest["schema"]!.ToString() == "1";
             }
         } catch (OperationCanceledException) { throw; }
         catch (Exception error) when (ReadError(error)) {
@@ -215,7 +238,7 @@ public sealed class PackDependencyOrigin {
                     LocalFile file = new() { Relative = relative, FullPath = path };
                     try { EnsureSafe(gameRoot, path); file.ActualHash = Hash(path, "sha1", token); }
                     catch (OperationCanceledException) { throw; }
-                    catch (Exception error) when (ReadError(error)) { file.Error = error.GetType().Name + ":" + error.Message; Complete = false; NeedsAttention = true; }
+                    catch (Exception error) when (ReadError(error)) { file.Error = error.GetType().Name + ":" + error.Message; Complete = legacyRestore = false; NeedsAttention = true; }
                     if (!locals.TryAdd(relative, file)) throw new IOException("模组路径存在大小写歧义");
                     stamps.Add("local:" + relative + ":" + file.ActualHash + ":" + file.Error);
                 }
@@ -235,7 +258,7 @@ public sealed class PackDependencyOrigin {
             }
         } catch (OperationCanceledException) { throw; }
         catch (Exception error) when (ReadError(error)) {
-            Complete = false; NeedsAttention = true;
+            Complete = legacyRestore = false; NeedsAttention = true;
             Notes.Add("本地模组列表无法完整读取，文件归属仅作提示，不授权自动修改。");
             stamps.Add("local-error:" + error.GetType().Name + ":" + error.Message);
         }
@@ -272,7 +295,7 @@ public sealed class PackDependencyOrigin {
             }
         } catch (OperationCanceledException) { throw; }
         catch (Exception error) when (ReadError(error)) {
-            Complete = false; NeedsAttention = true; declarations.Clear();
+            Complete = legacyRestore = false; NeedsAttention = true; declarations.Clear();
             Notes.Add("作者条目包含无效路径、结构或哈希；请使用正确旧包核对，未认领个人文件。");
             stamps.Add("declaration-error:" + error.GetType().Name + ":" + error.Message);
         }
@@ -346,7 +369,7 @@ public sealed class PackDependencyOrigin {
         if (!hashes.TryGetValue(key, out string? actual)) {
             try { EnsureSafe(gameRoot, file.FullPath); actual = Hash(file.FullPath, algorithm, token); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception error) when (ReadError(error)) { actual = null; Complete = false; NeedsAttention = true; }
+            catch (Exception error) when (ReadError(error)) { actual = null; Complete = legacyRestore = false; NeedsAttention = true; }
             hashes[key] = actual;
         }
         return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);

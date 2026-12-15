@@ -16,7 +16,7 @@ namespace PCL
             {
                 if (_controller is null)
                 {
-                    _controller = new LegacyAuxiliaryNavigationController(AuxiliaryPageRuntime.NavigationHost(() => (int)PageID, Value => PageID = (PCL.FormMain.PageSubType)Value), new LegacyAuxiliaryNavigationView() { Help = new Func<MyListItemView>(() => this.ItemHelp), About = new Func<MyListItemView>(() => this.ItemAbout), Test = new Func<MyListItemView>(() => this.ItemTest) }, false);
+                    _controller = new LegacyAuxiliaryNavigationController(AuxiliaryPageRuntime.NavigationHost(() => (int)PageID, Value => PageID = (PCL.FormMain.PageSubType)Value), new LegacyAuxiliaryNavigationView() { Agent = () => NavigationItem(FormMain.PageSubType.OtherAgent), Help = new Func<MyListItemView>(() => this.ItemHelp), About = new Func<MyListItemView>(() => this.ItemAbout), Test = new Func<MyListItemView>(() => this.ItemTest) }, false);
                 }
 
                 return _controller;
@@ -38,8 +38,11 @@ namespace PCL
             __LfAttachOwnHandles();
             this.InitializeComponent();
             Controller.InitializePageId();
-            ClassicTools.AddEntries(PanItem);
+            ClassicTools.AddEntries(PanItem, Controller.PageCheck);
         }
+
+        internal MyListItem NavigationItem(FormMain.PageSubType route) =>
+            PanItem.Children.OfType<MyListItem>().First(item => item.Tag?.ToString() == ((int)route).ToString());
 
         private void PageCheck(FrameworkElement sender, PCL.ModBase.RouteEventArgs e)
         {

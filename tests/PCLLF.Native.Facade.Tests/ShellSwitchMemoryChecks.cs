@@ -428,7 +428,12 @@ internal static class ShellSwitchMemoryChecks {
             }
         } finally {
             var entrance = Native.Get(window, "_entranceDone") as System.Windows.Threading.DispatcherTimer;
-            window.Close();
+            bool stoppedGame = false;
+            log.AttachGame(() => null, () => stoppedGame = true);
+            Native.Call(type, "ClosePrevious", null);
+            Native.Check(!window.IsVisible && !stoppedGame && launcher.IsLoaded, "A new launch must close only the old log window.");
+            Native.Check(Native.Get(window, "_launcher") is null && output.ItemsSource is null,
+                "A closed launch log still retains the launcher or visible output.");
             Native.Check(entrance?.IsEnabled != true, "Closing the log left the opening timer active.");
         }
         log.Write("after-close");

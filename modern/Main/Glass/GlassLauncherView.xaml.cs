@@ -146,6 +146,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
     public ContentControl PageContentHost => _currentPage.Host;
     public bool IsRailExpanded => _railExpanded;
     public bool IsRailAnimating => _railExpandMotion.IsRunning;
+    internal bool ReserveRailInset => IsRailAnimating && LeftExpansionAllowance > 0 && !IsClosing && !IsSplashing;
     public double LeftExpansionAllowance => _leftExpansionAllowance;
     private const double CompactWorkspaceWidth = 900, StandardWorkspaceWidth = 960;
     private bool IsCompactViewport => ActualWidth - _leftExpansionAllowance < StandardWorkspaceWidth;
@@ -654,6 +655,9 @@ public partial class GlassLauncherView : UserControl, IDisposable
 
         internal void Apply(PagePose pose)
         {
+            // Avoid invalidating every wallpaper sample in a long preset while changing workspace.
+            if (Host.Content is PCL.GlassHomePage { PreferFadeOnly: true })
+                pose = new PagePose(pose.Opacity, 1, 0);
             Pose = pose;
             Host.Opacity = pose.Opacity;
             _scale.ScaleX = _scale.ScaleY = pose.Scale;
@@ -1237,7 +1241,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
 
     internal IReadOnlyList<GlassWindowRegion> GetWindowHitRegions(IReadOnlyList<GlassWindowRegion> surfaces)
     {
-        if (surfaces.Count < 3 || !IsRailAnimating || _leftExpansionAllowance <= 0) return surfaces;
+        if (surfaces.Count < 3 || !ReserveRailInset) return surfaces;
         Rect rail = surfaces[0].Bounds;
         // Keep one fixed native envelope for the moving rail and account card. Their
         // individual WPF clips still control painting and hit testing inside it.

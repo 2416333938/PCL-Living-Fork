@@ -56,6 +56,20 @@ dotnet run --project tests/PCLLF.Migration.Tests/PCLLF.Migration.Tests.csproj --
 
 应用服务的状态归属和接入边界见 [架构说明](ARCHITECTURE.md#应用服务与状态归属)。定向验证使用 `foundation` 与 `validation-loaders` 业务组，以及 Windows Main 的 `application-services` 组；账号链另行选择 `account-ui`。本地 facade 运行前设置 `$env:PCL_NATIVE_REPOSITORY_ROOT = $PWD.Path`，不要伪造 CI 环境。
 
+## 地图和投影预览验收
+
+常规构建直接嵌入仓库提供的三个运行组件。修改对应源码后，在仓库根目录按需重建。
+
+| 组件 | 构建入口 | 工具链 |
+| --- | --- | --- |
+| 群系和结构预测 | [native/cubiomes_bridge/Build.ps1](../native/cubiomes_bridge/Build.ps1) | Zig 0.14.1，脚本校验上游归档和参数表 |
+| 图形组件 | [native/world_d3d11/Build.ps1](../native/world_d3d11/Build.ps1) | Visual Studio C++ Build Tools、Windows SDK 和 fxc |
+| 区块生成 | [modern/Java/WorldGenWorker/Build.ps1](../modern/Java/WorldGenWorker/Build.ps1) | JDK 17 或更高。更新本地客户端校验清单时运行同目录的 `Update-Catalog.ps1` |
+
+运行 [PCLLF.WorldPreview.Tests](../tests/PCLLF.WorldPreview.Tests/PCLLF.WorldPreview.Tests.csproj) 测试区块格式、缓存、相机与着色。可追加本机存档目录进行只读验证。原生测试可分别指定 `--groups world-preview` 和 `--groups schematic-preview`。
+
+可选的 `world-gpu` 组会比较硬件与 CPU 像素并测量离屏吞吐量。设置 `PCLLF_MAP_FORCE_CPU=1` 可在常规界面测试中强制软件路径。运行 `world-worker` 组需要把 `PCLLF_MAP_WORKER_ROOT` 指向已安装客户端的游戏根目录，`PCLLF_MAP_WORKER_VERSION` 指定 Java 版版本。可选的 `PCLLF_MAP_TEST_LOADER` 指定测试实例名，该组使用独立的空模组目录。
+
 ## Release 发布包
 
 普通 Debug、Release 和精简构建默认显示 `dev_edition`。`ModBase.ReleaseBaselineVersion` 用于更新比较，开发构建不会被同基线或更旧发布覆盖；更新通道仍决定是否接收预发布版。只有显式传入 `-OfficialRelease`／`LFOfficialRelease=true` 才使用正式发布身份。

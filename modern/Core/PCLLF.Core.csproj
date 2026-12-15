@@ -27,11 +27,13 @@
     <Compile Include="../../PCLCS/**/*.cs" Exclude="../../PCLCS/**/bin/**;../../PCLCS/**/obj/**"
       Link="%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Keep response-file resources in the compiler's incremental input graph. -->
+    <CustomAdditionalCompileInputs Include="../../PCLCS/Launch/authlib-injector.jar" />
     <CustomAdditionalCompileInputs Include="CoreResources.rsp;../../PCLCS/Launch/JavaWrapper.jar;../../PCLCS/Launch/LwjglUnsafeAgent.jar;../../PCLCS/Launch/ModKeybindPatch.jar;../../PCLCS/Resource/WikiEntries.txt;../../PCLCS/Minecraft/OptifineHashes.json" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Tomlyn" Version="2.11.2" ExcludeAssets="analyzers" />
     <PackageReference Include="PolySharp" Version="1.15.0">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

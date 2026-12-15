@@ -1794,7 +1794,7 @@ internal static class GlassShellChecks
                 view.SetRailExpanded(expanded);
                 if (view.IsRailAnimating)
                 {
-                    backdrop.SetRegions(view.GetDesktopBackdropRegions(), reserveLeftInset: true);
+                    backdrop.SetRegions(view.GetDesktopBackdropRegions(), reserveLeftInset: view.ReserveRailInset);
                     double clientLeft = view.PointToScreen(new Point()).X;
                     Native.Check(GetWindowRect(material, out ClientRect animationBounds) && Math.Abs(animationBounds.Left - clientLeft) <= 1,
                         "The native backdrop did not reserve the left inset before the first animated frame.");
@@ -1805,7 +1805,7 @@ internal static class GlassShellChecks
                         applyExpansion.Invoke(view, [progress]);
                         window.UpdateLayout();
                         var regions = view.GetDesktopBackdropRegions();
-                        backdrop.SetRegions(regions, reserveLeftInset: true);
+                        backdrop.SetRegions(regions, reserveLeftInset: view.ReserveRailInset);
                         Rect rail = regions[0].Bounds;
                         Rect nativeRail = ((GlassWindowRegion[])Native.Get(host, "_regions")!)[0].Bounds;
                         Native.Check(Math.Abs(rail.Width - initialRail.Width) > 1 && Math.Abs(nativeRail.Left - rail.Left) < .1 &&
@@ -1817,36 +1817,40 @@ internal static class GlassShellChecks
                 }
                 view.SetRailExpanded(expanded, immediate: true);
                 Flush(window);
-                backdrop.SetRegions(view.GetDesktopBackdropRegions());
+                backdrop.SetRegions(view.GetDesktopBackdropRegions(), reserveLeftInset: view.ReserveRailInset);
                 CheckLeftEdge();
             }
             CheckRailMotion(true, [.25, .70, 1.05]);
             CheckRailMotion(false, [.75, .40, .10]);
-            // Exercise the actual spring, including both idle endpoints, using the
-            // workbench's persistent left inset. Changing the HWND size can flash.
+            // The main window stays fixed. The companion may grow once before the
+            // spring and crop once afterwards, never on each intermediate frame.
             if (MotionPreferences.AllowsAnimation) {
                 void FollowRail(object? sender, EventArgs args) =>
-                    backdrop.SetRegions(view.GetDesktopBackdropRegions(), reserveLeftInset: true);
+                    backdrop.SetRegions(view.GetDesktopBackdropRegions(), reserveLeftInset: view.ReserveRailInset);
                 FollowRail(null, EventArgs.Empty);
                 Native.Check(GetWindowRect(material, out ClientRect resting), "Missing resting backdrop bounds.");
-                resizeFlags.Clear();
-                resizeSizes.Clear();
+                Native.Check(GetWindowRect(main, out ClientRect ownerBounds), "Missing launcher bounds.");
                 view.RegionsChanged += FollowRail;
                 try {
                     foreach (bool expand in new[] { true, false }) {
+                        resizeFlags.Clear();
+                        resizeSizes.Clear();
                         view.SetRailExpanded(expand);
                         VisualAssetChecks.Pump(() => !view.IsRailAnimating, "finish the live rail spring");
                         Flush(window);
+                        CheckLeftEdge();
+                        Native.Check(GetWindowRect(main, out ClientRect ownerNow) && ownerNow.Equals(ownerBounds),
+                            "The launcher moved or resized during the rail transition.");
                         Native.Check(GetClientRect(main, out ClientRect client), "Failed to read actual client bounds.");
                         var painted = view.GetDesktopBackdropRegions(new Size(client.Right / dpi.DpiScaleX, client.Bottom / dpi.DpiScaleY));
                         var applied = (GlassWindowRegion[])Native.Get(host, "_regions")!;
-                        Native.Check(GetWindowRect(material, out ClientRect current) && current.Left == resting.Left &&
-                            current.Right == resting.Right && resizeFlags.Count == 0 && Same(painted[0].Bounds, applied[0].Bounds) &&
+                        Native.Check(GetWindowRect(material, out ClientRect current) && (expand ? current.Left < resting.Left : current.Left == resting.Left) &&
+                            current.Right == resting.Right && resizeFlags.Count <= 2 && Same(painted[0].Bounds, applied[0].Bounds) &&
                             Same(painted[2].Bounds, applied[2].Bounds),
                             $"Rail expand={expand}, host={resting.Left}..{resting.Right} -> {current.Left}..{current.Right}, resizes={string.Join(" -> ", resizeSizes)}, " +
                             $"rail={painted[0].Bounds} vs {applied[0].Bounds}, card={painted[2].Bounds} vs {applied[2].Bounds}.");
                     }
-                    Console.WriteLine("PASS live rail expansion and collapse: zero native backdrop resizes.");
+                    Console.WriteLine("PASS live rail expansion and collapse with fixed launcher bounds and clear idle inset.");
                 } finally {
                     view.RegionsChanged -= FollowRail;
                     backdrop.SetRegions(view.GetDesktopBackdropRegions());

@@ -144,6 +144,8 @@ namespace PCL
         {
             if (!IsWindowLoadFinished || Controller.IsStarting || ModMain.FrmLaunchLeft?.InitialInstanceSelectionComplete != true)
                 return "启动器正在初始化，请稍后再切换界面。";
+            if (_agentSession?.IsBusy == true)
+                return "LivingAgent 正在回复，请先停止或等待回复完成。";
             if (PanMsg.Children.Count > 0 || !ModMain.WaitingMyMsgBox.IsEmpty || OwnedWindows.OfType<Window>().Any(window => window.IsVisible))
                 return "请关闭当前弹窗后再切换界面。";
             if (LauncherApplicationServices.IsLaunchActive() || ModWatcher.IsGameActive || ModWatcher.HasRunningMinecraft || MmcLaunch.HasActiveSessions)
@@ -243,7 +245,7 @@ namespace PCL
             Default = 0, DownloadInstall = 0, DownloadMod = 2, DownloadPack = 3,
             DownloadDataPack = 4, DownloadResourcePack = 5, DownloadShader = 6, DownloadMap = 7,
             SetupLaunch = 0, SetupLink = 1, SetupUI = 2, SetupSystem = 3, SetupUpdate = 4, SetupPersonal = 5, SetupJava = 6, SetupDownload = 7, SetupBackup = 8, LinkMain = 0,
-            OtherHelp = 0, OtherAbout = 1, OtherTest = 2, InstanceOverall = 0,
+            OtherHelp = 0, OtherAbout = 1, OtherTest = 2, OtherLogs = 4, OtherAgent = 5, OtherWorldExplorer = 6, InstanceOverall = 0,
             InstanceSetup = 1, InstanceModify = 2, InstanceMod = 3, InstanceModDisabled = 4,
             InstanceExport = 5, InstanceSaves = 6, InstanceScreenshots = 7,
             InstanceResourcePacks = 8, InstanceShaderPacks = 9, InstanceSchematics = 10,
@@ -607,7 +609,7 @@ namespace PCL
                 case PageType.Other: return new LegacyMainLeftPage
                 {
                     Element = ModMain.FrmOtherLeft, PageId = () => (int)ModMain.FrmOtherLeft.PageID,
-                    PageGet = subType => (MyPageRightView)ModMain.FrmOtherLeft.PageGet((PageSubType)subType), Item = subType => (MyListItem)ModMain.FrmOtherLeft.PanItem.Children[subType]
+                    PageGet = subType => (MyPageRightView)ModMain.FrmOtherLeft.PageGet((PageSubType)subType), Item = subType => ModMain.FrmOtherLeft.NavigationItem((PageSubType)subType)
                 };
                 case PageType.InstanceSelect: return new LegacyMainLeftPage { Element = ModMain.FrmSelectLeft };
                 case PageType.Link: return new LegacyMainLeftPage { Element = ModMain.FrmMain.glassTerracottaPage.Navigation };

@@ -28,7 +28,8 @@ internal static class LegacySettingsTests {
         // Notes use a version dismissal. Project favorites own their global JSON store;
         // the obsolete per-file favorite key is deliberately absent from active settings.
         // Base entries and the workbench's own copies of the personalisation settings.
-        Equal(250 + ShellScopedSettings.Keys.Count, fixture.Entries.Count);
+        Equal(252 + ShellScopedSettings.Keys.Count, fixture.Entries.Count);
+        Equal(false, fixture.Entries["UiMusicRepeatOne"].DefaultValue);
         Equal(false, fixture.Entries["UiSkipWindowAnimations"].DefaultValue);
         Equal(false, ShellScopedSettings.IsScoped("UiSkipWindowAnimations"));
         Equal(false, fixture.Entries.ContainsKey("UiLauncherLogo"));
@@ -42,6 +43,9 @@ internal static class LegacySettingsTests {
             Equal(fixture.Entries[key].Source, fixture.Entries[ShellScopedSettings.WorkbenchKey(key)].Source);
         }
         Equal("wallpaper", fixture.Entries["UiMusicVisualizerColor"].DefaultValue);
+        Equal(false, fixture.Entries["UiPreviewForceCpu"].DefaultValue);
+        Equal(LegacySettingSource.Normal, fixture.Entries["UiPreviewForceCpu"].Source);
+        Equal(false, ShellScopedSettings.IsScoped("UiPreviewForceCpu"));
         Equal(false, fixture.Entries["UiPerformanceMode"].DefaultValue);
         Equal(LegacySettingSource.Normal, fixture.Entries["UiPerformanceMode"].Source);
         Equal(15, fixture.Entries["ToolDownloadResourcePageSize"].DefaultValue);

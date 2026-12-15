@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using PCL;
+using LaunchCore = PCLCS.LegacyLaunchEngine<PCL.ModMinecraft.McInstance, PCL.ModMinecraft.McInstance.McInstanceState, PCL.ModMinecraft.McInstanceCardType, PCL.ModLaunch.McLaunchOptions, PCL.ModLaunch.McLoginData, PCL.ModLaunch.McLoginServer, PCL.ModLaunch.McLoginMs, PCL.ModLaunch.McLoginLegacy, PCL.ModWatcher.Watcher>;
 
 namespace PCLLF.Native.Facade.Tests;
 
@@ -18,7 +19,65 @@ internal static class LaunchDependencyChecks
             .Concat([Native.Type("PCL.ModDependencyOnline+LookupOptions"), Native.Type("PCL.ModDependencyOnline+LookupCache")]).ToArray();
         foreach (Type type in types) Native.Check(type.Assembly == Native.Main, "Launch fixture must use real Main DTOs: " + type);
         Native.Call(typeof(DependencyCases<,,,,,,,,,,,>).MakeGenericType(types), "Launch", null, environment);
+        CheckRepairPrompts(environment);
         PackLaunchOriginChecks.Run(environment);
+    }
+
+    private static void CheckRepairPrompts(FixtureEnvironment environment)
+    {
+        var instance = BackupResourceChecks.Instance(Path.Combine(environment.Root, "recheck", "versions", "test"));
+        instance.IsLoaded = true;
+        instance.Version = new PCLCS.McVersion("1.20.1", true);
+        instance.Version.ModLoaderVersions[PCLCS.ModLoaders.Fabric] = "0.16.1";
+        foreach (bool repeat in new[] { false, true }) {
+            int installed = 0;
+            var prompts = new List<string>();
+            var context = new PCLCS.LegacyLaunchDependencyContext {
+                Inspect = _ => new PCLCS.LegacyLaunchDependencyReport {
+                    WasAccepted = () => false,
+                    ReadNeedsAttention = () => installed < 2,
+                    BuildAutoFill = _ => {
+                        var plan = new ModDependencyAutoFill.Plan { Root = Path.Combine(instance.PathIndie, "mods") };
+                        plan.Items.Add(new() { Platform = "Modrinth", ProjectId = repeat || installed == 0 ? "first" : "second",
+                            Version = (ResourceVersion)Activator.CreateInstance(typeof(ResourceVersion), true)! });
+                        var port = (PCLCS.LegacyLaunchDependencyPlan)Native.Static("PCL.ModLaunch", "DependencyPlan", plan)!;
+                        port.Install = _ => ++installed;
+                        return port;
+                    }
+                }
+            };
+            var engine = new LaunchCore(new() {
+                Options = () => new(), SelectedInstance = () => instance, SelectedJava = () => null!,
+                FilterUserName = (value, _) => value, FilterAccessToken = (value, _) => value, Debug = () => false,
+                ReadBoolean = (_, _) => true, DependencyContext = (_, _, _) => context,
+                DispatchWait = action => action(), AcquireInstance = (_, _) => true, Hint = (_, _) => { },
+                ConfirmDependencies = (_, plan, reviewOnly) => {
+                    prompts.Add(reviewOnly ? "返回 Mod 管理" : plan!.ActionText);
+                    Native.Check(prompts.Count <= 2, "A repeated repair was offered indefinitely.");
+                    return reviewOnly ? 2 : 1;
+                }
+            });
+            var log = new PCLCS.MinecraftLaunchLog(recordForExport: true);
+            Native.Set(engine, "launchLog", log);
+            try {
+                engine.McLaunchDependencyCheck(new() {
+                    ReadCanceled = () => false, CanceledWithThread = _ => false, CreateCancellationToken = () => default
+                });
+            } catch (OperationCanceledException) when (repeat) { }
+            string output = log.ReadBatch();
+            string archive = Path.Combine(environment.Root, "dependency-trace-" + repeat + ".zip");
+            var exported = log.ExportStackAsync(archive).GetAwaiter().GetResult();
+            log.Close();
+            Native.Check(exported.Success, "Dependency trace export failed: " + exported.Message);
+            using var zip = System.IO.Compression.ZipFile.OpenRead(archive);
+            using var reader = new StreamReader(zip.GetEntry("运行输出.log")!.Open());
+            Native.Check(reader.ReadToEnd().Contains("[模组依赖]"), "Dependency trace missing from exported stack.");
+            Native.Check(output.Contains("[模组依赖]") && output.Contains("开始检查") &&
+                output.Contains(repeat ? "停止重复修复" : "修复后复查通过"), "Dependency check did not reach the launch log.");
+            Native.Check(prompts.SequenceEqual(new[] { "补全并启动", repeat ? "返回 Mod 管理" : "补全并启动" }) &&
+                installed == (repeat ? 1 : 2), "Launch recheck did not distinguish new and repeated repairs.");
+        }
+        Console.WriteLine("PASS new dependency offered after recheck and repeated repair stopped.");
     }
 }
 
@@ -74,6 +133,43 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
         {
             Native.Call(LaunchSession, "SettingsChanged", null);
             LaunchLoginPort();
+            MixedCatalogRepair(scope.Root);
+            DisableRepairs(scope.Root);
+            if (Environment.GetEnvironmentVariable("PCLLF_TEST_PHOTON") is { Length: > 0 } dir)
+            {
+                string folder = scope.Folder("photon");
+                string jar = "photon-neoforge-1.21.1-2.2.6.a-all.jar";
+                string path = Path.Combine(folder, jar);
+                File.Copy(Path.Combine(dir, jar), path);
+                var neo = Context("neoforge", "21.1.217");
+                neo.JavaVersion = "21";
+                neo.AdditionalBuiltins["javafml"] = "4.0.42";
+                var inspected = Scan(folder, neo);
+                Native.Check(!inspected.MetadataIncomplete && inspected.Edges.Any(e => e.Owner.Id == "kilagraph" &&
+                    e.Requirement.Id == "ldlib2"), "Quoted NeoForge dependency headers were not parsed.");
+                var library = Path.Combine(dir, "ldlib2-neoforge-1.21.1-2.2.39-all.jar");
+                var lib = LaunchFixture.Version(library, "B1CBVXHX", "70JJ9ObC");
+                lib["loaders"] = new JArray("neoforge");
+                var owner = LaunchFixture.Version(path, "gzevkJbM", "tetEnlBj", new JArray(LaunchFixture.Required("zZO0N3W6")));
+                owner["loaders"] = new JArray("neoforge");
+                TOptions options = new() { Cache = new TCache(), Fingerprint = _ => 123u, Request = (url, _, _, _) => {
+                    if (url.Contains("/version_files")) return new JObject { [Hash(path)] = owner.DeepClone() };
+                    if (url.Contains("/projects?")) return new JArray();
+                    if (url.Contains("/project/B1CBVXHX/version?")) return new JArray(lib.DeepClone());
+                    if (url.EndsWith("/project/B1CBVXHX")) return new JObject { ["id"] = "B1CBVXHX", ["project_type"] = "mod", ["title"] = "LDLib" };
+                    return new JObject();
+                }};
+                var plan = LaunchPlan(folder, inspected, options);
+                Native.Check(PlanList(plan, "Items").Count == 1 && PlanVersion(PlanList(plan,"Items")[0]!).Id == "70JJ9ObC",
+                    "Expected only LDLib2. " + string.Join(", ", PlanNotes(plan)));
+                Native.Check(LaunchInstall(plan, download: (files, _) => File.Copy(library, files.Single().LocalPath)) == 1,
+                    "Local LDLib2 installation failed.");
+                var after = Scan(folder, neo);
+                var second = LaunchPlan(folder, after, options);
+                Native.Check(!after.HasErrors && after.PlatformReviewNotes().Count == 0 && PlanList(second, "Items").Count == 0,
+                    "Unexpected post-install findings: " + after.ToSummary());
+                Console.WriteLine("PASS Photon + nested KilaGraph and LDLib2 from real archives, install and recheck.");
+            }
             LaunchFixture fixture = new(scope.Root);
             object unavailable = LaunchRepair(fixture);
             LaunchViews(fixture, unavailable);
@@ -107,7 +203,7 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
         internal readonly List<string> Requests = new();
         internal JObject ParentData, LibraryData, BaseData;
         internal JObject? FallbackData;
-        internal bool BadLoader, PinFixture, CurseForge;
+        internal bool BadLoader, PinFixture, CurseForge, Mixed;
         internal LaunchFixture(string root)
         {
             Root = root; Mods = Path.Combine(root, "mods"); Source = Path.Combine(Mods, "consumer.jar");
@@ -142,7 +238,7 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
         private JToken Request(string url, HttpMethod method, string? body, CancellationToken token)
         {
             token.ThrowIfCancellationRequested(); Requests.Add(url);
-            if (CurseForge)
+            if (CurseForge || Mixed && url.Contains("curseforge.com", StringComparison.Ordinal))
             {
                 if (url.Contains("modrinth.com", StringComparison.Ordinal)) return new JObject();
                 if (url.Contains("/fingerprints/", StringComparison.Ordinal)) return new JObject { ["data"] = new JObject { ["exactMatches"] = new JArray(new JObject { ["id"] = 1001, ["file"] = CfData(Source, 1001, 2000001, 1002) }) } };

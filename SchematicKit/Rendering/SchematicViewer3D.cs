@@ -9,7 +9,7 @@ namespace SchematicKit;
 
 /// <summary>
 ///     可拖动旋转、平移、滚轮缩放的原理图 3D 预览。
-///     完整方块合并成单个网格并剔除被邻居挡住的内部面；
+///     默认使用和世界预览共用的体素渲染器，按需保留 WPF 网格路径。
 ///     楼梯、台阶、栅栏、门等非完整方块优先按客户端 JAR 里的模型还原，缺模型时用内置近似形状。
 /// </summary>
 public sealed partial class SchematicViewer3D : UserControl
@@ -62,6 +62,7 @@ public sealed partial class SchematicViewer3D : UserControl
     public SchematicViewer3D(TextureAtlas textures, bool animate)
     {
         _textures = textures;
+        _voxelImage.Error+=message=>SchematicOptions.Log(new InvalidOperationException(message),"绘制投影视野失败");
         _animate = animate;
         _viewport.Camera = _camera;
         _viewport.ClipToBounds = true;
@@ -71,7 +72,10 @@ public sealed partial class SchematicViewer3D : UserControl
 
         // 自动缓慢旋转，用户开始拖动后停止，避免与手动操作抢夺视角
         _spinTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16d) };
-        _spinTimer.Tick += (_, _) => _yaw.Angle -= 0.12d;
+        _spinTimer.Tick += (_, _) => {
+            _yaw.Angle -= 0.12d;
+            if (_useVoxelView && !_introRunning) RequestVoxelFrame();
+        };
         // WASD 平移：按住时按帧移动，松开即停
         _moveTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16d) };
         _moveTimer.Tick += (_, _) => ApplyMove();
@@ -86,7 +90,7 @@ public sealed partial class SchematicViewer3D : UserControl
 
         Loaded += (_, _) =>
         {
-            if (animate && !IsLargePreview) _spinTimer.Start();
+            if (animate && !IsLargePreview && PreferMesh) _spinTimer.Start();
             Focus();
             RequestVoxelFrame();
         };
@@ -95,8 +99,9 @@ public sealed partial class SchematicViewer3D : UserControl
             _spinTimer.Stop();
             _moveTimer.Stop();
             FinishIntro();
-            _frameWork?.Cancel();
+            _voxelImage.CancelPending();
             _requestedView = null;
+            _voxelImage.ReleaseSurface();
             _layerWork?.Cancel();
             _pressedKeys.Clear();
             EndDrag();
@@ -117,7 +122,7 @@ public sealed partial class SchematicViewer3D : UserControl
     public void ResetView()
     {
         BeginInteraction();
-        _frameWork?.Cancel();
+        _voxelImage.CancelPending();
         _yaw.Angle = InitialYaw;
         _pitch.Angle = InitialPitch;
         _zoom = 1d;
@@ -146,7 +151,7 @@ public sealed partial class SchematicViewer3D : UserControl
             data.TryGetBounds(out var minX, out var minY, out var minZ, out var maxX, out var maxY, out var maxZ);
             _bounds = new RenderBounds(minX, minY, minZ, maxX, maxY, maxZ);
             _source = data;
-            if (!large || _bounds.SupportsDenseIndex(data.Blocks.Count)) {
+            if (PreferMesh && (!large || _bounds.SupportsDenseIndex(data.Blocks.Count))) {
                 IndexDetailedBlocks(data.Blocks, large, cancellationToken);
                 var detailed = BuildDetailedMesh(null, cancellationToken);
                 if (detailed is not null) {
@@ -169,7 +174,7 @@ public sealed partial class SchematicViewer3D : UserControl
         MinLayer = _bounds.MinY;
         MaxLayer = _bounds.MaxY;
         _useVoxelView = mesh is null;
-        IsLargePreview = large || _useVoxelView;
+        IsLargePreview = large || PreferMesh && _useVoxelView;
         _fullMesh = mesh;
         if (IsLargePreview) _spinTimer.Stop();
 
@@ -236,7 +241,7 @@ public sealed partial class SchematicViewer3D : UserControl
 
     private void StartIntro()
     {
-        if (!_animate || IsLargePreview || _geometryModel is null) return;
+        if (!_animate || IsLargePreview || (_geometryModel is null && !_useVoxelView)) return;
         _introRunning = true;
         _introClock = null; // starts on the first frame the viewer is actually on screen
         ApplyIntro(0d);
@@ -264,6 +269,10 @@ public sealed partial class SchematicViewer3D : UserControl
         _introSpin.Angle = 50d * (1d - settle);
         _introLift.OffsetY = -_radius * 0.35d * (1d - settle);
         _viewport.Opacity = Math.Clamp(progress * 2.6d, 0d, 1d);
+        if (_useVoxelView) {
+            _voxelImage.Opacity = _viewport.Opacity;
+            RequestVoxelFrame();
+        }
     }
 
     /// <summary>直接跳到出场动画的最终状态（用户开始操作、控件卸载或动画播完时）。</summary>
@@ -277,18 +286,20 @@ public sealed partial class SchematicViewer3D : UserControl
         _introSpin.Angle = 0d;
         _introLift.OffsetY = 0d;
         _viewport.ClearValue(OpacityProperty);
+        _voxelImage.ClearValue(OpacityProperty);
+        if (_useVoxelView) RequestVoxelFrame();
     }
 
     private async void ScheduleRebuild(bool cameraOnly = false)
     {
         if (_fullMesh is null && _voxelScene is null) return;
         if (cameraOnly) { RequestVoxelFrame(); return; }
-        _frameWork?.Cancel();
+        _voxelImage.CancelPending();
         _layerWork?.Cancel();
         int? top = _visibleLayer is { } layer && layer < MaxLayer ? layer : null;
         if (top is null && _fullMesh is not null) {
             _useVoxelView = false;
-            _frameWork?.Cancel();
+            _voxelImage.CancelPending();
             _requestedView = null;
             _voxelImage.Visibility = Visibility.Collapsed;
             _viewport.Visibility = Visibility.Visible;
@@ -385,7 +396,7 @@ public sealed partial class SchematicViewer3D : UserControl
     {
         if (voxel.Model is { UseFastPath: true }) AddFullBlock(mesh, x, y, z, voxel.Faces, topLayer);
         else if (voxel.Model is { } model) AddModelQuads(mesh, model, x, y, z, topLayer);
-        else if (!TryAddShaped(mesh, voxel.Id, voxel.Properties, x, y, z, voxel.Faces))
+        else if (!TryAddShaped(mesh, voxel.Id, voxel.Properties, x, y, z, voxel.Faces, this))
             AddFullBlock(mesh, x, y, z, voxel.Faces, topLayer);
     }
 
@@ -457,7 +468,7 @@ public sealed partial class SchematicViewer3D : UserControl
     }
 
     /// <summary>按方块名与状态生成非完整方块的形状；返回 false 时按完整方块处理。</summary>
-    private bool TryAddShaped(MeshBuilder mesh, string id, string? props, int x, int y, int z, BlockFaces f)
+    private static bool TryAddShaped(MeshBuilder mesh, string id, string? props, int x, int y, int z, BlockFaces f, SchematicViewer3D? owner)
     {
         var x0 = x;
         var x1 = x + 1d;
@@ -639,7 +650,7 @@ public sealed partial class SchematicViewer3D : UserControl
             void Connect(string direction, int dx, int dz)
             {
                 string? state = Prop(props, direction);
-                if (state is "none" or "false" || state is null && FindVoxel(mesh, x + dx, y, z + dz) is null) return;
+                if (state is "none" or "false" || state is null && owner?.FindVoxel(mesh, x + dx, y, z + dz) is null) return;
                 double half = wallBlock ? .1875 : .0625;
                 double inset = hasPost ? post : 0;
                 double left = dx < 0 ? x : x + .5 + (dx > 0 ? inset : -half);

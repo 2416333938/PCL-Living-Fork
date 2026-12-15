@@ -62,6 +62,7 @@ namespace PCL
         {
             this.Native = new global::PCLCS.LegacyCrashAnalyzer<global::PCL.ModMinecraft.McInstance, global::PCL.RecentEnvironmentChangesReport>(global::PCL.CrashAnalyzer.Host, TargetInstance);
         }
+        internal string GetAnalysisSummary(bool IsManualAnalyze = true) => Native.GetAnalysisSummary(IsManualAnalyze);
         public void Collect(global::System.String VersionPathIndie, global::System.Collections.Generic.IList<global::System.String> LatestLog = null)
         {
             this.Native.Collect(VersionPathIndie, LatestLog);

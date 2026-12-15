@@ -153,12 +153,17 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
         unknown = OnlineJar(folder, "offline.jar");
         OnlineJar(folder, "duplicate-one.jar", "duplicate");
         OnlineJar(folder, "duplicate-two.jar", "duplicate");
+        // Fabric can select one of two duplicate candidates. Use a known game-version
+        // mismatch so incomplete metadata elsewhere cannot make the fixture inconclusive.
+        Fabric(folder, "wrong-game.jar", "wrong_game", "1.0", Obj("""{"depends":{"minecraft":">=1.21"}}"""));
         network = new() { Fail = true };
         options = Options(network);
         TReport local = S(folder);
+        Native.Check(local.HasErrors, "Offline fixture had no confirmed local error before enrichment.");
         int beforeErrors = local.Issues.Count;
         report = Enrich(local, folder, options);
-        O(239, report.HasErrors && report.Issues.Count == beforeErrors && report.OnlineNotes.Count > 0 && report.OnlineIncomplete);
+        O(239, report.HasErrors && report.Issues.Count == beforeErrors && report.OnlineNotes.Count > 0 && report.OnlineIncomplete,
+            $"before={beforeErrors}, errors={report.HasErrors}, issues={report.Issues.Count}, notes={report.OnlineNotes.Count}, incomplete={report.OnlineIncomplete}, calls={network.Calls.Count}");
         int calls = network.Calls.Count;
         report = Enrich(S(folder), folder, options);
         O(241, network.Calls.Count == calls);

@@ -16,6 +16,8 @@ using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Microsoft.VisualBasic.CompilerServices;
+using Tomlyn;
+using Tomlyn.Model;
 using static PCLCS.ModDependencyVersions;
 namespace PCLCS;
 // Full LF declarations at 50b028da5fcad2226d74d901a41d8c43a249bfb2 (MPL-2.0 for PCLLF-original code).
@@ -457,7 +459,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     {
                         // NeoForge 1.20.4 also uses mods.toml; distinguish it using actual platform dependencies.
                         List<TomlSection> sections = ReadForgeToml(Content);
-                        var Platforms = sections.Where(section => section.IsArray && section.Name.StartsWith("dependencies.", StringComparison.Ordinal))
+                        var Platforms = sections.Where(section => section.Name.StartsWith("dependencies.", StringComparison.Ordinal))
                             .Select(section => (Section: section, Id: FmlString(section, "modId")))
                             .Where(entry => entry.Id is ("forge" or "neoforge") &&
                                 ReadFmlDependencyKind(entry.Section, GetFmlDialect(Report.Context, entry.Id == "neoforge")) == ModDependencyKind.Required)
@@ -806,195 +808,80 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             return Result;
         }
 
-        private class TomlSection
-        {
-            public global::System.String Name;
-            public bool IsArray, Incomplete;
-            public global::System.Collections.Generic.Dictionary<global::System.String, global::System.String> Values = new global::System.Collections.Generic.Dictionary<global::System.String, global::System.String>(global::System.StringComparer.Ordinal);
-        }
+        // Only direct keys in the FML schema have meaning;
+        // a dependency-shaped string, nested publisher table or literal dotted key is not an edge.
+        private sealed record TomlSection(string Name, TomlTable Values);
+        private static readonly TomlSerializerOptions FmlTomlOptions = new() {
+            MaxDepth = 32, DuplicateKeyHandling = TomlDuplicateKeyHandling.Error, PropertyNameCaseInsensitive = false
+        };
 
-        // A bounded TOML subset reader, with quoted/comment/multiline state. Descriptions must never become dependency declarations.
-        // Only complete scalar assignments in recognised sections are used; unsupported values remain unknown.
-        private static global::System.Collections.Generic.List<TomlSection> ReadToml(global::System.String Content)
+        private static List<TomlSection> ReadForgeToml(string content)
         {
-            var Sections = new global::System.Collections.Generic.List<TomlSection>();
-            var Current = new TomlSection() { Name = "" };
-            var Statement = new global::System.Text.StringBuilder();
-            Sections.Add(Current);
-            global::System.Char Quote = '\0';
-            var Triple = default(global::System.Boolean);
-            var Escape = default(global::System.Boolean);
-            var Square = default(global::System.Int32);
-            var Curly = default(global::System.Int32);
-            var Comment = default(global::System.Boolean);
-            var Index = default(global::System.Int32);
-            while (((Index) <= (Content.Length)))
-            {
-                global::System.Char Ch = ((Index) == (Content.Length)) ? ('\n') : (Content[Index]);
-                if (Comment)
-                {
-                    if (((Ch) != ('\n')))
-                    {
-                        Index += 1;
-                        continue;
-                    }
-                    Comment = false;
-                }
-                if (((Quote) != ('\0')))
-                {
-                    if (Ch == '\n' && !Triple)
-                        throw new FormatException("TOML 单行字符串未结束");
-                    Statement.Append(Ch);
-                    if (Escape)
-                    {
-                        Escape = false;
-                    }
-                    else if ((((Ch) == ('\\')) && ((Quote) == ('"'))))
-                    {
-                        Escape = true;
-                    }
-                    else if (((Ch) == (Quote)))
-                    {
-                        if (Triple)
-                        {
-                            if ((((((Index) + (2)) < (Content.Length)) && ((Content[(Index) + (1)]) == (Quote))) && ((Content[(Index) + (2)]) == (Quote))))
-                            {
-                                Statement.Append(Quote, 2);
-                                Index += 2;
-                                Quote = '\0';
-                                Triple = false;
-                            }
-                        }
-                        else
-                        {
-                            Quote = '\0';
-                        }
-                    }
-                }
-                else if (((Ch) == ('#')))
-                {
-                    Comment = true;
-                }
-                else if ((((Ch) == ('"')) || ((Ch) == ('\''))))
-                {
-                    Quote = Ch;
-                    Triple = (((((Index) + (2)) < (Content.Length)) && ((Content[(Index) + (1)]) == (Ch))) && ((Content[(Index) + (2)]) == (Ch)));
-                    Statement.Append(Ch);
-                    if (Triple)
-                    {
-                        Statement.Append(Ch, 2);
-                        Index += 2;
-                    }
-                }
-                else
-                {
-                    if (((Ch) == ('[')))
-                        Square += 1;
-                    if (((Ch) == (']')))
-                        Square -= 1;
-                    if (((Ch) == ('{')))
-                        Curly += 1;
-                    if (((Ch) == ('}')))
-                        Curly -= 1;
-                    if (Square < 0 || Curly < 0)
-                        throw new FormatException("TOML 容器括号不匹配");
-                    if (((((Ch) == ('\n')) && ((Square) <= (0))) && ((Curly) <= (0))))
-                    {
-                        global::System.String Line = Statement.ToString().Trim();
-                        Statement.Clear();
-                        if (Line.StartsWith("[", global::System.StringComparison.Ordinal))
-                        {
-                            var Header = Regex.Match(Line, @"^(?<open>\[\[|\[)\s*(?<name>[A-Za-z0-9_-]+(?:\s*\.\s*[A-Za-z0-9_-]+)*)\s*(?<close>\]\]|\])$");
-                            bool validHeader = Header.Success && Header.Groups["open"].Length == Header.Groups["close"].Length;
-                            Current = new TomlSection() {
-                                Name = validHeader ? Regex.Replace(Header.Groups["name"].Value, @"\s+", "") : "?",
-                                IsArray = validHeader && Header.Groups["open"].Length == 2,
-                                Incomplete = !validHeader
-                            };
-                            Sections.Add(Current);
-                        }
-                        else if (!string.IsNullOrEmpty(Line))
-                        {
-                            var Assignment = global::System.Text.RegularExpressions.Regex.Match(Line, @"^([A-Za-z0-9_.-]+)\s*=\s*(.+)$", global::System.Text.RegularExpressions.RegexOptions.Singleline);
-                            if (Assignment.Success) {
-                                string key = Assignment.Groups[1].Value;
-                                if (Current.Values.ContainsKey(key)) Current.Incomplete = true;
-                                Current.Values[key] = Assignment.Groups[2].Value.Trim();
-                            } else {
-                                // A valid quoted/dotted key outside this subset is not silently ignored.
-                                Current.Incomplete = true;
-                            }
-                        }
-                        Square = 0;
-                        Curly = 0;
-                    }
-                    else
-                    {
-                        Statement.Append(Ch);
-                    }
-                }
-                Index += 1;
+            TomlTable root;
+            try {
+                // The untyped model alone can accept duplicate assignments. Reject those before
+                // a later value can overwrite the dependency ID or change its required status.
+                Tomlyn.Parsing.SyntaxParser.ParseStrict(content, FmlTomlOptions, validate: true);
+                root = TomlSerializer.Deserialize<TomlTable>(content, FmlTomlOptions);
+            } catch (TomlException ex) {
+                throw new FormatException("FML 元数据的 TOML 语法无效或嵌套过深。", ex);
             }
-            if (((((Quote) != ('\0')) || ((Square) != (0))) || ((Curly) != (0))))
-                throw new global::System.FormatException("TOML 字符串或容器未结束");
-            return Sections;
-        }
-        private static global::System.String Scalar(TomlSection Section, global::System.String Key, global::System.String DefaultValue = "")
-        {
-            global::System.String Raw = (global::System.String)null;
-            if (!(Section.Values.TryGetValue(Key, out Raw)))
-                return DefaultValue;
-            if (((Raw.StartsWith(("\"" + "\"") + "\"", global::System.StringComparison.Ordinal)) || (Raw.StartsWith("'''", global::System.StringComparison.Ordinal))))
-                return DefaultValue;
-            if (((((Raw.Length) >= (2)) && ((Raw[0]) == ('\''))) && ((Raw.Last()) == ('\''))))
-                return Raw.Substring(1, (Raw.Length) - (2));
-            if (((((Raw.Length) >= (2)) && ((Raw[0]) == ('"'))) && ((Raw.Last()) == ('"'))))
+            if (root is null) throw new FormatException("FML 元数据为空。");
+            var sections = new List<TomlSection> { new("", root) };
+            bool incomplete = false;
+
+            void AddTables(string name, object value)
             {
-                try
-                {
-                    return global::Newtonsoft.Json.JsonConvert.DeserializeObject<string>(Raw);
-                }
-                catch (global::Newtonsoft.Json.JsonException )
-                {
-                    return DefaultValue;
+                if (value is not (TomlArray or TomlTableArray)) { incomplete = true; return; }
+                foreach (object entry in (System.Collections.IEnumerable)value) {
+                    if (entry is TomlTable table) sections.Add(new(name, table));
+                    else incomplete = true;
                 }
             }
-            if (((Raw == "true") || (Raw == "false")))
-                return Raw;
-            return DefaultValue;
-        }
-        private static List<TomlSection> ReadForgeToml(string content) {
-            var sections = ReadToml(content);
-            var dependencyTables = sections.Where(section => section.IsArray && section.Name == "mods")
-                .Select(section => "dependencies." + Scalar(section, "modId")).ToHashSet(StringComparer.Ordinal);
-            var childPrefixes = sections.Where(section => section.IsArray && dependencyTables.Contains(section.Name))
-                .Select(section => section.Name + ".").Distinct(StringComparer.Ordinal).ToArray();
-            // A dependency array item may have auxiliary child tables such as
-            // publisher metadata. They do not define another dependency.
-            sections.RemoveAll(section => !dependencyTables.Contains(section.Name) &&
-                childPrefixes.Any(prefix => section.Name.StartsWith(prefix, StringComparison.Ordinal)));
+
+            if (root.TryGetValue("mods", out var mods)) AddTables("mods", mods);
+            if (root.TryGetValue("properties", out var properties)) {
+                if (properties is TomlTable table) sections.Add(new("properties", table));
+                else incomplete = true;
+            }
+            if (root.TryGetValue("dependencies", out var dependencies)) {
+                if (dependencies is TomlTable owners) {
+                    foreach (var pair in owners) AddTables("dependencies." + pair.Key, pair.Value);
+                } else incomplete = true;
+            }
+            if (root.TryGetValue("features", out var features)) {
+                if (features is TomlTable owners) {
+                    foreach (var pair in owners) {
+                        if (pair.Value is TomlTable table) sections.Add(new("features." + pair.Key, table));
+                        else incomplete = true;
+                    }
+                } else incomplete = true;
+            }
+            if (incomplete) sections.Add(new("?", new TomlTable()));
             return sections;
         }
+
+        private static string Scalar(TomlSection section, string key, string fallback = "") =>
+            section.Values.TryGetValue(key, out var value) && value is string text ? text : fallback;
 
         private static void ReadForge(List<TomlSection> Sections, global::System.IO.Compression.ZipArchive Archive, global::System.String RootPath, global::System.String MetadataPath, global::System.Boolean Enabled, global::System.Boolean Nested, global::System.Boolean Neo, global::System.Collections.Generic.List<TMod> Items, TReport Report)
         {
             var GlobalSection = Sections[0];
-            var FileProperties = Sections.FirstOrDefault(Entry => !Entry.IsArray && Entry.Name == "properties");
-            if (Enabled && Sections.Any(section => section.Incomplete || section.Name == "?" ||
-                (section.Name == "mods" && !section.IsArray) ||
-                (section.Name.StartsWith("dependencies.", StringComparison.Ordinal) && !section.IsArray) ||
-                (section.Name == "properties" && section.IsArray)))
-                Incomplete(Report, Path.GetFileName(RootPath) + "：TOML 表类型、表名或赋值不受支持，部分声明未解析。");
+            var FileProperties = Sections.FirstOrDefault(Entry => Entry.Name == "properties");
+            if (Enabled && Sections.Any(section => section.Name == "?"))
+                Incomplete(Report, Path.GetFileName(RootPath) + "：TOML 声明的表或数组类型无效，部分声明未解析。");
             var context = Report.Context;
             bool neoRuntime = context.LoaderKnown ? context.LoaderVersions.ContainsKey("neoforge") : Neo;
             bool usesNeoForgeVersionKey = neoRuntime && context.MinecraftVersion != "1.20.1";
             var dialect = GetFmlDialect(context, neoRuntime);
             string manifestVersion = ReadManifestHeaders(Archive).GetValueOrDefault("Implementation-Version", FmlNoManifestVersion);
-            string language = FmlString(GlobalSection, "modLoader");
-            string languageRange = FmlString(GlobalSection, "loaderVersion");
+            bool defaultLanguage = neoRuntime && AllowsDefaultFmlLanguage(context);
+            string language = FmlString(GlobalSection, "modLoader",
+                defaultLanguage && !GlobalSection.Values.ContainsKey("loaderVersion") ? "javafml" : null);
+            string languageRange = FmlString(GlobalSection, "loaderVersion", defaultLanguage ? "*" : null);
             if (Enabled && (string.IsNullOrWhiteSpace(language) || languageRange is null))
                 Incomplete(Report, Path.GetFileName(RootPath) + "：缺少有效的 modLoader 或 loaderVersion 声明。");
-            foreach (var Section in Sections.Where(Entry => Entry.IsArray && Entry.Name == "mods"))
+            foreach (var Section in Sections.Where(Entry => Entry.Name == "mods"))
             {
                 string versionText = FmlString(Section, "version", "1") ?? "";
                 string Version = Regex.Replace(versionText, @"\$\{(file|global)\.([A-Za-z0-9_.-]+)\}", match => {
@@ -1015,11 +902,11 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
                     Incomplete(Report, Path.GetFileName(RootPath) + "：无法确认模组 " + Scalar(Section, "modId") + " 的 FML 版本声明。");
                 var Item = NewMod(new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "modId")), new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "displayName")), new global::Newtonsoft.Json.Linq.JValue(Version), RootPath, MetadataPath, (Neo) ? ("NeoForge") : ("Forge"), Enabled, Nested);
                 Item.IconPath = ReadIconPath(new global::Newtonsoft.Json.Linq.JValue(Scalar(Section, "logoFile", Scalar(GlobalSection, "logoFile"))));
-                if (!neoRuntime && GlobalSection.Values.GetValueOrDefault("clientSideOnly") == "true")
+                if (!neoRuntime && GlobalSection.Values.TryGetValue("clientSideOnly", out var clientOnly) && clientOnly is true)
                     Item.Side = "client";
                 Items.Add(Item);
             }
-            foreach (var Section in Sections.Where(Entry => Entry.IsArray && Entry.Name.StartsWith("dependencies.", global::System.StringComparison.Ordinal)))
+            foreach (var Section in Sections.Where(Entry => Entry.Name.StartsWith("dependencies.", global::System.StringComparison.Ordinal)))
             {
                 global::System.String OwnerId = Section.Name.Substring("dependencies.".Length);
                 var Item = Items.FirstOrDefault(Entry => ((Entry.Id ?? "") == (OwnerId ?? "")));
@@ -1055,9 +942,13 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             {
                 var Features = Sections.FirstOrDefault(Entry => ((Entry.Name ?? "") == (("features." + Item.Id) ?? "")));
                 string javaFeature = neoRuntime ? "javaVersion" : "java_version";
-                if ((Features is not null && (Features.Values.ContainsKey(javaFeature))))
+                if (Features is not null && Features.Values.ContainsKey(javaFeature))
                 {
-                    Item.Dependencies.Add(new TDependency() { Id = "java", Versions = new global::Newtonsoft.Json.Linq.JValue(Scalar(Features, javaFeature)), Syntax = "maven", KindValue = ModDependencyKind.Required });
+                    var range = FmlString(Features, javaFeature);
+                    if (Enabled && range is null)
+                        Incomplete(Report, Path.GetFileName(RootPath) + "：无法读取 " + Item.Id + " 的 Java 版本要求。");
+                    Item.Dependencies.Add(new TDependency { Id = "java", Versions = new JValue(range), Syntax = "maven",
+                        KindValue = ModDependencyKind.Required, IsUnknown = range is null });
                 }
                 // Forge FML uses the Forge major version; NeoForge's language loader version is a separate numbering scheme.
                 if (language is ("javafml" or "lowcodefml") && languageRange is not null)
@@ -1067,10 +958,16 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             }
         }
 
-        private static string FmlString(TomlSection section, string key, string absent = null)
+        private static string FmlString(TomlSection section, string key, string absent = null) =>
+            section.Values.TryGetValue(key, out var value) ? value as string : absent;
+
+        private static bool AllowsDefaultFmlLanguage(TContext context)
         {
-            if (!section.Values.TryGetValue(key, out string raw)) return absent;
-            return raw.Length >= 2 && raw[0] is ('\'' or '"') && raw[^1] == raw[0] ? Scalar(section, key, null) : null;
+            // FML 7.0.3 made both fields optional. Older NeoForge and Forge still require them.
+            if (context.AdditionalBuiltins.TryGetValue("javafml", out var fml) &&
+                System.Version.TryParse(fml?.Split('-')[0], out var version))
+                return version >= new System.Version(7, 0, 3);
+            return System.Version.TryParse(context.MinecraftVersion, out var game) && game >= new System.Version(1, 21, 6);
         }
 
         private const string FmlNoManifestVersion = "0.0NONE";
@@ -1093,11 +990,11 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             if (dialect == FmlDependencyDialect.Mandatory ||
                 (dialect == FmlDependencyDialect.TypeWithMandatoryFallback &&
                  !section.Values.ContainsKey("type") && section.Values.ContainsKey("mandatory")))
-                return section.Values.GetValueOrDefault("mandatory") switch {
-                    "true" => ModDependencyKind.Required,
-                    "false" => ModDependencyKind.Optional,
+                return section.Values.TryGetValue("mandatory", out var mandatory) ? mandatory switch {
+                    true => ModDependencyKind.Required,
+                    false => ModDependencyKind.Optional,
                     _ => null
-                };
+                } : null;
             return FmlString(section, "type", "required")?.ToLowerInvariant() switch {
                 "required" => ModDependencyKind.Required,
                 "optional" => ModDependencyKind.Optional,

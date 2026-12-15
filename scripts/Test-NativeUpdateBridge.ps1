@@ -125,6 +125,21 @@ function Close-Main([Diagnostics.Process]$process,[string]$notice) {
   $script:caseRecord.ClosedLogGenerations+=,[ordered]@{ProcessId=$process.Id;Notice=$notice;Bytes=$closedBytes.Length;Sha256=$script:closedLogGeneration.Sha256;NormalExit=$true;ExitCode=$process.ExitCode;Source='Read-only Log1 handle opened before WM_CLOSE'}
  }finally{$closedHandle.Dispose()}
 }
+function Wait-StagingCleanup {
+ # The newly installed launcher retires the helper after the update has committed.
+ # Wait before closing that launcher, independently of the WM_CLOSE release deadline.
+ $watch=[Diagnostics.Stopwatch]::StartNew()
+ do {
+  $remaining=@($script:caseRecord.Helper.Path)
+  if($script:caseRecord.Name -eq 'native-reinstall'){$remaining+=Join-Path $script:install 'PCL/LF_Updates'}
+  if(-not ($remaining | Where-Object { Test-Path -LiteralPath $_ -ErrorAction Stop })){
+   $script:caseRecord.StagingCleanupMilliseconds=$watch.ElapsedMilliseconds
+   return
+  }
+  Start-Sleep -Milliseconds 200
+ } while($watch.ElapsedMilliseconds -lt 15000)
+ throw 'Successful update did not retire its staging files.'
+}
 function Check-Install {if([IO.File]::ReadAllText((Join-Path $script:install '.minecraft/Upgrade.sentinel')) -cne $id -or -not [IO.File]::ReadAllText((Join-Path $script:install 'PCL/Setup.ini')).Contains('NativeUpgradeSentinel:'+$id)){throw 'Update/startup lost synthetic settings/game sentinel.'};foreach($pattern in @(([IO.Path]::GetFileName($script:target)+'.updating-*'),([IO.Path]::GetFileName($script:target)+'.update-backup-*'))){if(@([IO.Directory]::EnumerateFiles($script:install,$pattern)).Count -ne 0){throw 'Actual updater retained temporary replacement/backup files.'}};Check-InstallFileRelease}
 function Check-InstallFileRelease([string]$Path=$script:target,[ValidatePattern('\A(?:installed-target|extracted-helper|staged-[0-9]+)\z')][string]$Role='installed-target') {
  # Normal entry cases retain the final WM_CLOSE deadline. Invalid-input and
@@ -222,7 +237,7 @@ try {
   }elseif($case -eq 'manual'){
    New-Install $case $BridgeExecutablePath;$timer=[Diagnostics.Stopwatch]::StartNew();$bridge=Start-Owned $script:target;if($bridge.WaitForExit(500)){throw 'Manual canonical bridge violated old 500ms stability.'};$helper=Wait-Helper $bridge $bridge.Id
    if(-not $bridge.WaitForExit(10000) -or $bridge.ExitCode -ne 0 -or $timer.ElapsedMilliseconds -lt 950){throw 'Manual bridge did not preserve one-second self-exit contract.'};$script:caseRecord.BridgeExitMilliseconds=$timer.ElapsedMilliseconds
-   $restarted=Wait-Restart;$null=Wait-Ready $restarted $newNotice;if(-not $helper.WaitForExit(15000) -or $helper.ExitCode -ne 0){throw 'Actual native manual helper did not finish.'};if((Hash-File $script:target) -cne $nativeProof.sha256){throw 'Manual managed bridge did not become actual native bytes.'};Close-Main $restarted $newNotice
+   $restarted=Wait-Restart;$null=Wait-Ready $restarted $newNotice;if(-not $helper.WaitForExit(15000) -or $helper.ExitCode -ne 0){throw 'Actual native manual helper did not finish.'};if((Hash-File $script:target) -cne $nativeProof.sha256){throw 'Manual managed bridge did not become actual native bytes.'};Wait-StagingCleanup;Close-Main $restarted $newNotice
   }else{
    $source=$LegacyExecutablePath;$notice=$oldNotice;if($case -eq 'native-reinstall'){$source=$NativeExecutablePath;$notice=$newNotice}
    New-Install $case $source;$parent=Start-Owned $script:target;$null=Wait-Ready $parent $notice;$script:caseRecord.ParentId=$parent.Id
@@ -264,17 +279,17 @@ try {
       try{Write-Output ('Actual upgrade helper/bridge diagnostic: '+($handoff|ConvertTo-Json -Depth 9 -Compress))}catch{$handoff.DiagnosticErrors+=('diagnostic output: '+$_.Exception.Message)}
       throw 'Actual helper/bridge did not finish native replacement successfully.'
      }
-     if((Hash-File $script:target) -cne $nativeProof.sha256){throw 'Actual installed native payload SHA mismatch.'};Close-Main $restarted $newNotice
+     if((Hash-File $script:target) -cne $nativeProof.sha256){throw 'Actual installed native payload SHA mismatch.'};Wait-StagingCleanup;Close-Main $restarted $newNotice
      if($case -eq 'native-reinstall'){$script:caseRecord.Limit='Same-build native reinstall proves native target/protocol identity, not a different-version upgrade.'}
     }
    }
   }
   Check-Install
-  # Original bridge intentionally retains extracted pcl-fork-GUID.exe. Check
-  # release of its handle, not deletion; do not invent a cleanup guarantee.
-  if($script:caseRecord.Helper){Check-InstallFileRelease -Path $script:caseRecord.Helper.Path -Role 'extracted-helper'}
+  # Failure paths keep their helpers and still need the exclusive-handle check.
+  if($script:caseRecord.Helper -and -not $script:caseRecord.Contains('StagingCleanupMilliseconds')){Check-InstallFileRelease -Path $script:caseRecord.Helper.Path -Role 'extracted-helper'}
   $stageIndex=0
   foreach($relative in @('PCL/Updates','PCL/LF_Updates')){
+   if(-not [IO.Directory]::Exists((Join-Path $script:install $relative))){continue}
    foreach($stageFile in [IO.Directory]::EnumerateFiles((Join-Path $script:install $relative),'*.exe')){
     Check-InstallFileRelease -Path $stageFile -Role ('staged-'+$stageIndex)
     $stageIndex++

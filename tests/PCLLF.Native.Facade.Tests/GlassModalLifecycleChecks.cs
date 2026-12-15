@@ -182,9 +182,12 @@ internal static class GlassModalLifecycleChecks {
                 (bool)Native.Method(cacheType, "TryGet").Invoke(null, [background, source, Stretch.Fill, modalCard.BlurRadius, null])!;
             CacheSnapshot(resized);
             Native.Call(type, "SetMessage", effects, new object?[] { null });
+            Native.Check(background.CacheMode == null && (background.Effect == null || background.Effect is BlurEffect),
+                "Modal retained its downsampled cache into the sharp final frames.");
             Native.Check(background.IsHitTestVisible && background.IsEnabled && !dialog.IsHitTestVisible && !scrim.IsHitTestVisible, "Logical close delayed input ownership.");
             Native.Call(type, "SetMessage", effects, new object());
-            Native.Check(!background.IsHitTestVisible && dialog.IsHitTestVisible, "Reopening during close did not reverse input ownership.");
+            Native.Check(background.CacheMode is BitmapCache && !background.IsHitTestVisible && dialog.IsHitTestVisible,
+                "Reopening during close did not restore the blur cache and input ownership.");
             Native.Check(!HasCachedSnapshot(resized), "A replacement dialog retained the previous full-size snapshot in its wallpaper cache.");
             VisualAssetChecks.Drain();
             var reopened = (BitmapSource)GlassMaterial.GetWallpaperSource(dialog)!;

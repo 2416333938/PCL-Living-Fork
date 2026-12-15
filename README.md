@@ -23,6 +23,8 @@
 
 </div>
 
+> **[体验 1.8.0-pre-1 预发布版 →](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.8.0-pre-1)**　新增可选的 LivingAgent、存档预览和种子探索器，改进启动前模组检查与前置补全。
+>
 > **✨ 1.7.1 正式版已就位！**<br>
 > 点击资源版本即可**安装到所选实例**，也可以用右侧按钮另存为。收藏批量下载优先显示当前实例，游戏日志支持**导出运行栈**，音乐播放卡片新增**单曲循环**。<br>
 > 运行环境：Windows x64 + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) · [查看 1.7.1 完整更新说明 →](https://github.com/DDZmumo/PCL-Living-Fork/releases/tag/v1.7.1)

@@ -140,6 +140,9 @@ internal sealed partial class MinecraftLaunchLogWindow
             DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(Image)).RemoveValueChanged(_wallpaper, OnWallpaperChanged);
             _backdrop?.Dispose();
             _backdrop = null;
+            foreach (var element in new FrameworkElement[] { root, _header, _bodyFrame, bodyGlass, _wallpaper })
+                BindingOperations.ClearAllBindings(element);
+            root.Resources.MergedDictionaries.Clear();
         };
         PCLLF.Presentation.Foundation.LegacyThemePalette.Watch(root, () => {
             RefreshGlassBackdrop();
@@ -482,7 +485,7 @@ internal sealed partial class MinecraftLaunchLogWindow
     }
 
     // The launcher's own motion setting; performance mode keeps the window still, as it keeps the launcher.
-    private partial bool EntranceAllowed() => PCLLF.Wpf.Motion.MotionPreferences.AllowsAnimation && !_launcher.GlassView.PerformanceMode;
+    private partial bool EntranceAllowed() => !_closed && PCLLF.Wpf.Motion.MotionPreferences.AllowsAnimation && !_launcher.GlassView.PerformanceMode;
 
     // The glass stays in place (it is the window's shape); what it holds rises in.
     private partial FrameworkElement[] EntranceLayers() => _headerContent is null || _logCard is null ? [] : [_headerContent, _logCard];

@@ -131,6 +131,110 @@ internal static partial class ModDependencyOnlinePipelineTests {
         }
     }
 
+    private static void FmlTomlForms() {
+        using Fixture fixture = new();
+        foreach (bool neo in new[] { false, true }) {
+            string loader = neo ? "neoforge" : "forge";
+            var context = neo ? FmlContext("1.21.1", loader, "21.1.217") : FmlContext("1.20.1", loader, "47.3.0");
+            string path = neo ? "META-INF/neoforge.mods.toml" : "META-INF/mods.toml";
+            string required = neo ? "'type' = 'required'" : "\"mandatory\" = true";
+            string optional = neo ? "type='optional'" : "mandatory=false";
+            string feature = neo ? "javaVersion" : "java_version";
+            string[] declarations = [
+                $$""""
+                "modLoader" = 'javafml'
+                'loaderVersion' = "*"
+                properties."release.id" = '2.3'
+                features.'owner'.{{feature}} = '[17,)'
+                [[ "mods" ]]
+                "mod\u0049d" = 'owner'
+                version = '${file.release.id}'
+                description = '''
+                [[dependencies.owner]]
+                modId = "phantom"
+                '''
+                [[ "dependencies" . 'owner' ]]
+                'modId' = 'library'
+                {{required}}
+                versionRange = """[1,\
+                    3)"""
+                reason = 'keep # literal' # actual comment
+                [dependencies.owner.distribution]
+                modId = 'phantom'
+                [[dependencies.owner]]
+                modId = 'opt'
+                {{optional}}
+                """",
+                $$"""
+                modLoader = 'javafml'
+                loaderVersion = "*"
+                properties = { "release.id" = '2.3' }
+                mods = [{ modId = 'owner', version = '${file.release.id}' }]
+                features = { owner = { {{feature}} = '[17,)' } }
+                "dependencies.owner" = [{ modId = 'phantom' }]
+                [dependencies]
+                'owner' = [
+                    { modId = 'library', {{required}}, versionRange = '[1,3)', reason = 'keep # literal' },
+                    { modId = 'opt', {{optional}} },
+                ]
+                """,
+                $$"""
+                modLoader = 'javafml'
+                loaderVersion = "*"
+                properties."release.id" = '2.3'
+                features.owner.{{feature}} = '[17,)'
+                dependencies.owner = [{ modId='library', {{required}}, versionRange='[1,3)', reason='keep # literal' }, { modId='opt', {{optional}} }]
+                [[mods]]
+                modId='owner'
+                version='${file.release.id}'
+                """
+            ];
+            for (int i = 0; i < declarations.Length; i++) {
+                string folder = fixture.Folder($"{loader}-structured-{i}");
+                DescriptorJar(folder, "owner.jar", path, declarations[i]);
+                var report = Local.Inspect(folder, context);
+                True(!report.MetadataIncomplete, string.Join(", ", report.Notices));
+                var owner = report.Mods.Single(m => m.Id == "owner");
+                Equal("2.3", owner.Version);
+                Equal(4, owner.Dependencies.Count);
+                var lib = owner.Dependencies.Single(d => d.Id == "library");
+                Equal(ModDependencyKind.Required, lib.KindValue);
+                Equal("[1,3)", lib.Versions!.ToString());
+                Equal("keep # literal", lib.Reason);
+                Equal(ModDependencyKind.Optional, owner.Dependencies.Single(d => d.Id == "opt").KindValue);
+                Equal("[17,)", owner.Dependencies.Single(d => d.Id == "java").Versions!.ToString());
+                Equal("library", report.Issues.Single(issue => issue.IsError).Requirement.Id);
+            }
+        }
+    }
+
+    private static void FmlLanguageDefaults() {
+        using Fixture fixture = new();
+        const string path = "META-INF/neoforge.mods.toml";
+        var context = FmlContext("1.21.5", "neoforge", "21.5.97");
+        var folder = fixture.Folder("defaults");
+        DescriptorJar(folder, "owner.jar", path, "[[mods]]\nmodId='owner'\nversion='1'");
+        context.AdditionalBuiltins["javafml"] = "7.0.2";
+        True(Local.Inspect(folder, context).MetadataIncomplete, "Old FML accepted missing language fields.");
+        context.AdditionalBuiltins["javafml"] = "7.0.3";
+        var loaded = Local.Inspect(folder, context);
+        True(!loaded.MetadataIncomplete && loaded.Edges.Any(e => e.Requirement.Id == "javafml"),
+            "Default Java loader was not applied after changing FML.");
+        string[] invalid = [
+            "loaderVersion='[4,)'\n[[mods]]\nmodId='owner'",
+            "[[mods]]\nmodId='owner'\n[[dependencies.owner]]\nmodId='bad'\ntype=123",
+            "[[mods]]\nmodId='owner'\n[[dependencies.owner]]\nmodId='bad'\nversionRange=true",
+            "[[mods]]\nmodId='owner'\nmodId='duplicate'",
+            "dependencies.owner = [42]\n[[mods]]\nmodId='owner'",
+            "x = " + new string('[', 128) + "0" + new string(']', 128) + "\n[[mods]]\nmodId='owner'"
+        ];
+        for (int i = 0; i < invalid.Length; i++) {
+            var bad = fixture.Folder("invalid-toml-" + i);
+            DescriptorJar(bad, "bad.jar", path, invalid[i]);
+            True(Local.Inspect(bad, context).MetadataIncomplete, $"Invalid TOML case {i} was accepted.");
+        }
+    }
+
     private static void FmlDependencyDialects() {
         using Fixture fixture = new();
         var cases = new (string Game, string Loader, string LoaderVersion, string Text, bool Unknown, ModDependencyKind Kind)[] {

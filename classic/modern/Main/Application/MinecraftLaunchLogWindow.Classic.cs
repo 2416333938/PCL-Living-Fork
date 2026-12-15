@@ -47,12 +47,14 @@ internal sealed partial class MinecraftLaunchLogWindow
         var frameClip = new RectangleGeometry { RadiusX = ClassicRadius, RadiusY = ClassicRadius };
         root.Clip = frameClip;
         root.SizeChanged += (_, args) => frameClip.Rect = new Rect(args.NewSize);
-        root.Children.Add(BuildClassicCaption());
+        var caption = BuildClassicCaption();
+        root.Children.Add(caption);
 
         var wallpaper = new Canvas { IsHitTestVisible = false };
         wallpaper.SetBinding(Panel.BackgroundProperty, new Binding("Background") { Source = _launcher.ImgBack });
         wallpaper.SetBinding(OpacityProperty, new Binding("Opacity") { Source = _launcher.ImgBack });
         wallpaper.SetBinding(EffectProperty, new Binding("Effect") { Source = _launcher.ImgBack });
+        Closed += (_, _) => BindingOperations.ClearAllBindings(wallpaper);
         Grid.SetRow(wallpaper, 1);
         root.Children.Add(wallpaper);
         ClassicFrost.SetBackdrop(root, wallpaper);
@@ -82,7 +84,9 @@ internal sealed partial class MinecraftLaunchLogWindow
 
         // After the launcher has taken a new theme or colour: its brushes then hold the colours to read.
         ModTheme.WatchTheme(root, () => Dispatcher.BeginInvoke(DispatcherPriority.Background, () => {
-            if (!_closed) ApplyClassicPalette(root);
+            if (_closed) return;
+            caption.GetBindingExpression(Panel.BackgroundProperty)?.UpdateTarget();
+            ApplyClassicPalette(root);
         }));
         ApplyClassicPalette(root);
 
@@ -198,7 +202,12 @@ internal sealed partial class MinecraftLaunchLogWindow
     private FrameworkElement BuildClassicCaption()
     {
         var caption = new Grid { Height = CaptionHeight };
-        caption.SetBinding(Panel.BackgroundProperty, new Binding("Background") { Source = _launcher.PanTitle });
+        // A live gradient's dynamic resource expressions point back to the launcher, even in
+        // the last rendered frame retained by an automation peer after this window closes.
+        caption.SetBinding(Panel.BackgroundProperty, new Binding("Background") {
+            Source = _launcher.PanTitle, Converter = new CaptionBrush()
+        });
+        Closed += (_, _) => BindingOperations.ClearAllBindings(caption);
         caption.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         caption.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         caption.ColumnDefinitions.Add(new ColumnDefinition());
@@ -329,6 +338,15 @@ internal sealed partial class MinecraftLaunchLogWindow
     }
 
     /// <summary>The title's colour, fainter, for the instance name beside it.</summary>
+    private sealed class CaptionBrush : IValueConverter
+    {
+        public object? Convert(object? value, Type type, object? parameter, System.Globalization.CultureInfo culture) =>
+            value is GradientBrush gradient ? gradient.GetCurrentValueAsFrozen() : value;
+
+        public object ConvertBack(object? value, Type type, object? parameter, System.Globalization.CultureInfo culture) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class FadeBrush(double opacity) : IValueConverter
     {
         public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)

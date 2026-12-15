@@ -15,7 +15,9 @@ internal sealed partial class GlassShellIntegration
     private GlassHelpDetailPage? _helpDetail;
     private FormMain.PageStackData? _helpDetailRoute;
     private GlassSchematicManagerPage? _schematicManager;
+    private GlassWorldExplorerPage? _worldExplorer;
     private GlassLogsPage? _logs;
+    private GlassAgentSettingsPage? _agentSettings;
 
     private void OpenMorePage(Page route, Sub sub)
     {
@@ -38,6 +40,17 @@ internal sealed partial class GlassShellIntegration
             _logs.Open();
             View.SetPageContent(_logs);
         }
+        else if (sub == Sub.OtherAgent)
+        {
+            _agentSettings ??= new GlassAgentSettingsPage(() => _homePage?.RefreshAgentAvailability(), () => HomePage.ClearAgentHistoryAsync());
+            _agentSettings.Open();
+            View.SetPageContent(_agentSettings);
+        }
+        else if (sub == Sub.OtherWorldExplorer)
+        {
+            _worldExplorer = new GlassWorldExplorerPage(request: _owner.PageCurrent.Additional as WorldSeedRequest);
+            View.SetPageContent(_worldExplorer);
+        }
         else if (sub == Sub.OtherSchematics)
         {
             _schematicManager ??= new GlassSchematicManagerPage(_owner);
@@ -58,14 +71,18 @@ internal sealed partial class GlassShellIntegration
         _owner.Dispatcher.InvokeAsync(() => _help?.Reload());
     }
 
+    // Grouped like the settings sidebar: 工具 (things to use) and 帮助与信息 (help, records, about).
     private IReadOnlyList<GlassSidebarItem> MoreSidebar()
     {
-        var items = new List<GlassSidebarItem>();
-        if (FormMain.ShowMorePage(Sub.OtherHelp)) items.Add(Item("帮助", Sub.OtherHelp, GlassSidebarIcons.Help, refresh: true));
+        var items = new List<GlassSidebarItem> { new() { Label = "工具", IsHeader = true } };
+        items.Add(Item("LivingAgent", Sub.OtherAgent, GlassSidebarIcons.Agent));
         items.Add(Item("投影管理", Sub.OtherSchematics, ResourceBrowserCatalog.Find(Sub.DownloadDataPack)!.Icon));
+        items.Add(Item("种子探索器", Sub.OtherWorldExplorer, ResourceBrowserCatalog.Find(Sub.DownloadMap)!.Icon));
+        if (FormMain.ShowMorePage(Sub.OtherTest)) items.Add(Item("工具百宝箱", Sub.OtherTest, GlassSidebarIcons.Toolbox));
+        items.Add(new GlassSidebarItem { Label = "帮助与信息", IsHeader = true });
+        if (FormMain.ShowMorePage(Sub.OtherHelp)) items.Add(Item("帮助", Sub.OtherHelp, GlassSidebarIcons.Help, refresh: true));
         items.Add(Item("日志", Sub.OtherLogs, GlassSidebarIcons.Logs, refresh: true));
         if (FormMain.ShowMorePage(Sub.OtherAbout)) items.Add(Item("关于与鸣谢", Sub.OtherAbout, GlassSidebarIcons.About));
-        if (FormMain.ShowMorePage(Sub.OtherTest)) items.Add(Item("工具百宝箱", Sub.OtherTest, GlassSidebarIcons.Toolbox));
         return items;
 
         GlassSidebarItem Item(string title, Sub sub, string icon, bool refresh = false) => new() {

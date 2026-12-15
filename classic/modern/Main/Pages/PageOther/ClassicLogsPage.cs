@@ -8,7 +8,6 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using PCLCS;
 using WpfPath = System.Windows.Shapes.Path;
@@ -16,7 +15,7 @@ using WpfPath = System.Windows.Shapes.Path;
 namespace PCL;
 
 /// <summary>
-/// 更多 → 日志 of the classic interface, opened as a detail page: the last game run (how it ended, when, and its files)
+/// 更多 → 日志 of the classic interface: the last game run (how it ended, when, and its files)
 /// and the launcher's own logs, each exportable as a redacted zip, in classic cards and list rows.
 /// Reads through <see cref="LogExportServices.Backend"/>, the same back end as the workbench page.
 /// </summary>
@@ -26,38 +25,35 @@ internal sealed class ClassicLogsPage : MyPageRight
     internal const string Glyph = "M2,0 H10 L14,4 V16 H2 Z M3.5,1.5 V14.5 H12.5 V5.2 H8.8 V1.5 Z M5,7.4 H11 V8.7 H5 Z M5,10.4 H11 V11.7 H5 Z M5,4.4 H7.4 V5.7 H5 Z";
     private const string FolderGlyph = "M1,3 H6 L8,5 H15 V14 H1 Z";
 
-    private static ClassicLogsPage? _current;
-    private readonly FormMain _owner;
-    private readonly StackPanel _content = new() { Margin = new Thickness(25, 10, 25, 25) };
+    private readonly StackPanel _content = new() { Margin = new Thickness(25, 25, 25, 10) };
+    private readonly Border _game = new(), _launcher = new();
     private CancellationTokenSource? _reading;
     private bool _exporting;
 
-    private ClassicLogsPage(FormMain owner)
+    internal ClassicLogsPage(Window owner)
     {
-        _owner = owner;
+        // Keep the card containers alive while the log reader runs. The classic controller
+        // animates these exact elements, even if the results arrive partway through entry.
+        _content.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1");
+        _game.Child = Secondary("正在读取游戏日志…", 13);
+        _launcher.Child = Secondary("正在读取启动器日志…", 13);
+        _content.Children.Add(Card("上一次游戏运行", _game));
+        _content.Children.Add(Card("PCLLF 启动器日志", _launcher));
         var scroll = new MyScrollViewer { Content = _content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Child = scroll;
         PanScroll = "PanLogsScroll";
         NameScope.SetNameScope(this, new NameScope());
         RegisterName(PanScroll, scroll);
         PageEntering += Reload;
-        owner.Closed += (_, _) => { _reading?.Cancel(); if (ReferenceEquals(_current, this)) _current = null; };
+        PageLeaving += () => _reading?.Cancel();
+        owner.Closed += (_, _) => _reading?.Cancel();
     }
 
-    internal static void Open(FormMain? owner)
-    {
-        if (owner is null) return;
-        if (_current is null || !ReferenceEquals(_current._owner, owner)) _current = new ClassicLogsPage(owner);
-        if (ReferenceEquals(owner.PageRight, _current)) { _current.Reload(); return; }
-        owner.PageChange(new FormMain.PageStackData { Page = FormMain.PageType.HelpDetail, Additional = new object[] { Title, _current } });
-    }
-
-    private async void Reload()
+    internal async void Reload()
     {
         if (_exporting) return;
         _reading?.Cancel();
         var reading = _reading = new CancellationTokenSource();
-        if (_content.Children.Count == 0) _content.Children.Add(Card("日志", Secondary("正在读取日志…", 13)));
         (GameRunInfo Game, LauncherLogInfo Launcher)? read = null;
         try
         {
@@ -68,10 +64,19 @@ internal sealed class ClassicLogsPage : MyPageRight
         }
         catch (Exception error) { Logger.Warn(error, "读取日志信息失败"); }
         if (reading.IsCancellationRequested || _exporting) return;
-        _content.Children.Clear();
-        if (read is not { } data) { _content.Children.Add(Card("日志", Secondary("无法读取日志信息。", 13))); return; }
-        _content.Children.Add(GameCard(data.Game));
-        _content.Children.Add(LauncherCard(data.Launcher));
+        if (read is not { } data)
+        {
+            _game.Child = Secondary("无法读取游戏日志。", 13);
+            _launcher.Child = Secondary("无法读取启动器日志。", 13);
+            return;
+        }
+        Present(data.Game, data.Launcher);
+    }
+
+    internal void Present(GameRunInfo game, LauncherLogInfo launcher)
+    {
+        _game.Child = GameCard(game);
+        _launcher.Child = LauncherCard(launcher);
     }
 
     // ---------- The last game run ----------
@@ -85,7 +90,7 @@ internal sealed class ClassicLogsPage : MyPageRight
             GameRunOutcome.Running => (5, "正在运行", "M9,6.5 L17.5,12 L9,17.5 Z", true),
             _ => (0, "暂无记录", "M7,12 H17", false)
         };
-        var (ink, fill) = Tone(tone);
+        string ink = Tone(tone);
         var body = new StackPanel();
 
         // The outcome: a tinted badge, the outcome in its colour, the instance, and the duration on the right.
@@ -93,16 +98,16 @@ internal sealed class ClassicLogsPage : MyPageRight
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition());
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var badge = new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(fill),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(120, ink.R, ink.G, ink.B)), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center,
-            Child = new WpfPath { Data = Geometry.Parse(glyph), Width = 24, Height = 24, Stroke = new SolidColorBrush(ink), StrokeThickness = 2.4,
-                Fill = filled ? new SolidColorBrush(ink) : null, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-        if (run.Outcome == GameRunOutcome.Running && ModAnimation.AniControlEnabled == 0 && SystemParameters.ClientAreaAnimation)
-            badge.BeginAnimation(OpacityProperty, new DoubleAnimation(1, .55, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
+        var icon = new WpfPath { Data = Geometry.Parse(glyph), Width = 24, Height = 24, StrokeThickness = 2.4,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        icon.SetResourceReference(Shape.StrokeProperty, ink);
+        if (filled) icon.SetResourceReference(Shape.FillProperty, ink);
+        var badge = Tinted(icon, ink);
+        badge.Width = badge.Height = 44;
         head.Children.Add(badge);
-        var heading = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(ink) };
+        var heading = new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.Bold };
+        heading.SetResourceReference(TextBlock.ForegroundProperty, ink);
         string identity = run.Outcome == GameRunOutcome.None ? "启动一次游戏后，这里会记录它的结局与日志。" :
             string.Join(" · ", new[] { run.InstanceName, run.GameVersion }.Where(part => part.Length > 0));
         var instance = Secondary(identity, 12.5);
@@ -134,7 +139,7 @@ internal sealed class ClassicLogsPage : MyPageRight
         var actions = Actions(export, folder);
         export.Click += (_, _) => Export(game: true, export, actions);
         body.Children.Add(actions);
-        return Card("上一次游戏运行", body);
+        return body;
     }
 
     private static string? Duration(GameRunInfo run)
@@ -147,7 +152,7 @@ internal sealed class ClassicLogsPage : MyPageRight
     }
 
     // 启动 ●──────● 结束   退出码 n
-    private FrameworkElement Timeline(GameRunInfo run, Color ink)
+    private FrameworkElement Timeline(GameRunInfo run, string ink)
     {
         bool ended = run.Outcome != GameRunOutcome.Running;
         var grid = new Grid { Margin = new Thickness(0, 14, 0, 0) };
@@ -185,11 +190,10 @@ internal sealed class ClassicLogsPage : MyPageRight
                 caption, new TextBlock { Text = time, FontSize = 13, FontWeight = FontWeights.SemiBold, TextAlignment = align } } };
         }
 
-        static Ellipse Dot(HorizontalAlignment align, Color? color)
+        static Ellipse Dot(HorizontalAlignment align, string? color)
         {
             var dot = new Ellipse { Width = 9, Height = 9, HorizontalAlignment = align };
-            if (color is { } fill) dot.Fill = new SolidColorBrush(fill);
-            else dot.SetResourceReference(Shape.FillProperty, "ColorBrush3");
+            dot.SetResourceReference(Shape.FillProperty, color ?? "ColorBrush3");
             return dot;
         }
     }
@@ -212,7 +216,7 @@ internal sealed class ClassicLogsPage : MyPageRight
         var actions = Actions(export, folder);
         export.Click += (_, _) => Export(game: false, export, actions);
         body.Children.Add(actions);
-        return Card("PCLLF 启动器日志", body);
+        return body;
     }
 
     // ---------- Shared pieces ----------
@@ -270,25 +274,24 @@ internal sealed class ClassicLogsPage : MyPageRight
         return block;
     }
 
-    private static Border Chip(string text, (Color Text, Color Fill) tone) => new() {
-        CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), Background = new SolidColorBrush(tone.Fill),
-        BorderBrush = new SolidColorBrush(Color.FromArgb(110, tone.Text.R, tone.Text.G, tone.Text.B)), BorderThickness = new Thickness(1),
-        Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(tone.Text) }
-    };
-
-    // Theme-aware tones (as on the update page): 0 neutral, 2 amber, 4 green, 5 blue, 6 red.
-    private static (Color Text, Color Fill) Tone(int kind)
+    private static Grid Chip(string text, string ink)
     {
-        bool dark = ModTheme.IsDarkTheme;
-        Color text = kind switch {
-            2 => dark ? Color.FromRgb(255, 196, 112) : Color.FromRgb(171, 101, 8),
-            4 => dark ? Color.FromRgb(112, 214, 152) : Color.FromRgb(31, 132, 78),
-            5 => dark ? Color.FromRgb(122, 178, 255) : Color.FromRgb(30, 104, 226),
-            6 => dark ? Color.FromRgb(255, 134, 124) : Color.FromRgb(196, 58, 48),
-            _ => dark ? Color.FromRgb(170, 180, 196) : Color.FromRgb(96, 106, 122)
-        };
-        return (text, Color.FromArgb(dark ? (byte)42 : (byte)30, text.R, text.G, text.B));
+        var caption = new TextBlock { Text = text, FontSize = 12, Margin = new Thickness(8, 2, 8, 3) };
+        caption.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        return Tinted(caption, ink);
     }
+
+    private static Grid Tinted(FrameworkElement content, string ink)
+    {
+        var tint = new Border { CornerRadius = new CornerRadius(6), Opacity = .13, IsHitTestVisible = false };
+        tint.SetResourceReference(Border.BackgroundProperty, ink);
+        return new Grid { VerticalAlignment = VerticalAlignment.Center, Children = { tint, content } };
+    }
+
+    private static string Tone(int kind) => kind switch {
+        2 => "ColorBrushWarningText", 4 => "ColorBrushSuccessText", 5 => "ColorBrush3",
+        6 => "ColorBrushDangerText", _ => "ColorBrushTextSecondary"
+    };
 
     private static string Size(long bytes) =>
         bytes < 1024 ? $"{bytes} B" :

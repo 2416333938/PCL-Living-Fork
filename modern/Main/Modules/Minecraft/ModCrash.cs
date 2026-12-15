@@ -78,6 +78,10 @@ namespace PCL
         {
             this.Native.Analyze();
         }
+        internal string GetAnalysisSummary(bool IsManualAnalyze = true)
+        {
+            return this.Native.GetAnalysisSummary(IsManualAnalyze);
+        }
         public void Output(global::System.Boolean IsManualAnalyze, global::System.Collections.Generic.List<global::System.String> ExtraFiles = null)
         {
             this.Native.Output(IsManualAnalyze, ExtraFiles);

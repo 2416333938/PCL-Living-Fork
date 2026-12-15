@@ -205,8 +205,13 @@ public class MyPageRightView : AdornerDecorator {
         frames.Add(Animations.Code(() => { foreach (FrameworkElement element in real) element.Visibility = Visibility.Collapsed; PageOnExitAnimationFinished(); }, after: true));
         Animations.Start(frames, "PageRight PageChange " + PageUuid);
     }
+    // A hosted page owns the transforms inside each section. Only animate its top-level
+    // rows, using the same timing, cancellation and hit-testing as native cards.
+    public Panel? AnimationSections { get; set; }
     public List<FrameworkElement> DisabledPageAnimControls = new();
     public IEnumerable<FrameworkElement> GetAllAnimControls(FrameworkElement element, bool ignoreInvisibility = false) {
+        if (AnimationSections is { } panel && ReferenceEquals(element, Child))
+            return panel.Children.OfType<FrameworkElement>().Where(row => ignoreInvisibility || row.Visibility != Visibility.Collapsed);
         List<FrameworkElement> all = new(); Collect(element, all, ignoreInvisibility); return all.Except(DisabledPageAnimControls);
     }
     private void Collect(FrameworkElement element, List<FrameworkElement> all, bool ignore) {

@@ -32,6 +32,7 @@ internal static class CoreBoundaryTests {
             "Presentation types leaked into Core.");
         string[] resources = [
             @"Launch\JavaWrapper.jar", @"Launch\LwjglUnsafeAgent.jar", @"Launch\ModKeybindPatch.jar",
+            @"Launch\authlib-injector.jar",
             @"Resource\WikiEntries.txt", @"Minecraft\OptiFineHashes.json"
         ];
         Require(core.GetManifestResourceNames().Order().SequenceEqual(resources.Order()),

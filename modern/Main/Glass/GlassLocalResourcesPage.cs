@@ -36,12 +36,13 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
     private readonly GlassSelectionDock _selection = new() { KeepSingleRow = true };
     private bool _active, _opened, _disposed;
     private GlassSchematicPreview? _schematicPreview;
+    private GlassWorldExplorerPage? _worldPreview;
     private double _previewReturnOffset;
     private DispatcherOperation? _pendingOpen;
     private WorldBackups.ChangedEventHandler? _backupChanged;
     private KeyEventHandler? _keyHandler;
     internal ScrollViewer Scroll { get; }
-    internal ScrollViewer? ActiveScroll => _schematicPreview is null ? Scroll : null;
+    internal ScrollViewer? ActiveScroll => _schematicPreview is null && _worldPreview is null ? Scroll : null;
 
     internal GlassLocalResourcesPage(FormMain window, InstanceResourceKind kind) : this(window, kind, null) { }
 
@@ -242,7 +243,8 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
             }));
         }
         view.CreateRow = actions => new GlassLocalResourceRow(kind, _resources, actions, QueueArtwork,
-            kind == InstanceResourceKind.Schematics ? ShowSchematicPreview : null);
+            kind == InstanceResourceKind.Schematics ? ShowSchematicPreview : kind == InstanceResourceKind.Saves ? ShowWorldPreview : null,
+            () => _controller.SelectedPaths.Count==0 && !_controller.Busy);
         view.PanList.Loaded += (_, _) => QueueArtwork();
         view.CreateThumbnail = (changed, click) => new GlassResourceScreenshot(_resources, changed, click);
         view.CreateBackupGroup = (changed, before) => new GlassWorldBackupGroup(_resources, changed, before);
@@ -262,8 +264,8 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
         _load.OnStateChangedUi += OnLoadedResources;
         SortText(view);
         Scroll.ScrollChanged += (_, _) => { _controller.RefreshScreenshotViewport(); QueueArtwork(); };
-        DragOver += (_, e) => { if (_schematicPreview is null) _controller.ResourceDragOver(this, e); };
-        Drop += (_, e) => { if (_schematicPreview is null) _controller.ResourceDrop(this, e); };
+        DragOver += (_, e) => { if (ActiveScroll != null) _controller.ResourceDragOver(this, e); };
+        Drop += (_, e) => { if (ActiveScroll != null) _controller.ResourceDrop(this, e); };
     }
 
     internal void Open(bool loadData)
@@ -295,6 +297,20 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
     internal void PaletteChanged() {
         _resources.ApplyPalette();
         _schematicPreview?.PaletteChanged();
+        _worldPreview?.PaletteChanged();
+    }
+
+    private void ShowWorldPreview(InstanceResourceEntry entry)
+    {
+        if (!_active || _controller.Owner is not { } owner || !entry.IsDirectory) return;
+        CloseSchematicPreview();
+        _previewReturnOffset = Scroll.VerticalOffset;
+        _worldPreview = new GlassWorldPreview(owner,entry,()=>CloseSchematicPreview(),
+            request=>_window.PageChange(new FormMain.PageStackData {Page=FormMain.PageType.Other,Additional=request},
+                FormMain.PageSubType.OtherWorldExplorer));
+        Content = _worldPreview;
+        PlayEnter(_worldPreview, MotionTokens.PageTravel * 1.5, MotionTokens.RevealScale, 300);
+        _window.RefreshBackToTop();
     }
 
     private void ShowSchematicPreview(InstanceResourceEntry entry)
@@ -311,7 +327,9 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
 
     internal bool CloseSchematicPreview()
     {
-        if (_schematicPreview is not { } preview) return false;
+        IDisposable? preview = (IDisposable?)_schematicPreview ?? _worldPreview;
+        if (preview is null) return false;
+        _worldPreview = null;
         _schematicPreview = null;
         Content = _body;
         Scroll.ScrollToVerticalOffset(_previewReturnOffset);
@@ -382,7 +400,7 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
     {
         if (add)
         {
-            _keyHandler = (sender, args) => { if (!_window.GlassMessageActive && _schematicPreview is null) keys(sender, args); };
+            _keyHandler = (sender, args) => { if (!_window.GlassMessageActive && ActiveScroll != null) keys(sender, args); };
             _window.PreviewKeyDown += _keyHandler;
             if (_kind == InstanceResourceKind.Saves)
             {

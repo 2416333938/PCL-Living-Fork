@@ -108,7 +108,13 @@ internal sealed class GlassModalEffects : IDisposable {
         _dialog.IsHitTestVisible = message is not null;
         _scrim.IsHitTestVisible = message is not null;
         if (message is not null) CaptureInput(message);
-        else RestoreInput();
+        else {
+            // Drop only our downsampled cache while the dialog still covers the blurred
+            // page. Keeping it until the last frame snaps the text back to the pixel grid.
+            if (ReferenceEquals(_blurTarget.CacheMode, _blurCache))
+                _blurTarget.CacheMode = _originalCacheMode;
+            RestoreInput();
+        }
         _motion.Retarget(message is null ? 0 : 1);
     }
 

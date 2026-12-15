@@ -264,7 +264,11 @@ public sealed partial class ModDependencyOnlinePipeline<TContext, TMod, TDepende
             if (!report.MetadataIncomplete && TargetFile is null && !Settings.ComparePlatformDependencies)
                 return report;
             bool CanCache = Settings.Request is null && Settings.Fingerprint is null;
-            if (CanCache && report.OnlineAttempted && !report.OnlineCancelled && (TargetFile is null && (report.OnlineIndexScope == "all-files" || (report.OnlineIndexScope ?? "") == ((Settings.ComparePlatformDependencies ? "all" : "incomplete") ?? "")) || TargetFile is not null && report.OnlineFiles.Any(Item => Item.IsSupplementTarget && ModDependencyInspection<TContext,TMod,TDependency,TEdge,TIssue,TImpact,TReport,TOnlineProject,TOnlineDependency,TOnlineFile>.SameFilePath(Item.FullPath, TargetFile))))
+            // A timed-out lookup or a partial set of identities must not remain authoritative
+            // until the user changes a jar. Avoid an immediate retry during the same launch.
+            bool retryPartial = (report.OnlineIncomplete || report.OnlineTimedOut) &&
+                (Settings.Clock ?? (() => DateTime.UtcNow))().ToUniversalTime() - report.OnlineCheckedAtUtc >= TimeSpan.FromMinutes(1);
+            if (CanCache && !retryPartial && report.OnlineAttempted && !report.OnlineCancelled && (TargetFile is null && (report.OnlineIndexScope == "all-files" || (report.OnlineIndexScope ?? "") == ((Settings.ComparePlatformDependencies ? "all" : "incomplete") ?? "")) || TargetFile is not null && report.OnlineFiles.Any(Item => Item.IsSupplementTarget && ModDependencyInspection<TContext,TMod,TDependency,TEdge,TIssue,TImpact,TReport,TOnlineProject,TOnlineDependency,TOnlineFile>.SameFilePath(Item.FullPath, TargetFile))))
             {
                 token.ThrowIfCancellationRequested();
                 report.OnlineRequests = 0;

@@ -14,15 +14,23 @@ using CheckHost = PCLCS.ModDependencyCheckViewHost<PCL.ResourceVersion, PCL.ModD
 namespace PCL
 {
 
-    internal sealed class ModDependencyCheckView : Grid
+    internal sealed class ModDependencyCheckView : Grid, IClassicDialogBody
     {
 
         internal double PreferredWidth { get; private set; } = CheckController.PreferredWidth;
+        double IClassicDialogBody.PreferredWidth => PreferredWidth;
+        private readonly ModDependencyAutoFill.Plan _plan;
+        public bool CanConfirm => _plan == null || _plan.DisableOptions.Count == 0 || _plan.SelectedDisable != null;
+        public event EventHandler ConfirmationChanged {
+            add { if (_plan != null) _plan.ChoiceChanged += value; }
+            remove { if (_plan != null) _plan.ChoiceChanged -= value; }
+        }
         internal readonly StackPanel Groups = new StackPanel();
         internal readonly MyCard Details;
 
         internal ModDependencyCheckView(Inspector.InspectionReport Report, ModDependencyAutoFill.Plan Plan = null)
         {
+            _plan = Plan;
             Details = CheckController.Build(this, Groups, Report, Plan, CreateHost());
         }
 

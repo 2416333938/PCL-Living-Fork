@@ -24,7 +24,34 @@ public static class WorldMetadataFiles {
         ensureWithin(folder, fileName);
         using FileStream file = new(fileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using GZipStream uncompressed = new(file, CompressionMode.Decompress);
-        return WorldMetadataReader.Read(uncompressed, details);
+        var result=WorldMetadataReader.Read(uncompressed, details);
+        if (!details || result==null) return result;
+        // New worlds split generation and single-player data. Never guess which player to use
+        // from the list of files (there may be other accounts in a copied save).
+        if (result.Seed==null)
+            result.Seed=Companion(false,"data","minecraft","world_gen_settings.dat")?.Seed;
+        if (result.PlayerX==null && result.LocalPlayerId is { } id &&
+            Companion(true,"players","data",id+".dat") is { } player) {
+            result.PlayerX=player.PlayerX;
+            result.PlayerZ=player.PlayerZ;
+            result.PlayerDimension=player.PlayerDimension;
+        }
+        return result;
+
+        WorldMetadataInfo? Companion(bool player,params string[] components) {
+            try {
+                string path=folder;
+                foreach (string component in components) {
+                    path=Path.Combine(path,component);
+                    if ((!File.Exists(path) && !Directory.Exists(path)) || (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0) return null;
+                }
+                ensureWithin(folder,path);
+                using var companion=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+                if (companion.Length>8*1024*1024) return null;
+                using var raw=new GZipStream(companion,CompressionMode.Decompress);
+                return WorldMetadataReader.ReadCompanion(raw,player);
+            } catch (Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
+        }
     }
 
     /// <summary>

@@ -32,7 +32,7 @@ body:
     attributes:
       label: PCLLF 版本
       description: 正式/预发布版填版本号；开发版填右下角基线版本与构建时间；打不开填下载文件名。
-      placeholder: 例如 1.7.1 / 1.7.1-pre-1
+      placeholder: 例如 1.7.1 / 1.8.0-pre-1
     validations:
       required: true
 

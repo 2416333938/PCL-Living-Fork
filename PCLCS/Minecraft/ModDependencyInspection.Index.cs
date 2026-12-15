@@ -24,7 +24,7 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
 
  public static partial class Index {
 
-        public const global::System.Int32 Schema = 8;
+        public const global::System.Int32 Schema = 10;
         public const global::System.Int64 MaxBytes = (((32L) * 1024L) * 1024L);
         public static string CacheDirectory { get; set; } = global::System.IO.Path.Combine(global::System.Environment.GetFolderPath(global::System.Environment.SpecialFolder.LocalApplicationData), "PCLLivingFork", "Cache", "ModDependencyIndex");
         private static readonly global::System.Collections.Concurrent.ConcurrentDictionary<global::System.String, global::System.Threading.SemaphoreSlim> Gates = new global::System.Collections.Concurrent.ConcurrentDictionary<global::System.String, global::System.Threading.SemaphoreSlim>(global::System.StringComparer.Ordinal);
@@ -82,7 +82,8 @@ public sealed partial class ModDependencyInspection<TContext,TMod,TDependency,TE
             // FML can substitute the selected Forge/NeoForge version when reading archive metadata.
             string loaderScope = string.Join(";", Context.LoaderVersions.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => pair.Key is "forge" or "neoforge" ? pair.Key + "=" + pair.Value : pair.Key));
-            return $"{Context.LoaderKnown}|{Context.MinecraftVersion}|{Context.LegacyForgeVersionFolder}|{IsLegacyForge(Context)}|{loaderScope}";
+            bool defaultLanguage = Context.LoaderVersions.ContainsKey("neoforge") && AllowsDefaultFmlLanguage(Context);
+            return $"{Context.LoaderKnown}|{Context.MinecraftVersion}|{Context.LegacyForgeVersionFolder}|{IsLegacyForge(Context)}|{loaderScope}|{defaultLanguage}";
         }
 
         private static string FabricOverridesFingerprint(TContext context) =>

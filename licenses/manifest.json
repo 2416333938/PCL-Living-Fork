@@ -6,6 +6,14 @@
   "originalLicenseText": "LICENSE",
   "components": [
     {
+      "id": "authlib-injector",
+      "license": "AGPL-3.0-or-later WITH AUTHLIB-INJECTOR exception",
+      "version": "1.2.8 (build 56)",
+      "scope": "Unmodified Java agent for the local offline skin service. Binary https://authlib-injector.yushi.moe/artifact/56/authlib-injector-1.2.8.jar SHA-256 9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10. Corresponding source including build files https://github.com/yushijinhun/authlib-injector/archive/5437f5b465ee3f5be0a1e5e1ae3c50978114f6fb.zip. Additional bundled notices are in META-INF/licenses/ of the JAR.",
+      "source": "https://github.com/yushijinhun/authlib-injector/tree/5437f5b465ee3f5be0a1e5e1ae3c50978114f6fb",
+      "texts": ["licenses/texts/authlib-injector-AGPL-3.0-exception.txt"]
+    },
+    {
       "id": "PCL",
       "license": "LicenseRef-PCL",
       "scope": "inherited source/assets; PCL 2.99 daily-luck reconstruction (see modern/Main/SOURCE_PROVENANCE.md)",
@@ -63,6 +71,24 @@
       "source": "https://github.com/xoofx/markdig/tree/8b4ffd59be3c5d7e80b5c097ec384e7c583ceb0f",
       "texts": [
         "licenses/texts/Markdig-BSD-2-Clause.txt"
+      ]
+    },
+    {
+      "id": "cubiomes",
+      "license": "MIT",
+      "scope": "runtime",
+      "version": "53b86c8bee85806347d3051b2f43d7ca206f7aba + btree215.h (ca9fcb4e2b4f29a88b15a19fe1f00a73bf503ec2)",
+      "source": "https://github.com/Cubitect/cubiomes/tree/53b86c8bee85806347d3051b2f43d7ca206f7aba",
+      "texts": ["licenses/texts/cubiomes-MIT.txt"]
+    },
+    {
+      "id": "Tomlyn",
+      "license": "BSD-2-Clause",
+      "scope": "runtime",
+      "version": "2.11.2",
+      "source": "https://github.com/xoofx/Tomlyn/tree/fcfe30f3887390cefb45a7c29adf8d2d79b137b9",
+      "texts": [
+        "licenses/texts/Tomlyn-BSD-2-Clause.txt"
       ]
     },
     {
@@ -256,6 +282,137 @@
       "source": "https://github.com/DDZmumo/PCL-Living-Fork/tree/main/PCLLF.MMCC.Core",
       "texts": [
         "PCLLF.MMCC.Core/LICENSE"
+      ]
+    },
+    {
+      "id": "PCLLF.Agent.Core",
+      "license": "MPL-2.0",
+      "scope": "original independent embedded C# agent harness core, multi-root workspace guard, and launcher toolchains",
+      "source": "https://github.com/DDZmumo/PCL-Living-Fork/tree/main/PCLLF.Agent.Core",
+      "texts": [
+        "PCLLF.Agent.Core/LICENSE"
+      ]
+    },
+    {
+      "id": "Microsoft Agent Framework",
+      "license": "MIT",
+      "scope": "runtime; embedded agent harness runtime and provider adapters",
+      "version": "1.29.0",
+      "source": "https://github.com/microsoft/agent-framework",
+      "runtimeNames": [
+        "Microsoft.Agents.AI",
+        "Microsoft.Agents.AI.Abstractions",
+        "Microsoft.Agents.AI.Anthropic",
+        "Microsoft.Agents.AI.Harness",
+        "Microsoft.Agents.AI.OpenAI"
+      ],
+      "texts": [
+        "licenses/texts/Microsoft-Agent-Framework-MIT.txt"
+      ]
+    },
+    {
+      "id": "Microsoft.Extensions.AI and .NET Extensions",
+      "license": "MIT",
+      "scope": "runtime; unified IChatClient abstractions and .NET extension libraries",
+      "version": "10.0.10–11.1.0",
+      "source": "https://github.com/dotnet/extensions",
+      "runtimeNames": [
+        "Microsoft.Extensions.AI",
+        "Microsoft.Extensions.AI.Abstractions",
+        "Microsoft.Extensions.AI.Evaluation",
+        "Microsoft.Extensions.AI.OpenAI",
+        "Microsoft.Extensions.Caching.Abstractions",
+        "Microsoft.Extensions.Compliance.Abstractions",
+        "Microsoft.Extensions.Configuration.Abstractions",
+        "Microsoft.Extensions.DependencyInjection.Abstractions",
+        "Microsoft.Extensions.Diagnostics.Abstractions",
+        "Microsoft.Extensions.FileProviders.Abstractions",
+        "Microsoft.Extensions.FileSystemGlobbing",
+        "Microsoft.Extensions.Hosting.Abstractions",
+        "Microsoft.Extensions.Logging.Abstractions",
+        "Microsoft.Extensions.ObjectPool",
+        "Microsoft.Extensions.Options",
+        "Microsoft.Extensions.Primitives",
+        "Microsoft.Extensions.VectorData.Abstractions",
+        "System.Diagnostics.DiagnosticSource",
+        "System.Memory.Data",
+        "System.Numerics.Tensors"
+      ],
+      "texts": [
+        "licenses/texts/Dotnet-runtime-MIT.txt"
+      ]
+    },
+    {
+      "id": "Microsoft.ML.Tokenizers",
+      "license": "MIT",
+      "scope": "runtime; token counting for context window compaction",
+      "version": "2.0.0",
+      "source": "https://github.com/dotnet/machinelearning",
+      "texts": [
+        "licenses/texts/Microsoft.ML.Tokenizers-MIT.txt"
+      ]
+    },
+    {
+      "id": "System.ClientModel",
+      "license": "MIT",
+      "scope": "runtime; HTTP client pipeline for OpenAI SDK",
+      "version": "1.17.0",
+      "source": "https://github.com/Azure/azure-sdk-for-net",
+      "texts": [
+        "licenses/texts/Azure-SDK-for-NET-MIT.txt"
+      ]
+    },
+    {
+      "id": "OpenAI",
+      "license": "MIT",
+      "scope": "runtime; OpenAI and OpenAI-compatible provider client",
+      "version": "2.15.0",
+      "source": "https://github.com/openai/openai-dotnet",
+      "texts": [
+        "licenses/texts/OpenAI-DotNet-MIT.txt"
+      ]
+    },
+    {
+      "id": "Anthropic",
+      "license": "MIT AND Apache-2.0",
+      "scope": "runtime; Anthropic Messages API client (NuGet 12.53.0 declares MIT; upstream repository carries Apache-2.0 LICENSE)",
+      "version": "12.53.0",
+      "source": "https://github.com/anthropics/anthropic-sdk-csharp",
+      "texts": [
+        "licenses/texts/Anthropic-DotNet-Apache-2.0.txt"
+      ]
+    },
+    {
+      "id": "ModelContextProtocol",
+      "license": "Apache-2.0",
+      "scope": "runtime; Model Context Protocol C# SDK",
+      "version": "2.4.1",
+      "source": "https://github.com/modelcontextprotocol/csharp-sdk",
+      "runtimeNames": [
+        "ModelContextProtocol",
+        "ModelContextProtocol.Core"
+      ],
+      "texts": [
+        "licenses/texts/ModelContextProtocol-Apache-2.0.txt"
+      ]
+    },
+    {
+      "id": "Google.Protobuf",
+      "license": "BSD-3-Clause",
+      "scope": "runtime; transitive serialization dependency",
+      "version": "3.30.2",
+      "source": "https://github.com/protocolbuffers/protobuf",
+      "texts": [
+        "licenses/texts/Google-Protobuf-BSD-3-Clause.txt"
+      ]
+    },
+    {
+      "id": "Lobe Icons",
+      "license": "MIT",
+      "scope": "official AI provider SVG vector paths embedded in modern/Main/Glass/GlassAgentBrandIcons.cs (DeepSeek, OpenAI, Claude, Gemini, Qwen, Zhipu/GLM, Kimi, MiniMax, Doubao, Grok, SiliconCloud, OpenRouter, Ollama)",
+      "source": "https://github.com/lobehub/lobe-icons",
+      "texts": [
+        "licenses/texts/lobe-icons-MIT.txt"
       ]
     }
   ],

@@ -30,7 +30,7 @@ public sealed class LegacyAuxiliaryNavigationController
         if (setup)
             host.SetPageId(host.ModpackEnabled() || !Read("UiHiddenSetupLaunch") ? 0 : !Read("UiHiddenSetupUi") ? 2 : !Read("UiHiddenSetupSystem") ? 3 : !Read("UiHiddenSetupLink") ? 1 : 0);
         else
-            host.SetPageId(!Read("UiHiddenOtherHelp") ? 0 : !Read("UiHiddenOtherAbout") ? 1 : 2);
+            host.SetPageId(!Read("UiHiddenOtherHelp") ? 0 : !Read("UiHiddenOtherAbout") ? 1 : !Read("UiHiddenOtherTest") ? 2 : 5);
     }
 
     public void Loaded()
@@ -94,8 +94,10 @@ public sealed class LegacyAuxiliaryNavigationController
                 view.Help().SetChecked(true, false, false);
             else if (!Read("UiHiddenOtherAbout"))
                 view.About().SetChecked(true, false, false);
-            else
+            else if (!Read("UiHiddenOtherTest"))
                 view.Test().SetChecked(true, false, false);
+            else
+                view.Agent?.Invoke().SetChecked(true, false, false);
         }
     }
 
@@ -114,8 +116,8 @@ public sealed class LegacyAuxiliaryNavigationController
             if (!host.LegacyLink() && id == 1)
                 id = 0;
         }
-        else if (id > 2)
-            id = 1;
+        else
+            id = LegacyAuxiliaryNavigationHost.NormalizeOther(id);
         return id;
     }
 
@@ -159,6 +161,8 @@ public sealed class LegacyAuxiliaryNavigationController
                 return host.About.Get();
             case 2:
                 return host.Test.Get();
+            case 4 or 5 or 6:
+                return host.OtherSection?.Invoke(id) ?? host.About.Get();
         }
 
         throw new Exception("未知的更多子页面种类：" + host.FormatNumber(id));

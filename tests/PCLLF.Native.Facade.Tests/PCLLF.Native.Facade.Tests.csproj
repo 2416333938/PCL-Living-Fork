@@ -24,6 +24,10 @@
     <ProjectReference Include="../../classic/PCLLF.WPF.Core/PCLLF.Classic.WPF.Core.csproj" Aliases="classicWpf" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherMainAssembly)'!=''">
+    <Reference Include="PCLLF.Agent.Core" HintPath="$(LauncherMainOutputDirectory)/PCLLF.Agent.Core.dll" />
+    <Reference Include="PCLLF.WorldPreview.Core" HintPath="$(LauncherMainOutputDirectory)/PCLLF.WorldPreview.Core.dll" />
+    <Reference Include="PCLLF.WorldPreview.Wpf" HintPath="$(LauncherMainOutputDirectory)/PCLLF.WorldPreview.Wpf.dll" />
+    <Reference Include="Microsoft.Extensions.AI.Abstractions" HintPath="$(LauncherMainOutputDirectory)/Microsoft.Extensions.AI.Abstractions.dll" />
     <Reference Include="PCLLF.Classic" Aliases="classic" HintPath="$(LauncherMainOutputDirectory)/PCLLF.Classic.dll" />
     <Reference Include="PCLLF.Classic.Presentation" Aliases="classicPresentation" HintPath="$(LauncherMainOutputDirectory)/PCLLF.Classic.Presentation.dll" />
     <Reference Include="PCLLF.Classic.WPF.Core" Aliases="classicWpf" HintPath="$(LauncherMainOutputDirectory)/PCLLF.Classic.WPF.Core.dll" />

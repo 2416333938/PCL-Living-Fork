@@ -912,19 +912,36 @@ namespace PCL
             ModDependencyAutoFill.Plan EmptyPlan() => new() { Root = Folder, Report = Report };
             ModDependencyAutoFill.Plan AutoFill(CancellationToken cancellation)
             {
+                if (Report.PackOrigin is { IsPack: true } origin) {
+                    var missing = ModDependencyAutoFill.Service.PrepareMissingArchives(Folder, Report, cancellation,
+                        file => EnvironmentHistory.Service.FindArchiveObject(origin.VersionFolder, file.ExpectedHash));
+                    if (missing != null) return missing;
+                }
                 if (!NeedsPlan()) return EmptyPlan();
+                var restore = ModDependencyAutoFill.Service.PrepareLaunchRestore(Folder, Report, shown, cancellation);
+                if (restore != null) return restore;
+                var disable = ModDependencyAutoFill.Service.PrepareDisable(Folder, Report, shown, cancellation);
+                if (disable != null) return disable;
                 var plan = ModDependencyAutoFill.BuildPlan(Folder, Report, cancellation);
                 return ModDependencyInspector.CanOfferLaunchRepair(Report, shown, plan) ? plan : EmptyPlan();
             }
             return new global::PCLCS.LegacyLaunchDependencyReport()
             {
                 Source = shown,
+                ReadDetails = shown.LaunchLogDetails,
                 ReadHasErrors = () => shown.HasErrors,
                 ReadNeedsAttention = NeedsAttention,
                 WasAccepted = new Func<global::System.Boolean>(() => global::PCL.LaunchDependencyCheck.WasAccepted(Folder, Report)),
                 Accept = new Action(() => global::PCL.LaunchDependencyCheck.Accept(Folder, Report)),
                 BuildAutoFill = Token => DependencyPlan(AutoFill(Token)),
-                BuildActivation = Token => DependencyPlan(NeedsPlan() ? ModDependencyActivation.Prepare(Folder, Report, Token) : EmptyPlan())
+                BuildActivation = Token => {
+                    var plan = NeedsPlan() ? (ModDependencyAutoFill.Service.PrepareLaunchRestore(Folder, Report, shown, Token)
+                        ?? ModDependencyAutoFill.Service.PrepareDisable(Folder, Report, shown, Token)
+                        ?? ModDependencyActivation.Prepare(Folder, Report, Token)) : EmptyPlan();
+                    if (plan.Enables.Count == 0 && plan.DisableOptions.Count == 0)
+                        plan.Notes.Add("启动选项中的自动补全依赖已关闭，本次仅检查本地是否有可启用的前置。");
+                    return DependencyPlan(plan);
+                }
             };
         }
         private static global::PCLCS.LegacyLaunchDependencyPlan DependencyPlan(global::PCL.ModDependencyAutoFill.Plan Plan)
@@ -932,12 +949,29 @@ namespace PCL
             return new global::PCLCS.LegacyLaunchDependencyPlan()
             {
                 Source = Plan,
+                HasDisableOptions = Plan.DisableOptions.Count > 0,
+                ReadDisableAction = () => Plan.SelectedDisable?.Description,
+                ReadDisableId = () => Plan.SelectedDisable is { } choice ? "disable:" + choice.Disable : null,
+                RepairIds = Plan.Items.Select(item => item.Platform + ":" + item.ProjectId)
+                    .Concat(Plan.DisableOptions.Select(item => "disable:" + item.Disable))
+                    .Concat(Plan.Restores.Select(item => "restore:" + item.FileName))
+                    .Concat(Plan.Enables.Select(item => "enable:" + item.Source)).ToArray(),
+                ReadDetails = () => Plan.Restores.Select(item => "补回原包前置 " + item.FileName + "，来源：" + item.SourceLabel)
+                    .Concat(Plan.Enables.Select(item => "启用本地前置 " + global::System.IO.Path.GetFileName(item.Source)))
+                    .Concat(Plan.Items.Select(item => "补全候选 " + (item.Version?.FileName ?? item.ProjectId) + "，来源：" + item.Platform))
+                    .Concat(Plan.DisableOptions.Select(item => "已模拟检查：" + item.Description))
+                    .Concat(Plan.LaunchLogNotes())
+                    .ToArray(),
                 ReadRoot = new Func<global::System.String>(() => Plan.Root),
                 ReadActionText = new Func<global::System.String>(() => Plan.ActionText),
                 WriteCaption = new Action<global::System.String>(Value => Plan.Caption = Value),
-                ReadItemsCount = new Func<global::System.Int32>(() => Plan.Items.Count),
+                ReadItemsCount = new Func<global::System.Int32>(() => Plan.Items.Count + Plan.Restores.Count),
                 ReadEnablesCount = new Func<global::System.Int32>(() => Plan.Enables.Count),
-                ConfirmAuthorReplacement = () => Plan.AuthorReplacementConfirmed = true,
+                ConfirmAuthorReplacement = () => {
+                    Plan.AuthorReplacementConfirmed = true;
+                    Plan.RestoreConfirmed = Plan.RestoreBaseline;
+                    Plan.DisableConfirmed = Plan.SelectedDisable != null;
+                },
                 Install = new Func<global::System.Threading.CancellationToken, global::System.Int32>(Token => global::PCL.ModDependencyAutoFill.Install(Plan, Token))
             };
         }

@@ -187,6 +187,7 @@ public sealed class LegacyLaunchDeviceResult {
 public sealed class LegacyLaunchDependencyContext { public Func<CancellationToken, LegacyLaunchDependencyReport> Inspect = null!; }
 public sealed class LegacyLaunchDependencyReport {
     public object Source = null!;
+    public Func<IEnumerable<string>>? ReadDetails;
     public Func<bool> ReadHasErrors = null!, WasAccepted = null!;
     public Func<bool>? ReadNeedsAttention;
     public Action Accept = null!;
@@ -196,6 +197,11 @@ public sealed class LegacyLaunchDependencyReport {
 }
 public sealed class LegacyLaunchDependencyPlan {
     public object Source = null!;
+    public Func<IEnumerable<string>>? ReadDetails;
+    public string[] RepairIds = Array.Empty<string>();
+    public Func<string?>? ReadDisableAction;
+    public Func<string?>? ReadDisableId;
+    public bool HasDisableOptions;
     public Func<string> ReadRoot = null!, ReadActionText = null!;
     public Action<string> WriteCaption = null!;
     public Func<int> ReadItemsCount = null!, ReadEnablesCount = null!;

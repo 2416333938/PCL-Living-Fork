@@ -19,6 +19,7 @@
     <Configurations>Debug;Release;Snapshot</Configurations>
     <EnableLegacyLink>false</EnableLegacyLink>
     <DefineConstants Condition="'$(EnableLegacyLink)' == 'true'">$(DefineConstants);LEGACY_LINK</DefineConstants>
+    <DefineConstants>$(DefineConstants);PCLLF_CLASSIC</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
     <ApplicationManifest>../../../modern/Main/app.manifest</ApplicationManifest>
@@ -41,6 +42,7 @@
   <Import Project="../../../modern/Main/CredentialBuild.targets" />
   <ItemGroup>
     <ProjectReference Include="../../../modern/Core/PCLLF.Core.csproj" />
+    <ProjectReference Include="../../../PCLLF.Agent.Core/PCLLF.Agent.Core.csproj" />
     <ProjectReference Include="../../../SchematicKit/SchematicKit.csproj" />
     <ProjectReference Include="../../PCLLF.WPF.Core/PCLLF.Classic.WPF.Core.csproj" />
     <ProjectReference Include="../Presentation/PCLLF.Classic.Presentation.csproj" />
@@ -453,6 +455,9 @@
     <Compile Include="ClassicFarewell.cs" />
     <Compile Include="../../../modern/Main/Application/LauncherSchematicApplication.cs" Link="Application/LauncherSchematicApplication.cs" />
     <Compile Include="ClassicTools.cs" />
+    <Compile Include="ClassicAgent.cs" />
+    <Compile Include="ClassicWorldPreview.cs" />
+    <Compile Include="../../../modern/Main/Application/Agent/LauncherAgent*Bridge.cs" Link="Application/Agent/%(Filename)%(Extension)" />
     <Compile Include="../../../modern/Main/Application/LauncherHomepage*.cs" Link="Application/%(Filename)%(Extension)" />
     <Compile Include="../../../modern/Main/Application/TerracottaLobbyController.cs" Link="Application/TerracottaLobbyController.cs" />
     <Compile Include="../../../modern/Main/Modules/Resource/ResourceNotes.cs" Link="Modules/Resource/ResourceNotes.cs" />

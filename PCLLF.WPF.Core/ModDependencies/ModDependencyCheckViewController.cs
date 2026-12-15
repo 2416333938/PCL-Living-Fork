@@ -45,15 +45,17 @@ public static class ModDependencyCheckViewController<TContext, TMod, TDependency
         int files = report.Mods.Where(item => item.Enabled && !item.IsNested).Select(item => item.RootPath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         plan ??= new TPlan { Report = report };
         HashSet<string> covered = new(plan.Enables.SelectMany(item => item.ResolvedIssues), StringComparer.Ordinal);
+        covered.UnionWith(plan.Restores.SelectMany(item => item.ResolvedIssues));
         List<string> actions = new();
+        if (plan.DisableOptions.Count > 0) actions.Add(plan.DisableOptions.Count == 1 ? "可以禁用后启动" : "请选择保留的模组");
+        if (plan.Restores.Count > 0) actions.Add(plan.Restores.Count + " 个原包前置待补回");
         if (plan.Enables.Count > 0) actions.Add(plan.Enables.Count + " 个前置已安装但禁用");
         if (plan.Items.Count > 0) actions.Add(plan.Items.Count + " 个必需前置待补全");
         if (!report.PackLaunchProjected && report.PackOrigin?.NeedsAttention == true) actions.Add("整合包作者文件需要核对");
         if (report.PackOrigin?.IsPack == true && report.MetadataIncomplete) actions.Add("部分模组声明尚未确认");
         List<string> platformNotes = report.PlatformReviewNotes((_, dependency) =>
             dependency.MatchedPaths.Any(path => plan.Enables.Any(item => SameFilePath(item.Source, path))) ||
-            plan.Items.Any(item => item.Platform == dependency.Platform && item.ProjectId == dependency.ProjectId &&
-                (string.IsNullOrEmpty(dependency.VersionId) || (string?)item.Raw?["id"] == dependency.VersionId)));
+            plan.Items.Any(item => item.Covers(dependency.Platform, dependency.ProjectId, dependency.VersionId)));
         if (platformNotes.Count > 0) actions.Add(platformNotes.Count + " 项平台声明需要核对");
         if (actions.Count == 0) {
             var findings = report.Issues.Where(item => report.PackLaunchProjected || item.IsError).ToArray();
@@ -64,23 +66,56 @@ public static class ModDependencyCheckViewController<TContext, TMod, TDependency
         }
         // Lead: one headline for the whole check and each finding as a chip. Problems that can be fixed automatically
         // (enable or download a prerequisite) read as caution; anything that needs the user's own fix reads as danger.
-        bool fixable = plan.Items.Count > 0 || plan.Enables.Count > 0;
+        bool fixable = plan.Items.Count > 0 || plan.Enables.Count > 0 || plan.Restores.Count > 0 || plan.DisableOptions.Count > 0;
         ModDependencyTone tone = fixable ? ModDependencyTone.Caution : ModDependencyTone.Danger;
         Border summary = ModDependencyVisuals.Lead("!", tone, "已检查 " + files + " 个启用文件",
             actions.Select(action => ModDependencyVisuals.Chip(action, tone)),
+            plan.DisableOptions.Count > 0 ? "只列出模拟检查后未发现新增依赖问题的方案，确认后将再次检查。" :
             fixable ? "可补全、可启用的前置能由启动器处理，其余问题需要手动调整。" : null);
         view.Children.Add(summary);
         ScrollViewer scroll = host.CreateScroll(groups);
         scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         Grid.SetRow(scroll, 1); view.Children.Add(scroll);
-        if (!report.PackLaunchProjected && plan.Items.Count == 0 && plan.Enables.Count == 0 && report.OnlineAttempted && report.HasErrors) {
-            string reason = plan.Notes.LastOrDefault() ?? report.OnlineNotes.LastOrDefault() ?? "尚未匹配到可用的前置下载信息，请检查下载源连接后重试。";
+        if (plan.DisableOptions.Count > 0) {
+            var choices = new StackPanel { Margin = new Thickness(14, 40, 14, 12) };
+            TCard card = host.CreateCard(plan.DisableOptions.Count > 1 ? "选择保留的模组" : "可禁用的模组", new Thickness(3, 3, 7, 10));
+            var info = new TextBlock { Text = plan.DisableReason + " 禁用后保留原文件，可在模组管理中重新启用。",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+            info.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
+            choices.Children.Add(info);
+            for (int i = 0; i < plan.DisableOptions.Count; i++) {
+                int index = i;
+                var label = new TextBlock { Text = plan.DisableOptions[index].Description, TextWrapping = TextWrapping.Wrap };
+                label.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
+                if (plan.DisableOptions.Count == 1) { choices.Children.Add(label); break; }
+                var radio = new RadioButton { Content = label, IsChecked = plan.SelectedDisableIndex == index,
+                    Margin = new Thickness(0, 3, 0, 3), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                radio.SetResourceReference(FrameworkElement.StyleProperty, "GlassPresentationRadioBox");
+                radio.Checked += (_, _) => plan.Choose(index);
+                choices.Children.Add(radio);
+            }
+            host.AddCardChild(card, choices);
+            groups.Children.Add(card);
+        }
+        if (!report.PackLaunchProjected && plan.Items.Count == 0 && plan.Enables.Count == 0 && plan.DisableOptions.Count == 0 &&
+            (report.OnlineAttempted && report.HasErrors || platformNotes.Count > 0)) {
+            string reason = plan.Notes.LastOrDefault() ?? report.OnlineNotes.LastOrDefault() ??
+                (platformNotes.Count > 0 ? "平台声明与本地文件未能完全对应，未找到可安全执行的补全方案。请查看下方的项目和版本要求。"
+                    : "尚未匹配到可用的前置下载信息，请检查下载源连接后重试。");
             groups.Children.Add(host.CreateWarningHint("暂不能自动补全：" + reason, new Thickness(3, 3, 7, 10)));
+        }
+        if (plan.Restores.Count > 0) {
+            var entries = plan.Restores.Select(item => Tuple.Create<string?, string?, TMod?>(item.Name,
+                "原包文件：" + item.FileName + "\r\n来源：" + item.SourceLabel + "（已校验原包哈希）\r\n需要它：" +
+                Referrers(item.RequiredBy), null)).ToList();
+            AddGroup(groups, "可补回的原包前置（" + entries.Count + "）", entries, false, host);
         }
         if (plan.Enables.Count > 0) {
             List<Tuple<string?, string?, TMod?>> entries = plan.Enables.Select(item => Tuple.Create<string?, string?, TMod?>(item.Name + "（已安装，当前禁用）",
-                "这些模组需要它：" + Referrers(item.RequiredBy) + "\r\n点击「启用并启动」即可恢复使用。", item.Owner)).ToList();
+                "这些模组需要它：" + Referrers(item.RequiredBy) + (plan.RestoreBaseline
+                    ? "\r\n已核对原包文件，点击「启用并启动」恢复原来的启用状态。"
+                    : "\r\n点击「启用并启动」即可恢复使用。"), item.Owner)).ToList();
             AddGroup(groups, "可启用的必需前置（" + entries.Count + " 个文件）", entries, false, host);
         }
         if (!report.PackLaunchProjected && report.PackOrigin?.IsPack == true) {
@@ -131,7 +166,8 @@ public static class ModDependencyCheckViewController<TContext, TMod, TDependency
         }
         TCard? details = null;
         if (platformNotes.Count > 0) AddGroup(groups, "平台声明与本地状态（" + platformNotes.Count + "）",
-            platformNotes.Select(note => Tuple.Create<string?, string?, TMod?>("平台声明待核对", note, null)).ToList(), true, host, true);
+            platformNotes.Select(note => Tuple.Create<string?, string?, TMod?>(
+                note.StartsWith("已禁用文件：", StringComparison.Ordinal) ? "本地前置已禁用" : "平台声明待核对", note, null)).ToList(), true, host, true);
         List<string> notes = report.Notices.ToList();
         if (!report.PackLaunchProjected) notes.AddRange(plan.Notes ?? new List<string>());
         notes = notes.Distinct().ToList();

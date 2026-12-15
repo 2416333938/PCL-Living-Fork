@@ -46,7 +46,7 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
 
     internal GlassLocalResourceRow(InstanceResourceKind kind, GlassPageResources resources,
         ResourcePageRowActions<InstanceResourceEntry, InstanceResourceOnlineInfo> actions, Action queueArtwork,
-        Action<InstanceResourceEntry>? preview = null)
+        Action<InstanceResourceEntry>? preview = null, Func<bool>? canEnterPreview = null)
     {
         _kind = kind;
         _actions = actions;
@@ -97,7 +97,12 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
         _select = new Button { Content = body, Style = resources.Style("GlassPresentationBandRow"),
             MinHeight = GlassPageLayout.CompactResourceRowHeight, Padding = GlassPageLayout.CompactResourceRowPadding,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        _select.Click += (_, _) => _actions.Click(this);
+        _select.Click += (_, _) => {
+            if (_kind==InstanceResourceKind.Saves && Entry.IsDirectory && _preview!=null &&
+                Keyboard.Modifiers==ModifierKeys.None && canEnterPreview?.Invoke()==true)
+                _preview(Entry);
+            else _actions.Click(this);
+        };
         _select.MouseDoubleClick += (_, e) => {
             if (!Entry.IsDirectory || _kind != InstanceResourceKind.Schematics) return;
             e.Handled = true;
@@ -169,7 +174,7 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
         _select.ToolTip = entry.Name + "\n" + entry.Description + (string.IsNullOrWhiteSpace(online?.Status) ? "" : "\n" + online.Status);
         RefreshFavorite();
         if (_update is not null) _update.Visibility = online?.HasUpdate == true ? Visibility.Visible : Visibility.Collapsed;
-        if (_previewButton is not null) _previewButton.Visibility = entry.IsDirectory ? Visibility.Collapsed : Visibility.Visible;
+        if (_previewButton is not null) _previewButton.Visibility = PreviewVisibility(entry);
     }
 
     internal async void LoadArtwork()
@@ -185,6 +190,9 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
         if (_favorite is not null) GlassLocalModRow.SetFavoriteState(_favorite, _online?.Project);
     }
 
+    private Visibility PreviewVisibility(InstanceResourceEntry entry) =>
+        entry.IsDirectory == (_kind == InstanceResourceKind.Saves) ? Visibility.Visible : Visibility.Collapsed;
+
     private void ShowActions()
     {
         if (Entry is null) return;
@@ -193,8 +201,10 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
         {
             if (_actions.CanPlay()) Add("启动此版本并进入存档", LocalResourceUi.PlayLogo, _actions.Play);
             if (_preview is not null) {
-                _previewButton = Add("3D 预览", LocalResourceUi.PlayLogo, _preview);
-                _previewButton.Visibility = Entry.IsDirectory ? Visibility.Collapsed : Visibility.Visible;
+                _previewButton = _kind == InstanceResourceKind.Saves
+                    ? Add("预览地图", ResourceBrowserCatalog.Find(FormMain.PageSubType.DownloadMap)!.Icon, _preview)
+                    : Add("3D 预览", LocalResourceUi.PlayLogo, _preview);
+                _previewButton.Visibility = PreviewVisibility(Entry);
             }
             _update = Add("更新资源", ModBase.Logo.IconButtonArrowUp, _actions.Update);
             _update.Visibility = _online?.HasUpdate == true ? Visibility.Visible : Visibility.Collapsed;

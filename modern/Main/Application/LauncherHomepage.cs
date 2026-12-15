@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
+using System.Xml.Linq;
 using MeloongCore;
 using MeloongCore.Extensions;
 
@@ -17,6 +18,9 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
     private readonly object _refreshLock = new();
     private ModLoader.LoaderTask<(string Address, bool ApplyImmediately, bool Force, int SettingsRevision), int>? _online;
     private ulong? _loadedHash;
+    // Immutable reference for worker-side equality checks; the UI still checks the hash on commit.
+    private string? _displayedMarkup;
+    internal bool HasLargePage => _displayedMarkup is { Length: >= 16000 };
     private string? _selectedAddress;
     private int _refreshRevision;
     private int _settingsRevision;
@@ -69,12 +73,14 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
         Volatile.Write(ref _selectedAddress, url);
         if (!string.IsNullOrWhiteSpace(url))
         {
+            XElement? prepared = null;
             _online ??= new("下载主页", Download) { ReloadTimeout = 10 * 60 * 1000, InterruptOnCancel = false };
             if (string.Equals(url, Settings.Get<string>(CacheUrl), StringComparison.Ordinal) && File.Exists(CachePath))
             {
                 try {
                     content = LauncherContentDownload.ReadFile(CachePath, LauncherContentDownload.MarkupBytes);
-                    LauncherMarkup.PrepareFragment(content);
+                    if (force || !string.Equals(content, Volatile.Read(ref _displayedMarkup), StringComparison.Ordinal))
+                        prepared = LauncherMarkup.PrepareFragment(content);
                     Logger.Info("主页自定义数据来源：联网缓存文件");
                 } catch (Exception error) {
                     content = null;
@@ -83,7 +89,7 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
             }
             bool needsContent = content is null;
             if (needsContent) ModMain.Hint("正在加载主页……");
-            Show(revision, content);
+            Show(revision, content, prepared);
             _online.Start((url, needsContent || force, needsContent || force, settingsRevision), IsForceRestart: force);
             return;
         }
@@ -91,9 +97,9 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
         Show(revision, content);
     }
 
-    private void Show(int revision, string? content) => ModBase.RunInUi(() =>
+    private void Show(int revision, string? content, XElement? prepared = null) => ModBase.RunInUi(() =>
     {
-        if (revision == Volatile.Read(ref _refreshRevision)) LoadContent(content);
+        if (revision == Volatile.Read(ref _refreshRevision)) ApplyContent(content, prepared);
     });
 
     private void Download(ModLoader.LoaderTask<(string Address, bool ApplyImmediately, bool Force, int SettingsRevision), int> task)
@@ -135,7 +141,7 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
                 if (_loadedHash != hash) {
                     UIElement view = LauncherMarkup.LoadFragment(prepared);
                     if (!IsCurrent()) return false;
-                    if (applyImmediately) Display(view, hash);
+                    if (applyImmediately) Display(view, hash, content);
                 }
                 return true;
             })) return;
@@ -180,6 +186,7 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
             _online?.Cancel();
             if (!forceRefresh) return;
             _loadedHash = null;
+            Volatile.Write(ref _displayedMarkup, null);
             Interlocked.Exchange(ref _forceRefresh, 1);
         }
     }
@@ -196,7 +203,9 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
         else ModMain.FrmMain.PageChange(FormMain.PageType.Launch);
     }
 
-    internal void LoadContent(string? content)
+    internal void LoadContent(string? content) => ApplyContent(content, null);
+
+    private void ApplyContent(string? content, XElement? prepared)
     {
         if (_disposed) return;
         try
@@ -207,7 +216,7 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
 
             var timer = Stopwatch.StartNew();
             Logger.Info($"实例化：加载主页 UI 开始，内容长度：{content.Length}");
-            Display(LauncherMarkup.ParseFragment(content), hash);
+            Display(prepared == null ? LauncherMarkup.ParseFragment(content) : LauncherMarkup.LoadFragment(prepared), hash, content);
             Logger.Info($"实例化：加载主页 UI 完成，耗时 {timer.ElapsedMilliseconds}ms");
             if (timer.ElapsedMilliseconds > 3000)
                 ModMain.Hint($"主页加载过于缓慢（花费了 {timer.Elapsed.TotalSeconds:F1} 秒），请向主页作者反馈此问题，或暂时停止使用该主页");
@@ -218,11 +227,12 @@ internal sealed partial class LauncherHomepage(Panel outlet, Action scrollToTop)
         }
     }
 
-    private void Display(UIElement? view, ulong hash)
+    private void Display(UIElement? view, ulong hash, string? content = null)
     {
         outlet.Children.Clear();
         if (view is not null) outlet.Children.Add(view);
         _loadedHash = hash;
+        Volatile.Write(ref _displayedMarkup, content);
     }
 
     internal bool HandleDispatcherException(Exception error)

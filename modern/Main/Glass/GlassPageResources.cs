@@ -257,6 +257,8 @@ internal sealed class GlassPageResources {
 
     internal void ApplyPalette()
     {
+        // Classic pages receive the live classic palette from their own theme service.
+        if (!SystemParameters.HighContrast && root.Resources.Contains(typeof(ClassicPageStyle))) return;
         // Cached pages open before they are reattached. Looking up inherited brushes then would
         // repaint the entire tree with detached defaults and undo that work immediately on Loaded.
         if (_wasLoaded && !root.IsLoaded && root.Parent is null) return;

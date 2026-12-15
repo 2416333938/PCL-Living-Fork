@@ -84,7 +84,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         return page is FormMain.PageType.Launch or FormMain.PageType.TaskManager or FormMain.PageType.Link or FormMain.PageType.ResourceDetail or FormMain.PageType.InstanceSelect ||
             IsBrowserRoute(page, subPage) || IsLocalResourceRoute(page, subPage) || IsJavaRoute(page, subPage, target.Additional) || IsWorkspaceRoute(page, subPage) ||
             page == FormMain.PageType.HelpDetail && target.Additional is object[] { Length: > 0 } args && args[0] is ModMain.HelpEntry ||
-            page == FormMain.PageType.Other && subPage is FormMain.PageSubType.OtherHelp or FormMain.PageSubType.OtherAbout or FormMain.PageSubType.OtherSchematics or FormMain.PageSubType.OtherLogs ||
+            page == FormMain.PageType.Other && subPage is FormMain.PageSubType.OtherHelp or FormMain.PageSubType.OtherAbout or FormMain.PageSubType.OtherSchematics or FormMain.PageSubType.OtherWorldExplorer or FormMain.PageSubType.OtherLogs or FormMain.PageSubType.OtherAgent ||
             page == FormMain.PageType.Setup && subPage is FormMain.PageSubType.SetupUpdate or FormMain.PageSubType.SetupUI;
     }
     internal void RequestPageRefresh() => QueuePageRefresh();
@@ -105,6 +105,11 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     internal void RefreshHomepage() => HomePage.Loader.ForceRefresh();
     internal void ClearLaunchLog() => HomePage.ClearLaunchLog();
     internal void AppendLaunchLog(string text) => HomePage.AppendLaunchLog(text);
+    internal void OpenAgentCrashDiagnosis(string crashReportText) {
+        if (!LauncherAgentConfigStore.Current.Enabled) return;
+        _owner.PageChange(FormMain.PageType.Launch);
+        HomePage.OpenCrashDiagnosis(crashReportText);
+    }
     internal void RefreshRecentWorlds() => _runtime?.RequestRecentWorldRefresh();
     internal bool HandleHomepageException(Exception error) =>
         _directPage?.Page == FormMain.PageType.Launch && _homePage?.Loader.HandleDispatcherException(error) == true;
@@ -443,9 +448,11 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 if (_directPage?.Page == FormMain.PageType.InstanceSelect) _instanceSelection?.RefreshPalette();
                 _activeLocalResources?.PaletteChanged();
                 _schematicManager?.RefreshPalette();
+                _worldExplorer?.PaletteChanged();
                 _about?.RefreshPalette();
                 _help?.RefreshPalette();
                 _helpDetail?.RefreshPalette();
+                _agentSettings?.RefreshPalette();
                 _activeJava?.ApplyPalette();
                 RefreshWorkspacePalette();
                 if (_directPage?.Page == FormMain.PageType.Launch) _homePage?.RefreshAppearance();
@@ -586,6 +593,8 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         _activeWorkspacePage = null;
         if (_directPage is (FormMain.PageType.Other, FormMain.PageSubType.OtherHelp)) _help?.Leave();
         if (_directPage is (FormMain.PageType.Other, FormMain.PageSubType.OtherSchematics)) _schematicManager?.Leave();
+        _worldExplorer?.Dispose();
+        _worldExplorer = null;
         _helpDetail = null;
         _helpDetailRoute = null;
         LeaveJava();
@@ -608,7 +617,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     }
 
     private ScrollViewer? ActiveBackToTopScroll => _activeJava?.Scroll ?? ActiveWorkspaceScroll ?? (_directPage switch {
-        (FormMain.PageType.Launch, _) => _homePage?.Scroll,
+        (FormMain.PageType.Launch, _) => _homePage?.ActiveScroll,
         (FormMain.PageType.TaskManager, _) => _taskManager?.Scroll,
         (FormMain.PageType.Link, _) => _terracottaPage?.Scroll,
         (FormMain.PageType.Setup, FormMain.PageSubType.SetupUpdate) => _updatePage?.Scroll,
@@ -621,6 +630,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         (FormMain.PageType.Other, FormMain.PageSubType.OtherAbout) => _about?.Scroll,
         (FormMain.PageType.Other, FormMain.PageSubType.OtherSchematics) => _schematicManager?.Scroll,
         (FormMain.PageType.Other, FormMain.PageSubType.OtherLogs) => _logs?.Scroll,
+        (FormMain.PageType.Other, FormMain.PageSubType.OtherAgent) => _agentSettings?.Scroll,
         (FormMain.PageType.HelpDetail, _) => _helpDetail?.Scroll,
         _ => null
     });
@@ -1180,11 +1190,10 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     }
     private void RefreshRegions() {
         if (View.ActualWidth <= 0 || View.ActualHeight <= 0) return;
-        // Sample the WPF transforms once for both hosts. Keep the composition HWND at
-        // the same left edge across rest and motion. Only the painted clips expand.
+        // Both HWNDs reserve the motion envelope only during the spring. At rest the
+        // blur HWND must also clear the empty strip so clicks can reach other apps.
         var surfaces = View.GetSurfaceRegions();
-        bool reserveRail = View.LeftExpansionAllowance > 0 && !View.IsClosing && !View.IsSplashing;
-        _backdrop?.SetRegions(View.GetDesktopBackdropRegions(View.RenderSize, surfaces), reserveLeftInset: reserveRail);
+        _backdrop?.SetRegions(View.GetDesktopBackdropRegions(View.RenderSize, surfaces), reserveLeftInset: View.ReserveRailInset);
         if (View.IsClosing) return;
         var hitRegions = new List<GlassWindowRegion>(surfaces.Count + _resizeParts.Length);
         foreach (var surface in View.GetWindowHitRegions(surfaces))
@@ -1227,7 +1236,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             if (grip.Width != box.Width) grip.Width = box.Width;
             if (grip.Height != box.Height) grip.Height = box.Height;
             // The three left grips are already covered by the animation envelope.
-            if (index is >= 1 and <= 3 && View.IsRailAnimating && View.LeftExpansionAllowance > 0) continue;
+            if (index is >= 1 and <= 3 && View.ReserveRailInset) continue;
             if (box.Width > 0 && box.Height > 0) hitRegions.Add(new GlassWindowRegion(box, 0));
         }
     }
@@ -1570,6 +1579,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         foreach (GlassLocalResourcesPage page in _localResources.Values) page.Dispose();
         _help?.Dispose();
         _schematicManager?.Dispose();
+        _worldExplorer?.Dispose();
         _javaCatalogue?.Dispose();
         _instanceJava?.Leave();
         CloseMultiplayer();

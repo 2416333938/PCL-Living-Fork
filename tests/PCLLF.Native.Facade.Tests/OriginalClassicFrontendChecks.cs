@@ -51,9 +51,210 @@ internal static class OriginalClassicFrontendChecks
         CheckContentShellRouting();
         CheckRecentWorldSelection(environment.Root);
         CheckHomepageTheme();
+        CheckClassicAgent(environment);
         environment.AssertNoForbiddenIo();
     }
 
+
+    private static void CheckClassicAgent(FixtureEnvironment environment)
+    {
+        var app = Application.Current;
+        var previous = app.Resources;
+        var config = Native.Field(typeof(PCL.LauncherAgentConfigStore), "_cached");
+        var prior = config.GetValue(null);
+        var shell = Native.Field(typeof(PCL.LauncherShellSession), "_usesClassic");
+        var priorShell = shell.GetValue(null);
+        var motion = PCLLF.Wpf.Motion.MotionPreferences.Suppressed;
+        Window? window = null;
+        try {
+            PCLLF.Wpf.Motion.MotionPreferences.Suppressed = true;
+            app.Resources = new classic::PCL.ClassicApplicationResources();
+            shell.SetValue(null, true);
+            var cpuSetting = classic::PCL.Settings.Entries["UiPreviewForceCpu"].ValueCache;
+            bool cached = cpuSetting.TryGetValue("", out object? oldCpu);
+            try {
+                cpuSetting[""] = true;
+                using var forced = new PCL.GlassVoxelStage();
+                cpuSetting[""] = false;
+                using var automatic = new PCL.GlassVoxelStage();
+                Native.Check(forced.ForceCpu && !automatic.ForceCpu, "Classic previews used stale renderer settings.");
+            } finally {
+                if (cached) cpuSetting[""] = oldCpu!; else cpuSetting.TryRemove("", out _);
+            }
+            var disabled = new PCL.LauncherAgentConfig { Enabled = false };
+            config.SetValue(null, disabled);
+            PCL.LauncherEntryPoint.ConfigureClassic();
+            var more = new classic::PCL.PageOtherLeft();
+            var menu = more.PanItem;
+            Native.Check(menu.Children.OfType<TextBlock>().Select(t => t.Text).SequenceEqual(["工具", "帮助与信息"]),
+                "Classic More sections missing.");
+            foreach (var (id, title) in new[] { (0, "帮助"), (1, "关于与鸣谢"), (2, "工具百宝箱"), (4, "日志"), (5, "LivingAgent"), (6, "种子探索器") })
+            {
+                var item = more.NavigationItem((classic::PCL.FormMain.PageSubType)id);
+                Native.Check(item.Title == title && item.Type == classic::PCL.MyListItem.CheckType.RadioBox &&
+                    classicPresentation::PCLCS.LegacyAuxiliaryNavigationHost.NormalizeOther(id) == id, "Classic sidebar misrouted " + title);
+            }
+            var history = new PCL.LauncherAgentChatHistoryStore(Path.Combine(environment.Root, "classic-agent"));
+            history.SaveThread(new PCL.AgentChatThreadRecord { Title = "跨界面测试", Messages = [new() { Text = "测试历史" }] });
+            using var session = new PCL.ClassicAgentSession(history);
+            var original = new classic::PCL.MyScrollViewer { Content = new TextBlock { Text = "经典主页" } };
+            var home = (PCL.GlassHomePage)session.CreateHome(original);
+            var picture = new DrawingGroup();
+            using (var dc = picture.Open()) {
+                dc.DrawRectangle(Brushes.LightSkyBlue, null, new Rect(0, 0, 670, 460));
+                for (int x = -400; x < 700; x += 90)
+                    dc.DrawLine(new Pen(Brushes.Indigo, 42), new Point(x, 0), new Point(x + 380, 460));
+            }
+            var image = new DrawingImage(picture);
+            image.Freeze();
+            var wallpaper = new Grid { Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
+            var panel = new Border { Child = home };
+            var root = new Grid { Children = { wallpaper, panel } };
+            classicPresentation::PCLLF.Presentation.Controls.ClassicFrost.SetBackdrop(root, wallpaper);
+            window = new Window { Content = root, Width = 670, Height = 460, Left = -26000, Top = -26000,
+                WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false };
+            void Capture(string name)
+            {
+                if (Environment.GetEnvironmentVariable("PCLLF_CHAT_TEST_RENDER") is not { Length: > 0 } output) return;
+                Directory.CreateDirectory(output);
+                window.UpdateLayout();
+                var view = (FrameworkElement)window.Content;
+                var bitmap = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(view);
+                VisualAssetChecks.Save(bitmap, Path.Combine(output, $"classic-{name}.png"));
+            }
+            window.Show();
+            VisualAssetChecks.Drain();
+            var bar = (Grid)Native.Get(home, "_topBar")!;
+            Native.Check(bar.Visibility == Visibility.Collapsed && original.IsVisible, "Disabled Agent hid classic homepage.");
+            var settings = (PCL.GlassAgentSettingsPage)session.SettingsView;
+            var settingsPage = new classic::PCL.MyPageRight { Child = settings, AnimationSections = (Grid)settings.Content };
+            panel.Child = settingsPage;
+            session.OpenSettings();
+            VisualAssetChecks.Drain();
+            Native.Check(session.SettingsView is PCL.GlassAgentSettingsPage { IsVisible: true, ActualWidth: > 400 },
+                "Failed to display Agent settings in classic detail page.");
+            Native.Check(ReferenceEquals(GlassMaterial.GetWallpaperSource(session.SettingsView), image) &&
+                ReferenceEquals(GlassMaterial.GetWallpaperHost(session.SettingsView), wallpaper), "Settings lost the classic wallpaper.");
+            var light = new Dictionary<string, object>();
+            void Palette(bool dark)
+            {
+                var roles = new Dictionary<string, string> {
+                    ["1"] = "#DCE2EB", ["3"] = "#91AAFF", ["7"] = "#2B3851", ["Gray5"] = "#586275", ["Gray6"] = "#3C4656",
+                    ["OnAccent"] = "#141B2B", ["TextSecondary"] = "#B4BECD", ["Card"] = "#F5252932", ["Popup"] = "#2B303B",
+                    ["HalfWhite"] = "#55252932", ["White"] = "#252932", ["SuccessText"] = "#8ED8AF", ["DangerText"] = "#FFB3BA"
+                };
+                foreach (var (role, value) in roles) {
+                    string key = "ColorBrush" + role;
+                    if (dark) {
+                        light[key] = app.Resources[key];
+                        app.Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
+                    } else app.Resources[key] = light[key];
+                }
+                classic::PCL.ModTheme.NotifyThemeChanged();
+                VisualAssetChecks.Drain();
+            }
+            Capture("settings");
+            Palette(true);
+            settings.RefreshPalette();
+            if (!SystemParameters.HighContrast) Native.Check(
+                settings.FindResource("GlassPresentationText") is SolidColorBrush { Color.R: 220 } &&
+                settings.FindResource("GlassPresentationAccent") is SolidColorBrush { Color.R: 145 } &&
+                settings.FindResource("GlassPresentationFieldFocused") is SolidColorBrush { Color.R: 37 },
+                "Classic controls lost the dark palette on re-entry.");
+            Capture("settings-dark");
+            CheckClassicMotion(settingsPage, 4);
+            var logs = new classic::PCL.ClassicLogsPage(window);
+            panel.Child = logs;
+            var before = logs.GetAllAnimControls((FrameworkElement)logs.Child).ToArray();
+            logs.Present(new(GameRunOutcome.Normal, "测试实例", "1.21.1", DateTime.Today, DateTime.Today.AddMinutes(9), 0,
+                "游戏已正常退出。", []), new([], "本次运行日志与 4 份历史日志"));
+            VisualAssetChecks.Drain();
+            Native.Check(before.Length == 2 && before.SequenceEqual(logs.GetAllAnimControls((FrameworkElement)logs.Child)),
+                "Late log results replaced animated classic cards.");
+            Capture("logs-dark");
+            Palette(false);
+            Capture("logs");
+            CheckClassicMotion(logs, 2);
+            var bridges = PCL.LauncherAgentRuntimeHost.CreateBridges();
+            Native.Check(bridges.Settings?.ActiveShell == PCLLF.Agent.Core.Bridges.LauncherShellKind.Classic &&
+                bridges.Workspace.GetType().Assembly == typeof(classic::PCL.FormMain).Assembly &&
+                bridges.Accounts?.GetType().Assembly == typeof(classic::PCL.FormMain).Assembly, "Classic Agent targeted the wrong shell.");
+            panel.Child = home;
+            config.SetValue(null, disabled with { Enabled = true });
+            home.RefreshAgentAvailability();
+            home.SetActiveMode(true);
+            var chat = (PCL.GlassAgentChatView)Native.Get(home, "_agentChatView")!;
+            VisualAssetChecks.Pump(() => chat.IsHistoryReady && chat.IsVisible, "Classic LivingAgent chat");
+            Native.Check(bar.IsVisible && !original.IsVisible &&
+                ((List<PCL.AgentChatThreadRecord>)Native.Get(chat, "_threads")!).Any(t => t.Title == "跨界面测试"),
+                "Classic chat did not restore shared history.");
+            var composer = (GlassSurface)Native.Get(chat, "_composerShell")!;
+            Native.Check(ReferenceEquals(composer.WallpaperSource, image) && ReferenceEquals(composer.WallpaperHost, wallpaper)
+                && composer.BlurRadius > 0 && GlassMaterial.GetOpacityMultiplier(composer) < 1, "Classic chat lost the frost layer.");
+            Capture("chat");
+            var dialog = new classic::PCL.MyMsgText(new classic::PCL.ModMain.MyMsgBoxConverter {
+                Title = "Minecraft 出现错误", Text = "测试报告", Button1 = "确定"
+            });
+            Native.Check(dialog.PanBtn.Children.OfType<classic::PCL.MyButton>().Any(btn => btn.Text == "Agent 审查"),
+                "Missing classic Agent crash action.");
+            session.OpenCrashDiagnosis("测试报告");
+            Native.Check(((TextBox)Native.Get(chat, "_inputBox")!).Text.Contains("测试报告"), "Missing diagnostic prompt.");
+            config.SetValue(null, disabled);
+            home.RefreshAgentAvailability();
+            VisualAssetChecks.Drain();
+            Native.Check(!bar.IsVisible && original.IsVisible && !chat.IsVisible, "Disabling Agent failed to restore original homepage.");
+            var off = new classic::PCL.MyMsgText(new classic::PCL.ModMain.MyMsgBoxConverter {
+                Title = "Minecraft 出现错误", Text = "测试报告", Button1 = "确定"
+            });
+            Native.Check(!off.PanBtn.Children.OfType<classic::PCL.MyButton>().Any(btn => btn.Text == "Agent 审查"),
+                "Disabled Agent still available from classic crash dialog.");
+        } finally {
+            window?.Close();
+            PCLLF.Wpf.Motion.MotionPreferences.Suppressed = motion;
+            config.SetValue(null, prior);
+            shell.SetValue(null, priorShell);
+            app.Resources = previous;
+        }
+    }
+
+    internal static void CheckClassicMotion(classic::PCL.MyPageRight page, int sections)
+    {
+        var groups = ClassicAnimation.AniGroups;
+        var last = Native.Field(typeof(ClassicAnimation), "AniLastTick");
+        object? tick = last.GetValue(null);
+        var speed = classic::PCL.Settings.Entries["SystemDebugAnim"].ValueCache;
+        bool cached = speed.TryGetValue("", out var original);
+        var body = (FrameworkElement)page.Child;
+        var targets = page.GetAllAnimControls(body).ToArray();
+        Native.Check(!ClassicAnimation.AniRunning && targets.Length == sections && targets.All(t => t is not TextBlock),
+            "Classic page should transition as complete sections.");
+        try {
+            ClassicAnimation.AniGroups = new();
+            speed[""] = 9;
+            void Finish()
+            {
+                for (int i = 0; i < 36 && ClassicAnimation.AniIsRun("PageRight PageChange " + page.PageUuid); i++) {
+                    last.SetValue(null, classic::PCL.ModBase.GetTimeMs());
+                    ClassicAnimation.AniTimer(40);
+                }
+            }
+            for (int cycle = 0; cycle < 2; cycle++) {
+                page.PageState = classic::PCL.MyPageRight.PageStates.ContentEnter;
+                page.TriggerEnterAnimation(body);
+                Native.Check(targets.All(t => t.Opacity == 0 && t.RenderTransform is TranslateTransform { Y: -16 }), "Classic entrance skipped.");
+                Finish();
+                Native.Check(targets.All(t => t.IsHitTestVisible && t.Opacity > .99), "Classic sections did not reappear.");
+                page.PageOnExit();
+                Finish();
+                Native.Check(body.Visibility == Visibility.Collapsed, "Classic page remained visible after exit.");
+            }
+        } finally {
+            ClassicAnimation.AniGroups = groups;
+            last.SetValue(null, tick);
+            if (cached) speed[""] = original!; else speed.TryRemove("", out _);
+        }
+    }
 
     private static void CheckMicrosoftCapePreview()
     {
@@ -157,6 +358,10 @@ internal static class OriginalClassicFrontendChecks
             Native.Check(cards.Contains("内存分配") && cards.Contains("高级选项"),
                 "The classic launch page must retain the cards beside the old skin editor.");
             var appearance = new classic::PCL.PageSetupUI();
+            static bool HasCpuSwitch(DependencyObject control) =>
+                control is classic::PCL.MyCheckBox box && classic::PCL.SettingService.GetKey(box) == "UiPreviewForceCpu" ||
+                LogicalTreeHelper.GetChildren(control).OfType<DependencyObject>().Any(HasCpuSwitch);
+            Native.Check(HasCpuSwitch(appearance), "Missing classic CPU preview toggle.");
             appearance.CardSwitch.Visibility = Visibility.Visible;
             Native.Check(appearance.CardSwitch.Parent is Border { Visibility: Visibility.Collapsed } &&
                 classic::PCL.SettingService.GetKey(appearance.CheckHiddenFunctionHidden) == "UiHiddenFunctionHidden",

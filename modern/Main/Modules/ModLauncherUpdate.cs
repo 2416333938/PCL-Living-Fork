@@ -540,6 +540,7 @@ namespace PCL
             ValidateExecutable(Staged, ExpectedHash);
             string Temporary = Target + ".updating-" + Guid.NewGuid().ToString("N");
             string Backup = Target + ".update-backup-" + Guid.NewGuid().ToString("N");
+            DateTime cleanupCutoff = DateTime.UtcNow;
             bool Replaced = false;
             bool HadTarget = File.Exists(Target);
             if (HadTarget && !IsLivingExecutable(Target))
@@ -587,6 +588,7 @@ namespace PCL
                 if (File.Exists(Temporary))
                     File.Delete(Temporary);
             }
+            if (Restart) PCLCS.LauncherUpdateCleanup.MarkInstalled(Target, ExpectedHash, cleanupCutoff);
         }
 
         internal static bool HandleUpdateCommand(string[] Arguments)

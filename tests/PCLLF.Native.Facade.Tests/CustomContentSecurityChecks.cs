@@ -23,6 +23,7 @@ internal static class CustomContentSecurityChecks
         CheckActions();
         CheckImageSources();
         CheckImageLayout();
+        CheckSkinGallery();
         CheckImageCache(environment.Data);
         CheckResponseLimit().GetAwaiter().GetResult();
         environment.AssertNoForbiddenIo();
@@ -150,6 +151,50 @@ internal static class CustomContentSecurityChecks
         LauncherMarkupImage.EmbeddedImageAddress("image.png") is null &&
         LauncherContentDownload.IsHttps(new Uri("https://example.invalid/image.png")) &&
         !LauncherContentDownload.IsHttps(new Uri("http://example.invalid/image.png")), "Custom image origins no longer match the content policy.");
+
+    private static void CheckSkinGallery()
+    {
+        const string card = """
+            <local:MyCard Margin="20,0,0,50" CanSwap="False" IsSwaped="False">
+                <Image HorizontalAlignment="Center" Margin="0,0,0,100" Source="https://example.invalid/skin.png"/>
+                <Rectangle Width="449" Height="100" HorizontalAlignment="Left" Margin="0,0,0,-436"/>
+                <local:MyButton Width="449" Height="100" HorizontalAlignment="Left" Margin="0,0,0,-436"
+                    Panel.ZIndex="1" Text="" EventType="打开网页" EventData="https://example.invalid/skin"/>
+                <TextBlock FontSize="52" FontWeight="Bold" MaxWidth="449" HorizontalAlignment="Center"
+                    Margin="-6,451,0,0" IsHitTestVisible="False" Panel.ZIndex="2" Text="A long skin title that must fit"/>
+            </local:MyCard>
+            """;
+        var root = (StackPanel)LauncherMarkup.ParseFragment("<Viewbox><StackPanel Orientation=\"Horizontal\">"
+            + string.Concat(Enumerable.Repeat(card, 4)) + "</StackPanel></Viewbox>");
+        var strip = (StackPanel)((Viewbox)root.Children[0]).Child;
+        var cards = strip.Children.Cast<LauncherMarkupCard>().ToArray();
+        foreach (int width in new[] { 450, 1100 }) {
+            root.Measure(new Size(width, double.PositiveInfinity));
+            root.Arrange(new Rect(root.DesiredSize));
+            double before = root.DesiredSize.Height;
+            for (int i = 0; i < cards.Length; i++) {
+                var preview = (Image)cards[i].Children[0];
+                preview.Source = new WriteableBitmap(i == 1 ? 900 : 449, i == 1 ? 872 : 436, 96, 96, PixelFormats.Bgra32, null);
+            }
+            root.Measure(new Size(width, double.PositiveInfinity));
+            root.Arrange(new Rect(root.DesiredSize));
+            Native.Check(Math.Abs(root.DesiredSize.Height - before) < 1, "Skin images changed the gallery height.");
+            foreach (var item in cards) {
+                var preview = (Image)item.Children[0];
+                var band = (FrameworkElement)item.Children[1];
+                var action = (LauncherMarkupButton)item.Children[2];
+                var label = (TextBlock)((Grid)item.Children[3]).Children[0];
+                double top = band.TranslatePoint(new Point(), item).Y;
+                double nameY = label.TranslatePoint(new Point(), item).Y;
+                Native.Check(Math.Abs(item.ActualWidth - 449) < 1 && preview.ActualHeight <= 436.1 &&
+                    preview.TranslatePoint(new Point(0, preview.ActualHeight), item).Y <= top + .1 &&
+                    nameY >= top && nameY + label.ActualHeight <= top + band.ActualHeight + .1 &&
+                    Math.Abs(action.TranslatePoint(new Point(), item).Y - top) < .1 &&
+                    CustomEventService.GetEventType(action) == CustomEvent.EventType.打开网页,
+                    "Skin thumbnail, label and click region must stay inside their respective frames.");
+            }
+        }
+    }
 
     private static void CheckImageLayout()
     {
