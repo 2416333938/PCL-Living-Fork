@@ -60,7 +60,7 @@ public sealed class ResourceCatalogPipeline<TProject, TVersion>
         TProject targetProject = FromProjectId(projectId, platform);
         string key = ResourceProjectKey.Get(platform, projectId);
         var cache = host.VersionCache();
-        if (!cache.TryGetValue(key, out var result)) {
+        var result = cache.GetOrFetch(key, () => {
             host.Info($"开始获取项目版本列表：{projectId}");
             JArray? resultJsonArray = null;
             if (platform == ResourcePlatforms.CurseForge) {
@@ -78,18 +78,23 @@ public sealed class ResourceCatalogPipeline<TProject, TVersion>
                 }
             } else resultJsonArray = (JArray)host.Request($"https://api.modrinth.com/v2/project/{projectId}/version?include_changelog=false", null, null, null);
             HashSet<string?> seen = new();
-            result = resultJsonArray!.Select(value => ResourceVersionRules.FromPlatformJson((JObject)value, targetProject.Types, host.CreateVersion))
+            return resultJsonArray!.Select(value => ResourceVersionRules.FromPlatformJson((JObject)value, targetProject.Types, host.CreateVersion))
                 .Where(value => value.DownloadAvailable).Where(value => seen.Add(value.Id)).ToList();
-            cache.Store(key, result);
-        }
+        });
         if (!loadDependencies) return result;
         List<string> dependencies = result.SelectMany(file => file.RawDependencies).Distinct().ToList();
         if (dependencies.Any()) {
             host.Info($"项目 {projectId} 中需要加载的前置：{string.Join("，", dependencies)}");
             foreach (TProject dependencyProject in FromProjectIds(dependencies, targetProject.Platform)) {
                 foreach (TVersion file in result) {
-                    if (file.RawDependencies.Contains(dependencyProject.Id!) && !string.Equals(dependencyProject.Id ?? "", projectId ?? "", StringComparison.Ordinal) && !file.Dependencies.Contains(dependencyProject.Id!))
-                        file.Dependencies.Add(dependencyProject.Id!);
+                    string id = dependencyProject.Id!;
+                    if (!file.RawDependencies.Contains(id) || string.Equals(id, projectId, StringComparison.Ordinal)) continue;
+                    // Readers may already be enumerating the cached list. Publish a new
+                    // list under the shared version's lock instead of modifying it in place.
+                    lock (file) {
+                        if (!file.Dependencies.Contains(id))
+                            System.Threading.Volatile.Write(ref file.Dependencies, new List<string>(file.Dependencies) { id });
+                    }
                 }
             }
         }

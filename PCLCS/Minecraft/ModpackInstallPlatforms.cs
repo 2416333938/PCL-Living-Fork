@@ -12,6 +12,10 @@ using Newtonsoft.Json.Linq;
 namespace PCLCS;
 
 public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TProject, TIsolation, TOptiFine> {
+    public TLoader InstallPackCurseForge(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName,
+        string? logo, JObject? source, string? minecraftFolder, bool ownsArchive, Action<TLoader>? onInstallerCreated) =>
+        InstallPackCurseForge(fileAddress, archive, archiveBaseFolder, instanceName, logo, source, minecraftFolder, ownsArchive, onInstallerCreated, deleteExtractedModpack: false);
+
     public TLoader InstallPackCurseForge(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null,
         string? logo = null, JObject? source = null, string? minecraftFolder = null, bool ownsArchive = false, Action<TLoader>? onInstallerCreated = null, bool deleteExtractedModpack = false) {
         minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? host.MinecraftFolder());
@@ -122,6 +126,10 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
         if (game is not null) loaders.Add(game.FinishDirectory ?? throw new InvalidOperationException("整合包安装缺少目录发布任务。"));
         return Start("CurseForge 整合包安装：" + instanceName + " ", loaders, versionFolder, onInstallerCreated: onInstallerCreated);
     }
+    public TLoader InstallPackModrinth(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName,
+        string? logo, JObject? source, string? minecraftFolder, bool ownsArchive, Action<TLoader>? onInstallerCreated) =>
+        InstallPackModrinth(fileAddress, archive, archiveBaseFolder, instanceName, logo, source, minecraftFolder, ownsArchive, onInstallerCreated, deleteExtractedModpack: false);
+
     public TLoader InstallPackModrinth(string fileAddress, ZipArchive archive, string archiveBaseFolder, string? instanceName = null,
         string? logo = null, JObject? source = null, string? minecraftFolder = null, bool ownsArchive = false, Action<TLoader>? onInstallerCreated = null, bool deleteExtractedModpack = false) {
         minecraftFolder = PathUtils.AddSlashSuffix(minecraftFolder ?? host.MinecraftFolder());

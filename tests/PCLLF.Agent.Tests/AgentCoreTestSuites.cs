@@ -212,6 +212,8 @@ internal static partial class AgentCoreTestSuites
                 }
 
                 Assert.True(req.ForcePrompt, "Concurrent edit conflict must force explicit re-prompt");
+                Assert.Contains("maxFps=144", req.Detail ?? "", "Concurrent edit conflict re-prompt must display latest disk context instead of stale preview");
+                Assert.False((req.Detail ?? "").Contains("maxFps=120", StringComparison.Ordinal), "Conflict re-prompt must not show stale maxFps=120 context");
                 return new AgentApprovalDecision(AgentApprovalOutcome.ApprovedOnce);
             });
             var conflictTools = new WorkspaceFileTools(guard, fakeWorkspace, conflictGate);
@@ -266,6 +268,9 @@ internal static partial class AgentCoreTestSuites
                     return new AgentApprovalDecision(AgentApprovalOutcome.ApprovedOnce);
                 }
                 Assert.True(req.ForcePrompt, "Concurrent modification during WriteFile must force re-confirmation");
+                Assert.Contains("文件内容在等待确认期间已被外部修改", req.Detail ?? "", "WriteFile conflict re-prompt must explain concurrent modification");
+                Assert.Contains(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("concurrent-user-v2")))[..12],
+                    req.Detail ?? "", "WriteFile conflict re-prompt must include latest disk digest");
                 return new AgentApprovalDecision(AgentApprovalOutcome.Denied, "User kept concurrent write");
             });
             var writeConflictTools = new WorkspaceFileTools(guard, fakeWorkspace, writeConflictGate);
@@ -283,12 +288,28 @@ internal static partial class AgentCoreTestSuites
                     return new AgentApprovalDecision(AgentApprovalOutcome.ApprovedOnce);
                 }
                 Assert.True(req.ForcePrompt, "Concurrent modification during DeleteFile must force re-confirmation");
+                Assert.Contains(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("concurrent-user-v3")))[..12],
+                    req.Detail ?? "", "DeleteFile conflict re-prompt must include the latest disk digest");
+                Assert.Contains("外部修改", req.Detail ?? "", "DeleteFile conflict re-prompt must report concurrent modification");
                 return new AgentApprovalDecision(AgentApprovalOutcome.Denied, "User kept file");
             });
             var deleteConflictTools = new WorkspaceFileTools(guard, fakeWorkspace, deleteConflictGate);
             Assert.Contains("\"ok\":false", await deleteConflictTools.DeleteFileAsync(writeTarget, "Delete conflict"), "Denied DeleteFile conflict must abort");
             Assert.Equal("concurrent-user-v3", await File.ReadAllTextAsync(writeTarget), "DeleteFile conflict denial must preserve file");
             Assert.Equal(2, deleteConflictPrompts, "DeleteFile conflict must prompt twice");
+
+            foreach (System.Text.Encoding encoding in new System.Text.Encoding[] {
+                new System.Text.UnicodeEncoding(false, true), new System.Text.UnicodeEncoding(true, true),
+                new System.Text.UTF32Encoding(false, true), new System.Text.UTF32Encoding(true, true)
+            })
+            {
+                string encodedFile = Path.Combine(configDir, "options-" + encoding.CodePage + ".txt");
+                await File.WriteAllTextAsync(encodedFile, "lang=中文\nquality=fancy\n", encoding);
+                string edit = await tools.EditFileAsync(encodedFile, "quality=fancy", "quality=fast", "Preserve text encoding");
+                Assert.Contains("\"ok\":true", edit, "Editing " + encoding.WebName + " failed");
+                byte[] expectedBytes = encoding.GetPreamble().Concat(encoding.GetBytes("lang=中文\nquality=fast\n")).ToArray();
+                Assert.True(expectedBytes.SequenceEqual(await File.ReadAllBytesAsync(encodedFile)), "Preserve BOM and bytes for " + encoding.WebName);
+            }
 
             // #119: Restore-point creation failure inside instance must block fs_edit, fs_write, fs_delete unless explicitly overridden
             fakeWorkspace.FailRestorePoint = true;
@@ -546,6 +567,38 @@ internal static partial class AgentCoreTestSuites
             // NTFS metadata & Alternate Data Stream preservation via File.Replace
             if (OperatingSystem.IsWindows())
             {
+                // Exercise cancellation inside the writer, after CREATE_NEW and before
+                // the caller has a digest to use in its normal cleanup path.
+                var writer = typeof(WorkspaceFileTools).GetMethod("WriteTempTextAndHashAsync",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                string partial = Path.Combine(configDir, "canceled.tmp");
+                using (var stagingCancellation = new CancellationTokenSource())
+                {
+                    stagingCancellation.Cancel();
+                    try
+                    {
+                        await (Task<string>)writer.Invoke(null, [partial, "payload", System.Text.Encoding.UTF8, stagingCancellation.Token])!;
+                        throw new InvalidOperationException("Canceled staging unexpectedly succeeded");
+                    }
+                    catch (OperationCanceledException) { }
+                    Assert.False(File.Exists(partial), "Canceled staging left a temporary file");
+                }
+                string guardedParent = Directory.CreateDirectory(Path.Combine(configDir, "guarded")).FullName;
+                string guardedPath = Path.Combine(guardedParent, "file.txt");
+                await File.WriteAllTextAsync(guardedPath, "before");
+                bool renameBlocked = false;
+                SetBeforeCommitHook(tools, _ => {
+                    try { Directory.Move(guardedParent, guardedParent + "-moved"); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { renameBlocked = true; }
+                });
+                try
+                {
+                    Assert.Contains("\"ok\":true", await tools.EditFileAsync(guardedPath, "before", "after", "pin parent"),
+                        "An attempted parent rename must leave the authorized path intact");
+                    Assert.True(renameBlocked && await File.ReadAllTextAsync(guardedPath) == "after",
+                        "Parent directory must be pinned throughout commit");
+                }
+                finally { SetBeforeCommitHook(tools, null); }
                 string metaFile = Path.Combine(pclDir, "preserve-meta.txt");
                 await File.WriteAllTextAsync(metaFile, "mode=old\n");
                 DateTime originalCreatedUtc = new(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);

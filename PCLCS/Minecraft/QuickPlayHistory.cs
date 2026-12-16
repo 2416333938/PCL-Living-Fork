@@ -8,6 +8,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 
 namespace PCLCS;
@@ -75,15 +78,20 @@ public sealed class QuickPlayHistory {
     }
 
     public void Remember(RecentWorldData world) {
+        // QuickPlayFlow can already hold this gate when importing a session log.
         lock (_gate) {
-            if (ReadEntries().Any(item => _samePath(item.VersionPath!, world.VersionPath!) && SameString(item.Identifier, world.Identifier) &&
-                (item.PlayedUtc > world.PlayedUtc || (item.PlayedUtc == world.PlayedUtc && SameString(item.Name, world.Name))))) return;
-            List<RecentWorldData> existing = ReadEntries().Where(item => !(_samePath(item.VersionPath!, world.VersionPath!) && SameString(item.Identifier, world.Identifier))).ToList();
-            existing.Add(world);
-            JArray values = new(PruneEntries(existing).Select(item => new JObject(
-                new JProperty("versionPath", item.VersionPath), new JProperty("gameFolder", item.GameFolder),
-                new JProperty("identifier", item.Identifier), new JProperty("name", item.Name), new JProperty("playedUtc", item.PlayedUtc))));
-            _data.WriteJson(HistoryName, new JObject(new JProperty("version", 1), new JProperty("worlds", values)));
+            WithCrossProcessLock(() => {
+                List<RecentWorldData> current = ReadEntries();
+                bool SameWorld(RecentWorldData item) => SameScope(item, world) && SameString(item.Identifier, world.Identifier);
+                if (current.Any(item => SameWorld(item) &&
+                    (item.PlayedUtc > world.PlayedUtc || (item.PlayedUtc == world.PlayedUtc && SameString(item.Name, world.Name))))) return;
+                current.RemoveAll(SameWorld);
+                current.Add(world);
+                JArray values = new(PruneEntries(current).Select(item => new JObject(
+                    new JProperty("versionPath", item.VersionPath), new JProperty("gameFolder", item.GameFolder),
+                    new JProperty("identifier", item.Identifier), new JProperty("name", item.Name), new JProperty("playedUtc", item.PlayedUtc))));
+                _data.WriteJson(HistoryName, new JObject(new JProperty("version", 1), new JProperty("worlds", values)));
+            });
         }
     }
 
@@ -98,18 +106,20 @@ public sealed class QuickPlayHistory {
     public List<RecentWorldData> Recent(Func<RecentWorldData, bool>? filter, int limit = 5) {
         List<RecentWorldData> result = new();
         if (limit <= 0 || !_enabled()) return result;
+        List<RecentWorldData> snapshot;
         lock (_gate) {
-            foreach (RecentWorldData world in ReadEntries().OrderByDescending(item => item.PlayedUtc)) {
-                if (filter is not null && !filter(world)) continue;
-                try {
-                    if (!Directory.Exists(world.VersionPath) || !_allowsVersion(world.VersionPath!)) continue;
-                    QuickPlayWorldRules.WorldPath(world.GameFolder!, world.Identifier, _ensureWithin);
-                    result.Add(world);
-                } catch {
-                    // 删除或移动整合包后不报错，不创建缺失目录。
-                }
-                if (result.Count == limit) break;
+            snapshot = ReadEntries().OrderByDescending(item => item.PlayedUtc).ToList();
+        }
+        foreach (RecentWorldData world in snapshot) {
+            if (filter is not null && !filter(world)) continue;
+            try {
+                if (!Directory.Exists(world.VersionPath) || !_allowsVersion(world.VersionPath!)) continue;
+                QuickPlayWorldRules.WorldPath(world.GameFolder!, world.Identifier, _ensureWithin);
+                result.Add(world);
+            } catch {
+                // 删除或移动整合包后不报错，不创建缺失目录。
             }
+            if (result.Count == limit) break;
         }
         return result;
     }
@@ -174,7 +184,9 @@ public sealed class QuickPlayHistory {
                 if (ranks[index] < MaxEntriesPerInstance) keep[index] = true;
             }
         } else {
-            int remaining = MaxTotalEntries;
+            // The normal budget accommodates 80 full reservations. Above that, keep
+            // the same five most recent worlds for every scope before sharing extras.
+            int remaining = Math.Max(MaxTotalEntries, counts.Sum(n => Math.Min(n, ReservedEntriesPerInstance)));
             for (int rank = 0; rank < ReservedEntriesPerInstance && remaining > 0; rank++) {
                 for (int index = 0; index < ordered.Count && remaining > 0; index++) {
                     if (ranks[index] == rank) {
@@ -191,7 +203,7 @@ public sealed class QuickPlayHistory {
             }
         }
 
-        List<RecentWorldData> retained = new(Math.Min(eligibleCount, MaxTotalEntries));
+        List<RecentWorldData> retained = new(eligibleCount);
         for (int index = 0; index < ordered.Count; index++) {
             if (keep[index]) retained.Add(ordered[index]);
         }
@@ -215,6 +227,27 @@ public sealed class QuickPlayHistory {
             return _samePath(first, second);
         } catch (Exception error) when (error is ArgumentException || error is NotSupportedException || error is PathTooLongException) {
             return false;
+        }
+    }
+
+    private void WithCrossProcessLock(Action action) {
+        string normalized = Path.GetFullPath(_data.Address(HistoryName)).ToLowerInvariant();
+        string hash;
+        using (SHA256 sha = SHA256.Create()) {
+            byte[] digest = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
+            hash = BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
+        }
+        using Mutex mutex = new(false, @"Local\PCLLF-QPH-" + hash);
+        bool acquired = false;
+        try {
+            try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(10)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) throw new IOException("等待最近存档历史跨进程锁超时。");
+            action();
+        } finally {
+            if (acquired) {
+                try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
+            }
         }
     }
 

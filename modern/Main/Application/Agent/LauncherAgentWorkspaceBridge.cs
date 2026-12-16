@@ -82,6 +82,13 @@ internal sealed class LauncherAgentWorkspaceBridge : ILauncherWorkspaceBridge
         ModMinecraft.McInstance? matched = FindOwningInstance(fullPath);
         if (matched is null)
         {
+            if (TryFindUnloadedInstanceName(GetWorkspaceSnapshot(), fullPath, out string? unloadedName))
+            {
+                lease = null;
+                lockedInstanceName = unloadedName ?? "未加载实例";
+                return false;
+            }
+
             lease = null;
             lockedInstanceName = null;
             return true;
@@ -177,7 +184,8 @@ internal sealed class LauncherAgentWorkspaceBridge : ILauncherWorkspaceBridge
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                bool targetExistedBeforeCapture = File.Exists(targetPath);
+                if (!File.Exists(targetPath))
+                    return LauncherRestorePointOutcome.Failed(instance.Name, "还原点不能移除本次新建的文件。继续创建后需手动删除该文件。");
                 string? id = EnvironmentHistory.CaptureInstance(instance, reason, cancellationToken);
                 if (string.IsNullOrWhiteSpace(id))
                 {
@@ -185,7 +193,7 @@ internal sealed class LauncherAgentWorkspaceBridge : ILauncherWorkspaceBridge
                     return LauncherRestorePointOutcome.Failed(instance.Name, "环境还原点未返回有效编号");
                 }
 
-                if (targetExistedBeforeCapture && !IsTargetRecordedInPoint(instance.PathVersion, id, coveredKeys))
+                if (!IsTargetRecordedInPoint(instance.PathVersion, id, coveredKeys))
                 {
                     Logger.Warn($"Agent 创建的环境还原点 {id} 未收录目标文件（实例：{instance.Name}，路径：{targetPath}）");
                     return LauncherRestorePointOutcome.Failed(

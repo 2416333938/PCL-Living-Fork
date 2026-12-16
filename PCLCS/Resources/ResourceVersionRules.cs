@@ -77,9 +77,12 @@ public static class ResourceVersionRules {
             foreach (ModLoaders loader in EnumUtils.GetAllFlags<ModLoaders>())
                 if (rawLoaders.Contains(loader.ToString().ToLowerInvariant())) result.ModLoaders |= loader;
             if (result.ResourceType.HasFlagF(ResourceTypes.Mod) || result.ResourceType.HasFlagF(ResourceTypes.DataPack)) {
-                if (rawLoaders.Intersect(new[] { "bukkit", "folia", "paper", "purpur", "spigot" }).Any()) result.ResourceType = ResourceTypes.Plugin;
-                if (rawLoaders.Contains("datapack")) result.ResourceType = ResourceTypes.DataPack;
-                if (result.ModLoaders.Flags().Any()) result.ResourceType = ResourceTypes.Mod;
+                bool isDataPack = rawLoaders.Any(loader => string.Equals(loader, "datapack", StringComparison.OrdinalIgnoreCase));
+                bool isMod = result.ModLoaders.Flags().Any();
+                if (isDataPack && isMod) result.ResourceType = ResourceTypes.ModOrDataPack;
+                else if (isMod) result.ResourceType = ResourceTypes.Mod;
+                else if (isDataPack) result.ResourceType = ResourceTypes.DataPack;
+                else if (rawLoaders.Intersect(new[] { "bukkit", "folia", "paper", "purpur", "spigot" }).Any()) result.ResourceType = ResourceTypes.Plugin;
             }
             if (data.ContainsKey("dependencies")) result.RawDependencies = data["dependencies"]!
                 .Where(value => Same((string?)value["dependency_type"], "required") && !Same((string?)value["project_id"], "P7dR8mSH") &&

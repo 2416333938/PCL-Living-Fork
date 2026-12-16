@@ -14,6 +14,12 @@ public sealed class ResourceVersionListCache<TVersion> where TVersion : Resource
 
     private readonly object gate = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> entries = new(StringComparer.Ordinal);
+    private sealed class FetchGroup {
+        public int Active;
+        public long Started, Published;
+        public List<TVersion>? Latest;
+    }
+    private readonly Dictionary<string, FetchGroup> pending = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> recency = new();
     private readonly int maxProjects;
     private readonly int maxVersions;
@@ -21,6 +27,7 @@ public sealed class ResourceVersionListCache<TVersion> where TVersion : Resource
     private long revision;
 
     public long Revision => Volatile.Read(ref revision);
+    public event Action? Changed;
 
     public ResourceVersionListCache(int maxProjects = 32, int maxVersions = 12_000) {
         if (maxProjects <= 0) throw new ArgumentOutOfRangeException(nameof(maxProjects));
@@ -42,40 +49,90 @@ public sealed class ResourceVersionListCache<TVersion> where TVersion : Resource
         }
     }
 
+    // A failed request cannot supersede an earlier success. Only the most recent
+    // successful request publishes. Invalidation detaches the entire group.
+    public List<TVersion> GetOrFetch(string key, Func<List<TVersion>> fetch) {
+        FetchGroup group;
+        long ticket;
+        lock (gate) {
+            if (TryGetValue(key, out var cached)) return cached;
+            if (!pending.TryGetValue(key, out group!)) pending[key] = group = new();
+            group.Active++;
+            ticket = ++group.Started;
+        }
+        try {
+            var versions = fetch();
+            lock (gate) {
+                if (!pending.TryGetValue(key, out var current) || current != group) {
+                    if (TryGetValue(key, out var newer)) return newer;
+                    throw new OperationCanceledException("资源版本列表已失效，请刷新后重试。");
+                }
+                if (ticket < group.Published) return group.Latest!;
+                group.Published = ticket;
+                group.Latest = versions;
+                if (!StoreLocked(key, versions)) return versions;
+            }
+            Changed?.Invoke();
+            return versions;
+        } finally {
+            lock (gate) {
+                if (--group.Active == 0 && pending.TryGetValue(key, out var current) && current == group)
+                    pending.Remove(key);
+            }
+        }
+    }
+
     public void Store(string key, List<TVersion> versions) {
         lock (gate) {
-            bool removed = Remove(key);
-            int weight = versions.Count;
-            if (weight > maxVersions) {
-                if (removed) Interlocked.Increment(ref revision);
-                return;
-            }
+            pending.Remove(key);
+            if (!StoreLocked(key, versions)) return;
+        }
+        Changed?.Invoke();
+    }
+
+    private bool StoreLocked(string key, List<TVersion> versions) {
+        bool removed = Remove(key);
+        int weight = versions.Count;
+        if (weight <= maxVersions) {
             while (entries.Count >= maxProjects || versionCount > maxVersions - weight)
                 Remove(recency.Last!.Value.Key);
             entries.Add(key, recency.AddFirst(new Entry(key, versions, weight)));
             versionCount += weight;
-            Interlocked.Increment(ref revision);
-        }
+        } else if (!removed) return false;
+        Interlocked.Increment(ref revision);
+        return true;
     }
 
     public void InvalidateProject(string projectId) {
-        string curseForge = ResourceProjectKey.Get(ResourcePlatforms.CurseForge, projectId);
-        string modrinth = ResourceProjectKey.Get(ResourcePlatforms.Modrinth, projectId);
         lock (gate) {
-            bool changed = Remove(projectId); // Older callers may have stored unqualified keys.
-            changed |= Remove(curseForge);
-            changed |= Remove(modrinth);
-            if (changed) Interlocked.Increment(ref revision);
+            bool changed = false;
+            foreach (var key in new[] { projectId, ResourceProjectKey.Get(ResourcePlatforms.CurseForge, projectId),
+                ResourceProjectKey.Get(ResourcePlatforms.Modrinth, projectId) }) {
+                pending.Remove(key);
+                changed |= Remove(key);
+            }
+            if (!changed) return;
+            Interlocked.Increment(ref revision);
         }
+        Changed?.Invoke();
     }
 
     public void Clear() {
         lock (gate) {
+            pending.Clear();
             if (entries.Count == 0) return;
             entries.Clear();
             recency.Clear();
             versionCount = 0;
             Interlocked.Increment(ref revision);
+        }
+        Changed?.Invoke();
+    }
+
+    public IReadOnlyDictionary<string, List<TVersion>> Snapshot(out long cacheRevision) {
+        lock (gate) {
+            cacheRevision = revision;
+            return entries.ToDictionary(pair => pair.Key, pair => pair.Value.Value.Versions, StringComparer.Ordinal);
         }
     }
 

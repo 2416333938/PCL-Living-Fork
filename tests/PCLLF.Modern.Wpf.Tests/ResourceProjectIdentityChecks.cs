@@ -72,6 +72,16 @@ internal static class ResourceProjectIdentityChecks {
             versions.Snapshot().Length == 0, "An oversized version response must remain complete and resolve dependencies without being cached");
         projects.Remove(ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "Dependency1"));
         versions = new ResourceVersionListCache<ResourceVersionModel>(maxProjects: 1, maxVersions: 2);
+        var shared = pipeline.VersionsFromProjectId("123", ResourcePlatforms.Modrinth, loadDependencies: false);
+        var originalDependencies = shared[0].Dependencies;
+        // Resolve the project once so all parallel callers exercise the same cached objects.
+        _ = pipeline.FromProjectIds(new[] { "Dependency1" }, ResourcePlatforms.Modrinth).ToList();
+        Parallel.For(0, 12, _ => {
+            var result = pipeline.VersionsFromProjectId("123", ResourcePlatforms.Modrinth);
+            Check(result[0].Dependencies.SequenceEqual(new[] { "Dependency1" }), "Concurrent dependency loads must be idempotent");
+        });
+        Check(originalDependencies.Count == 0, "A reader's previous dependency snapshot was mutated");
+        projects.Remove(ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "Dependency1"));
         evictDuringDependencyLoad = true;
         var evicted = pipeline.VersionsFromProjectId("123", ResourcePlatforms.Modrinth);
         Check(evicted.Count == 2 && evicted[0].Dependencies.SequenceEqual(new[] { "Dependency1" }) &&

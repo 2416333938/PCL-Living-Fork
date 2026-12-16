@@ -179,8 +179,9 @@ internal static class ResourceFavoriteTests {
             filter1201Fab.Evaluate(partial) == ResourceFavoriteCompatibilityState.Exact &&
             filter1211Neo.Evaluate(partial) == ResourceFavoriteCompatibilityState.Unverified &&
             filter1201Neo.Evaluate(partial) == ResourceFavoriteCompatibilityState.Unverified &&
-            filter1201Forge.Evaluate(partial) == ResourceFavoriteCompatibilityState.Mismatch,
-            "Partial local file evidence must verify its known pair without hiding other unverified project versions");
+            filter1201Forge.Evaluate(partial) == ResourceFavoriteCompatibilityState.Unverified &&
+            new ResourceFavoriteFilter { Category = ResourceTypes.Mod, GameVersion = "1.19.4", Loader = ModLoaders.Forge }.Evaluate(partial) == ResourceFavoriteCompatibilityState.Mismatch,
+            "Partial local file evidence must verify its known pair without ruling out other loaders on a known version");
 
         // 4. CurseForge latestFiles + latestFilesIndexes are summary subsets (non-exhaustive), so known pairs are
         // Exact while omitted pairs stay Unverified until a complete /files fetch is cached.
@@ -203,8 +204,9 @@ internal static class ResourceFavoriteTests {
             filter1201Fab.Evaluate(cfEntry) == ResourceFavoriteCompatibilityState.Exact &&
             filter1211Neo.Evaluate(cfEntry) == ResourceFavoriteCompatibilityState.Exact &&
             filter1201Neo.Evaluate(cfEntry) == ResourceFavoriteCompatibilityState.Unverified &&
-            filter1201Forge.Evaluate(cfEntry) == ResourceFavoriteCompatibilityState.Mismatch,
-            "CurseForge latestFiles/latestFilesIndexes summary should mark known pairs Exact and omitted pairs Unverified");
+            filter1201Forge.Evaluate(cfEntry) == ResourceFavoriteCompatibilityState.Unverified &&
+            new ResourceFavoriteFilter { Category = ResourceTypes.Mod, GameVersion = "1.19.4", Loader = ModLoaders.Forge }.Evaluate(cfEntry) == ResourceFavoriteCompatibilityState.Mismatch,
+            "CurseForge latestFiles/latestFilesIndexes summary should mark known pairs Exact and unknown loaders on known versions Unverified");
         var cfFullFiles = new[] {
             ResourceVersionRules.FromPlatformJson(new JObject {
                 ["id"] = 1001, ["gameId"] = 432, ["modId"] = 394468, ["displayName"] = "Sodium 1.20.1", ["fileName"] = "sodium-1.20.1.jar",
@@ -290,6 +292,17 @@ internal static class ResourceFavoriteTests {
         }, ResourceTypes.Mod, () => new ResourceVersionModel(versionServices));
         Check(unattributedFile.DownloadAvailable && unattributedFile.ModLoaders == ModLoaders.None,
             "Legacy CurseForge fixture should be downloadable with unattributed ModLoaders.None");
+        var cachedOnly = new ResourceVersionListCache<ResourceVersionModel>();
+        var oldMetadata = Project("394470", platform: ResourcePlatforms.CurseForge).ProjectJson;
+        oldMetadata["KnownGameVersions"] = new JArray("1.20.1");
+        oldMetadata["ModLoaders"] = (int)ModLoaders.Fabric;
+        var oldFavorite = ResourceFavorite.FromMetadata(oldMetadata, DateTime.UtcNow);
+        cachedOnly.Store(ResourceProjectKey.Get(ResourcePlatforms.CurseForge, "394470"), [unattributedFile]);
+        var cachedSnapshot = cachedOnly.Snapshot(out _);
+        Check(filter1122Forge.EvaluateCached(oldFavorite, cachedSnapshot) == ResourceFavoriteCompatibilityState.Unverified &&
+            new ResourceFavoriteFilter { GameVersion = "1.12.2" }.EvaluateCached(oldFavorite, cachedSnapshot) == ResourceFavoriteCompatibilityState.Exact &&
+            new ResourceFavoriteFilter { Loader = ModLoaders.Forge }.EvaluateCached(oldFavorite, cachedSnapshot) == ResourceFavoriteCompatibilityState.Unverified,
+            "Unknown loader must not discard a version seen only in a cached file");
         var onlyUnattributedPairs = ResourceFavorite.BuildVersionLoaders(new[] { unattributedFile }, out bool onlyUnattributedPartial);
         Check(onlyUnattributedPairs.Count == 0 && onlyUnattributedPartial &&
             filter1122Forge.Evaluate(cfAllUnattributedEntry, verifiedVersionLoaders: onlyUnattributedPairs, verifiedVersionLoadersPartial: onlyUnattributedPartial) == ResourceFavoriteCompatibilityState.Unverified &&
@@ -426,6 +439,69 @@ internal static class ResourceFavoriteTests {
         }, services);
         Check(pureMod.Types == ResourceTypes.Mod && !pureMod.Types.HasFlag(ResourceTypes.DataPack),
             "Pure Modrinth mod unexpectedly gained DataPack type");
+
+        // Dual-classified Modrinth version with datapack + mod loaders must retain ModOrDataPack so DataPack detail view is non-empty.
+        var versionServices = new ResourceVersionServices { MirrorUrl = value => value, DebugMode = () => false, ImageRoot = () => "" };
+        var dualVersion = ResourceVersionRules.FromPlatformJson(new JObject {
+            ["id"] = "terralith-v1", ["project_id"] = "8oi3bsk5", ["name"] = "Terralith 2.5", ["version_number"] = "2.5",
+            ["date_published"] = "2025-01-01T00:00:00Z", ["version_type"] = "release", ["downloads"] = 100,
+            ["game_versions"] = new JArray("1.21.1"), ["loaders"] = new JArray("datapack", "fabric", "forge", "neoforge"),
+            ["dependencies"] = new JArray(),
+            ["files"] = new JArray(new JObject {
+                ["filename"] = "Terralith_1.21_v2.5.zip", ["url"] = "https://cdn.modrinth.com/data/8oi3bsk5/t.zip",
+                ["size"] = 2048, ["primary"] = true, ["hashes"] = new JObject { ["sha1"] = new string('b', 40) }
+            })
+        }, ResourceTypes.ModOrDataPack, () => new ResourceVersionModel(versionServices));
+        Check(dualVersion.ResourceType == ResourceTypes.ModOrDataPack && (dualVersion.ResourceType & ResourceTypes.DataPack) != 0 && (dualVersion.ResourceType & ResourceTypes.Mod) != 0,
+            "Dual Modrinth datapack+mod version lost DataPack flag");
+
+        // Downloadable mod version lacking any valid game-version label must mark BuildVersionLoaders partial,
+        // and StoreIfNewer must reject out-of-order stale version fetches.
+        var missingVersionLabel = ResourceVersionRules.FromPlatformJson(new JObject {
+            ["id"] = 4001, ["gameId"] = 432, ["modId"] = 394470, ["displayName"] = "NoGameVersion", ["fileName"] = "nover.jar",
+            ["fileDate"] = "2025-01-01T00:00:00Z", ["releaseType"] = 1, ["downloadCount"] = 1, ["fileLength"] = 100,
+            ["hashes"] = new JArray(), ["downloadUrl"] = "https://edge.forgecdn.net/files/4001/nover.jar",
+            ["dependencies"] = new JArray(), ["gameVersions"] = new JArray("Fabric")
+        }, ResourceTypes.Mod, () => new ResourceVersionModel(versionServices));
+        var validLabeled = ResourceVersionRules.FromPlatformJson(new JObject {
+            ["id"] = 4002, ["gameId"] = 432, ["modId"] = 394470, ["displayName"] = "Labeled", ["fileName"] = "ok.jar",
+            ["fileDate"] = "2025-01-01T00:00:00Z", ["releaseType"] = 1, ["downloadCount"] = 1, ["fileLength"] = 100,
+            ["hashes"] = new JArray(), ["downloadUrl"] = "https://edge.forgecdn.net/files/4002/ok.jar",
+            ["dependencies"] = new JArray(), ["gameVersions"] = new JArray("1.20.1", "Fabric")
+        }, ResourceTypes.Mod, () => new ResourceVersionModel(versionServices));
+        _ = ResourceFavorite.BuildVersionLoaders(new[] { validLabeled, missingVersionLabel }, out bool unlabeledPartial);
+        Check(unlabeledPartial, "Downloadable mod file lacking valid game-version labels must mark pair map partial");
+
+        var versionCache = new ResourceVersionListCache<ResourceVersionModel>();
+        string cacheKey = ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "8oi3bsk5");
+        var olderResponse = versionCache.GetOrFetch(cacheKey, () => {
+            versionCache.GetOrFetch(cacheKey, () => new List<ResourceVersionModel> { dualVersion });
+            return new List<ResourceVersionModel> { validLabeled };
+        });
+        Check(olderResponse.Single() == dualVersion, "The older caller must receive the newer cached result");
+        var snapshot = versionCache.Snapshot(out var revision);
+        versionCache.InvalidateProject("8oi3bsk5");
+        Check(versionCache.Revision != revision && snapshot[cacheKey].Single() == dualVersion,
+            "An in-progress render must retain one consistent cache revision");
+        foreach (bool clear in new[] { true, false }) {
+            try {
+                versionCache.GetOrFetch(cacheKey, () => {
+                    if (clear) versionCache.Clear(); else versionCache.InvalidateProject("8oi3bsk5");
+                    return [validLabeled];
+                });
+                throw new InvalidOperationException("Invalidated versions were returned to a downloader");
+            } catch (OperationCanceledException) { }
+            Check(!versionCache.TryGetValue(cacheKey, out _), "An invalidated response repopulated the cache");
+        }
+        versionCache.GetOrFetch(cacheKey, () => {
+            try { versionCache.GetOrFetch(cacheKey, () => throw new IOException("newer fetch failed")); }
+            catch (IOException) { }
+            return [validLabeled];
+        });
+        Check(versionCache.TryGetValue(cacheKey, out var earlier) && earlier.Single() == validLabeled,
+            "A failed later fetch discarded an earlier successful response");
+        versionCache.Store(cacheKey, new List<ResourceVersionModel> { dualVersion });
+        Check(versionCache.TryGetValue(cacheKey, out var cachedLatest) && cachedLatest.Single().Id == "terralith-v1", "Stale fetch overwrote fresher version list");
     }
     private static void Corruption() {
         using Scope scope = new(); ResourceFavoriteStore store = new(scope.File); var project = Project();

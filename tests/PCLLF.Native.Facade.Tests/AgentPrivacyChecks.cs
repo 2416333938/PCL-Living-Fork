@@ -216,11 +216,13 @@ internal static class AgentPrivacyChecks
         })
         {
             int promptCount = 0, postCount = 0, persistCount = 0;
+            Uri? observedOriginal = null, observedDestination = null, observedPostUri = null;
             using var handler = new DelegatingMockHandler(req =>
             {
                 if (req.Method == System.Net.Http.HttpMethod.Post)
                 {
                     postCount++;
+                    observedPostUri = req.RequestUri;
                     return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
                     {
                         Content = new System.Net.Http.StringContent("""{"accessToken":"tok","clientToken":"cli","availableProfiles":[{"id":"1","name":"Steve"}]}""")
@@ -237,13 +239,24 @@ internal static class AgentPrivacyChecks
             using var client = new System.Net.Http.HttpClient(handler);
             var bridge = new LauncherAgentAccountBridge(
                 promptSkinSiteCredentials: (_, _) => ("tester", "fixture-pass"),
-                approveSkinSiteCrossOrigin: (_, _) => { promptCount++; return approve; },
+                approveSkinSiteCrossOrigin: (orig, dest) => { promptCount++; observedOriginal = orig; observedDestination = dest; return approve; },
                 skinSiteHttpClient: client,
                 persistSkinSiteAccount: (_, _, _, _, _) => persistCount++);
             var res = bridge.ManageSkinSiteAsync("signin", "MockSite", "https://auth.example.invalid/api/yggdrasil").GetAwaiter().GetResult();
             Native.Check(promptCount == (expectPrompt ? 1 : 0), "Cross-origin skin-site confirmation mismatch for " + targetEndpoint);
+            if (expectPrompt)
+            {
+                Native.Check(observedOriginal?.AbsoluteUri == "https://auth.example.invalid/api/yggdrasil" &&
+                    observedDestination?.AbsoluteUri == targetEndpoint,
+                    "Cross-origin confirmation callback received unexpected URIs for " + targetEndpoint);
+            }
             Native.Check(res.Success == approve && postCount == (approve ? 1 : 0) && persistCount == (approve ? 1 : 0),
                 "Declined cross-origin skin-site sign-in must neither POST credentials nor persist account.");
+            if (approve)
+            {
+                Native.Check(observedPostUri?.AbsoluteUri == targetEndpoint + "/authserver/authenticate",
+                    "Credential POST targeted unexpected URI: " + observedPostUri?.AbsoluteUri);
+            }
         }
 
         // #114: Confirmation callback exception must fail closed without posting credentials.
@@ -378,8 +391,8 @@ internal static class AgentPrivacyChecks
 
             LauncherRestorePointOutcome coveredNewRes = wsBridge.EnsureRestorePointDetailedAsync(
                 Path.Combine(covFolder, "config", "brand-new.toml"), "covered create check").GetAwaiter().GetResult();
-            Native.Check(coveredNewRes.Status == LauncherRestorePointStatus.Created && coveredNewRes.RestorePoint is not null,
-                "New file inside covered EnvironmentHistory folder must create a restore point.");
+            Native.Check(coveredNewRes.Status == LauncherRestorePointStatus.Failed && coveredNewRes.RestorePoint is null,
+                "An absent file has no restorable entry and must require separate consent.");
         }
         finally
         {

@@ -144,7 +144,7 @@ public sealed class QuickPlayFlow {
                 world.Name = string.IsNullOrWhiteSpace(info.Name) ? Path.GetFileName(folder) : info.Name;
                 world.PlayedUtc = info.LastPlayedUtc;
                 _history.Remember(world);
-            } catch (InvalidDataException error) {
+            } catch (Exception error) when (error is InvalidDataException || error is EndOfStreamException) {
                 _warn(error, "跳过损坏的最近存档元数据：" + folder);
             } catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException) {
             }

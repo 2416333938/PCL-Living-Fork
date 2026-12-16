@@ -484,7 +484,9 @@ internal static class QuickPlayFlowTests {
         };
         fixture.Flow.DiscoverExistingWorlds(fixture.Instance);
         Equal("good", fixture.History.ReadEntries().Single().Identifier);
-        Equal(0, fixture.Warnings.Count);
+        Equal(1, fixture.Warnings.Count);
+        Equal(true, fixture.Warnings.Single().Error is EndOfStreamException);
+        Equal(true, fixture.Warnings.Single().Message.Contains("eos", StringComparison.Ordinal));
     }
 
     private static void DiscoverFatalMetadata() {
@@ -513,7 +515,7 @@ internal static class QuickPlayFlowTests {
     }
 
     private static void DiscoverCorruptBeforeValid() {
-        foreach (bool badGzip in new[] { true, false }) {
+        foreach (string mode in new[] { "bad-gzip", "bad-nbt", "truncated-nbt" }) {
             using Fixture fixture = new();
             string saves = Path.Combine(fixture.VersionPath, "saves");
             Directory.CreateDirectory(Path.Combine(saves, "world-a"));
@@ -523,10 +525,13 @@ internal static class QuickPlayFlowTests {
             string badId = Path.GetFileName(ordered[0]);
             string goodId = Path.GetFileName(ordered[1]);
             string badFile = Path.Combine(ordered[0], "level.dat");
-            if (badGzip) {
+            if (mode == "bad-gzip") {
                 File.WriteAllText(badFile, "not a gzip stream");
-            } else {
+            } else if (mode == "bad-nbt") {
                 fixture.GzipWorld(badId, [10, 0, 0, 99, 0, 1, 88]);
+            } else {
+                // Valid gzip wrapping truncated NBT compound -> EndOfStreamException inside WorldMetadataReader.
+                fixture.GzipWorld(badId, [10, 0, 0, 10, 0, 4, (byte)'D', (byte)'a']);
             }
             byte[] badBytes = File.ReadAllBytes(badFile);
             fixture.IsolatedWorld(goodId, "春日小屋", 1730000000000);
@@ -534,7 +539,7 @@ internal static class QuickPlayFlowTests {
             fixture.Flow.DiscoverExistingWorlds(fixture.Instance);
 
             Equal(1, fixture.Warnings.Count);
-            Equal(true, fixture.Warnings[0].Error is InvalidDataException);
+            Equal(true, fixture.Warnings[0].Error is InvalidDataException or EndOfStreamException);
             Equal(true, fixture.Warnings[0].Message.Contains(ordered[0], StringComparison.Ordinal));
             Equal(true, badBytes.SequenceEqual(File.ReadAllBytes(badFile)));
             List<RecentWorldData> remembered = fixture.History.ReadEntries();

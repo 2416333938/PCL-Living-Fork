@@ -50,6 +50,10 @@ public partial class PageResource {
 
     internal void UseFavorites(ResourceFavoriteStore store, Action reload) {
         if (IsLoaded) throw new InvalidOperationException("收藏数据源必须在页面加载前设置。");
+        if (FavoriteStore is null) {
+            Loaded += (_, _) => ResourceVersion.ProjectFilesCache.Changed += OnVersionCacheChanged;
+            Unloaded += (_, _) => ResourceVersion.ProjectFilesCache.Changed -= OnVersionCacheChanged;
+        }
         FavoriteStore = store; FavoriteReload = reload;
         FavoriteCategory = ResourceTypes.Mod;
         FavoriteStatus = new TextBlock { Name = "FavoriteStatus", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15) };
@@ -341,23 +345,23 @@ public partial class PageResource {
         return grid;
     }
 
-    private static (IReadOnlyDictionary<string, ModLoaders> Pairs, bool Partial) CachedFavoriteVersionLoaders(ResourceFavorite entry) =>
-        ResourceVersion.ProjectFilesCache.TryGetValue(ResourceProjectKey.Get(entry.Identity.Platform, entry.Identity.ProjectId), out var cached)
-            ? (ResourceFavorite.BuildVersionLoaders(cached, out bool partial), partial)
-            : (null, false);
+    private int _cacheRefreshQueued;
+    private void OnVersionCacheChanged()
+    {
+        if (Dispatcher.HasShutdownStarted || System.Threading.Interlocked.Exchange(ref _cacheRefreshQueued, 1) != 0) return;
+        _ = Dispatcher.InvokeAsync(() => {
+            System.Threading.Interlocked.Exchange(ref _cacheRefreshQueued, 0);
+            if (IsLoaded) FavoritesChanged();
+        }, DispatcherPriority.Background);
+    }
 
     private void RenderFavorites() {
-        long versionCacheRevision = ResourceVersion.ProjectFilesCache.Revision;
         var all = FavoriteEntries ?? Array.Empty<ResourceFavorite>();
-        var evaluated = all
-            .Select(entry => {
-                var cached = CachedFavoriteVersionLoaders(entry);
-                return (Entry: entry, State: FavoriteQuery.Evaluate(entry, verifiedVersionLoaders: cached.Pairs, verifiedVersionLoadersPartial: cached.Partial));
-            })
+        var snapshot = ResourceVersion.ProjectFilesCache.Snapshot(out FavoriteVersionCacheRevision);
+        var evaluated = all.Select(entry => (Entry: entry, State: FavoriteQuery.EvaluateCached(entry, snapshot)))
             .Where(item => item.State != ResourceFavoriteCompatibilityState.Mismatch)
             .OrderBy(item => item.State == ResourceFavoriteCompatibilityState.Unverified ? 1 : 0)
             .ToArray();
-        FavoriteVersionCacheRevision = versionCacheRevision;
         var shown = evaluated.Select(item => item.Entry).ToArray();
         int size = resultPageSize;
         int pages = Math.Max(1, (shown.Length + size - 1) / size); Page = Math.Clamp(Page, 0, pages - 1);

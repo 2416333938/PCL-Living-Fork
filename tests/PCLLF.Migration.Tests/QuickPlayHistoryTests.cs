@@ -17,8 +17,8 @@ internal static class QuickPlayHistoryTests {
         yield return ("Quick Play history root JSON failure is not swallowed as a bad record", RootFailure);
         yield return ("Quick Play history equal or newer record short-circuits without writing", RememberEarly);
         yield return ("Quick Play history keeps Binary null-empty identifier and name equality", NullEmptyEquality);
-        yield return ("Quick Play history normal remember reads fresh data twice inside original gate", RememberFreshRead);
-        yield return ("Quick Play history remember ignores enable gate and deduplicates by path and id", RememberIdentity);
+        yield return ("Quick Play history remember reads fresh data after acquiring the history lock", RememberFreshRead);
+        yield return ("Quick Play history remember ignores enable gate and scopes identifiers by version and game folder", RememberIdentity);
         yield return ("Quick Play history retains forty newest records and stable tie order", FortyLimit);
         yield return ("Quick Play history preserves older instance worlds past forty newer records from other instances", PerInstanceRetention);
         yield return ("Quick Play history recent returns five valid rows after filtering", RecentFiltering);
@@ -116,7 +116,7 @@ internal static class QuickPlayHistoryTests {
             int addresses = 0;
             fixture.OnData = name => { if (name == HistoryName) { addresses++; Equal(true, Monitor.IsEntered(fixture.Gate)); } };
             fixture.History.Remember(fixture.Record("World", "Same", Moment));
-            Equal(1, addresses);
+            Equal(2, addresses); // Derive the shared lock name, then read once with the lock held.
             Bytes(before, File.ReadAllBytes(fixture.HistoryPath));
             Equal(false, File.Exists(fixture.HistoryPath + ".pcl-backup"));
         }
@@ -164,8 +164,9 @@ internal static class QuickPlayHistoryTests {
         incoming.GameFolder = Path.Combine(fixture.Root, "different game folder");
         incoming.VersionPath = fixture.VersionPath.ToUpperInvariant();
         fixture.History.Remember(incoming);
-        Equal(2, fixture.Stored().Count);
-        JObject updated = fixture.Stored().OfType<JObject>().Single(item => (string?) item["identifier"] == "World");
+        Equal(3, fixture.Stored().Count);
+        Equal(1, fixture.Stored().OfType<JObject>().Count(item => (string?)item["name"] == "Old name"));
+        JObject updated = fixture.Stored().OfType<JObject>().Single(item => (string?) item["gameFolder"] == incoming.GameFolder);
         Equal("New name", (string?) updated["name"]);
         Equal(incoming.GameFolder, (string?) updated["gameFolder"]);
         Equal(false, fixture.Events.Contains("enabled"));
@@ -253,6 +254,17 @@ internal static class QuickPlayHistoryTests {
             VersionPath = pack11, GameFolder = pack11, Identifier = "P11-newest", Name = "P11-newest", PlayedUtc = Moment.AddMinutes(500)
         });
         Equal(400, bounded.Stored().Count);
+        using var crowded = new Fixture();
+        var crowdedRows = Enumerable.Range(0, 81).SelectMany(scope => Enumerable.Range(0, 6).Select(rank => new DerivedWorld {
+            VersionPath = Path.Combine(crowded.Root, scope.ToString()), GameFolder = crowded.Root,
+            Name = "World", Identifier = rank.ToString(), PlayedUtc = Moment.AddMinutes(10 * scope + rank)
+        })).ToArray();
+        crowded.WriteHistory(crowdedRows);
+        crowded.History.Remember(new DerivedWorld { VersionPath = crowdedRows[0].VersionPath, GameFolder = crowded.Root,
+            Identifier = "new", Name = "World", PlayedUtc = Moment.AddDays(1) });
+        var retained = crowded.History.ReadEntries().GroupBy(row => row.VersionPath).ToList();
+        Equal(81, retained.Count);
+        Equal(true, retained.All(group => group.Count() == 5));
         Equal("KeptAcrossCap", bounded.History.Recent(oldInstance, oldInstance).Single().Identifier);
         Equal(5, bounded.History.ReadEntries().Count(item => string.Equals(item.VersionPath, pack0, StringComparison.OrdinalIgnoreCase)));
         Equal("P0-39|P0-38|P0-37|P0-36|P0-35", string.Join("|", bounded.History.Recent(pack0, pack0).Select(item => item.Identifier)));
@@ -275,7 +287,7 @@ internal static class QuickPlayHistoryTests {
         for (int index = 0; index < 7; index++) records.Add(fixture.Record(index.ToString(), "Valid", Moment.AddMinutes(70 - index)));
         fixture.WriteHistory(records.ToArray());
         int allowsCalls = 0;
-        fixture.Allows = version => { allowsCalls++; Equal(true, Monitor.IsEntered(fixture.Gate)); return version != blockedVersion; };
+        fixture.Allows = version => { allowsCalls++; Equal(false, Monitor.IsEntered(fixture.Gate)); return version != blockedVersion; };
         bool blockedGuardSeen = false;
         fixture.Guard = (_, candidate) => {
             if (Path.GetFileName(candidate) == "blocked") blockedGuardSeen = true;
@@ -318,6 +330,31 @@ internal static class QuickPlayHistoryTests {
         Equal("World0", forA[0].Identifier);
         Equal(instanceA, forA[0].VersionPath);
         Equal(instanceA, checkedVersions.Single());
+
+        // Same VersionPath + Identifier across two distinct GameFolders must not overwrite each other.
+        string sharedVersion = Path.Combine(fixture.Root, "shared-ver");
+        string folder1 = Path.Combine(fixture.Root, "game-folder-1");
+        string folder2 = Path.Combine(fixture.Root, "game-folder-2");
+        Directory.CreateDirectory(sharedVersion);
+        fixture.IsolatedWorld(folder1, "SharedWorld");
+        fixture.IsolatedWorld(folder2, "SharedWorld");
+        fixture.History.Remember(new DerivedWorld {
+            VersionPath = sharedVersion, GameFolder = folder1, Identifier = "SharedWorld", Name = "Folder1World", PlayedUtc = Moment.AddDays(1)
+        });
+        fixture.History.Remember(new DerivedWorld {
+            VersionPath = sharedVersion, GameFolder = folder2, Identifier = "SharedWorld", Name = "Folder2World", PlayedUtc = Moment.AddDays(2)
+        });
+        Equal("Folder1World", fixture.History.Recent(sharedVersion, folder1).Single().Name);
+        Equal("Folder2World", fixture.History.Recent(sharedVersion, folder2).Single().Name);
+
+        // Caller filter predicate runs without holding the history gate to prevent lock inversion / deadlocks.
+        bool filterSawLock = true;
+        List<RecentWorldData> filteredOutsideLock = fixture.History.Recent(world => {
+            filterSawLock = Monitor.IsEntered(fixture.Gate);
+            return world.Name == "Folder1World";
+        });
+        Equal(false, filterSawLock);
+        Equal("Folder1World", filteredOutsideLock.Single().Name);
         fixture.Allows = null;
 
         Equal("World0", fixture.History.Recent(instanceA.ToUpperInvariant(), instanceA.ToUpperInvariant()).Single().Identifier);

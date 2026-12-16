@@ -71,6 +71,7 @@ PCLCS/Minecraft/PersonalOptionsRules.cs
 PCLCS/Minecraft/QuickPlayFlow.cs
 PCLCS/Minecraft/QuickPlayHistory.cs
 PCLCS/Minecraft/QuickPlayWorldRules.cs
+PCLCS/Minecraft/SafeHandleDeletion.cs
 PCLCS/Minecraft/RecentEnvironmentChanges.cs
 PCLCS/Minecraft/WorldBackupContracts.cs
 PCLCS/Minecraft/WorldBackupEngine.Restore.cs
@@ -332,6 +333,7 @@ PCLLF.Agent.Core/Tools/LauncherInstanceTools.cs
 PCLLF.Agent.Core/Tools/LauncherSettingsTools.cs
 PCLLF.Agent.Core/Tools/SystemControlTools.cs
 PCLLF.Agent.Core/Tools/WebSearchTools.cs
+PCLLF.Agent.Core/Tools/SafeWorkspaceHandleOps.cs
 PCLLF.Agent.Core/Tools/WorkspaceFileTools.cs
 PCLLF.Agent.Core/Web/WebSearchAndFetch.cs
 PCLLF.Agent.Core/Workspace/AgentWorkspaceGuard.cs

@@ -27,6 +27,22 @@ internal static class ResourceDetailLoaderFilterChecks
         environment.AssertNoForbiddenIo();
     }
 
+    private static void CheckDualFile<TVersion>(object controller, List<TVersion> files, Panel loaders)
+        where TVersion : ResourceVersionModelData {
+        var dual = files.Single(file => file.Id == "both");
+        dual.ResourceType = ResourceTypes.ModOrDataPack;
+        Native.Set(controller, "TargetResourceType", ResourceTypes.DataPack);
+        Native.Call(controller.GetType(), "LoadOnFinish", controller);
+        var packs = (List<TVersion>)Native.Call(controller.GetType(), "GetResults", controller)!;
+        Native.Check(packs.Count == 1 && ReferenceEquals(packs[0], dual) && loaders.Visibility == Visibility.Collapsed,
+            "Data pack detail must include dual files, exclude mod-only files and hide mod loaders.");
+        Native.Set(controller, "TargetResourceType", ResourceTypes.Mod);
+        Native.Call(controller.GetType(), "LoadOnFinish", controller);
+        var mods = (List<TVersion>)Native.Call(controller.GetType(), "GetResults", controller)!;
+        Native.Check(mods.Count == files.Count && mods.Contains(dual) && loaders.Visibility == Visibility.Visible,
+            "Returning to mod detail must retain dual files and restore the loader choices.");
+    }
+
     private static void CheckModernVersionActions() {
         var root = new Grid();
         root.Resources.MergedDictionaries.Add(GlassPageResources.GetSharedResources());
@@ -212,6 +228,7 @@ internal static class ResourceDetailLoaderFilterChecks
         loader.Output.RemoveAll(file => file.Id == "older");
         Native.Call(controller.GetType(), "LoadOnFinish", controller);
         CheckSingleVersion(versions, loaders, (FrameworkElement)Native.Get(page, "_filterCard")!);
+        CheckDualFile(controller, loader.Output, loaders);
         var downloads = (ResourceDetailDownloadHost<ModLoader.LoaderBase, ModNet.NetFile, ResourceVersion, ModMinecraft.McInstance>)
             Native.Get(controller, "download")!;
         var selected = BackupResourceChecks.Instance(Path.Combine(environment.Data, "versions", "selected"));
@@ -284,6 +301,7 @@ internal static class ResourceDetailLoaderFilterChecks
             loader.Output.RemoveAll(file => file.Id == "older");
             Native.Call(controller.GetType(), "LoadOnFinish", controller);
             CheckSingleVersion(page.PanFilter, loaders, page.CardFilter);
+            CheckDualFile(controller, loader.Output, loaders);
             foreach (var type in new[] { ResourceTypes.Mod, ResourceTypes.Map, ResourceTypes.DataPack, ResourceTypes.Shader, ResourceTypes.ResourcePack, ResourceTypes.ModPack }) {
                 var file = Files<classic::PCL.ResourceVersion>()[0];
                 file.ResourceType = type;

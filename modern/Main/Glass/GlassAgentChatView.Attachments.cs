@@ -855,6 +855,7 @@ internal sealed partial class GlassAgentChatView
     {
         _draftRevision++;
         _diagnosticReviewPending = false;
+        _startNewThreadForDiagnostic = false;
         _savedComposerDraftBeforeDiagnostic = null;
         _diagnosticReviewBar.Visibility = Visibility.Collapsed;
         _attachments.Clear();
