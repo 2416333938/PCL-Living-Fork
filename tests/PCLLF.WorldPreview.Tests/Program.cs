@@ -79,6 +79,41 @@ if (OperatingSystem.IsWindows() && Environment.Is64BitProcess)
     Check(seed.Spawn() == new WorldFeaturePin(96, -32, "出生点"), "spawn");
     var nearest = await seed.FindStructureAsync(0, -1408, -1264, 5, ct);
     Check(nearest is { X: -1408, Z: -1264 }, "structure search");
+    using var zeroSeed = new SeedWorldSource(0, "1.21.4");
+    var wellFrom1783 = await zeroSeed.FindStructureAsync(WorldDimension.Overworld, -1783, -3202, 16, ct);
+    Check(wellFrom1783 is { Type: 16 }, "desert well search returned no result");
+    var foundWell = wellFrom1783!.Value;
+    long wellDx = (long)foundWell.X - (-1783), wellDz = (long)foundWell.Z - (-3202);
+    long wellDistSq = wellDx * wellDx + wellDz * wellDz;
+    Check(wellDistSq <= 1361L * 1361L,
+        $"desert well search skipped closer candidate: got ({foundWell.X}, {foundWell.Z}) at dist {Math.Sqrt(wellDistSq):0.00}");
+    var wellFrom1782 = await zeroSeed.FindStructureAsync(WorldDimension.Overworld, -1782, -3202, 16, ct);
+    Check(wellFrom1782 is { X: -422, Z: -3202, Type: 16 },
+        $"unexpected desert well from (-1782, -3202): {wellFrom1782}");
+    var mapClampedAt1782 = await zeroSeed.QueryFeaturesAsync(WorldDimension.Overworld,
+        -1782 - 2048, -3202 - 2048, -1782 + 2048, -3202 + 2048, new([16], 256), ct);
+    Check(mapClampedAt1782.Count > 0 &&
+        mapClampedAt1782.Any(p => p is { X: -422, Z: -3202, Type: 16 }) &&
+        mapClampedAt1782.All(p => Math.Abs(p.X - (-1782)) <= 1360 && Math.Abs(p.Z - (-3202)) <= 1360),
+        "QueryFeaturesAsync did not return the in-range well within the ±1360 dense structure clamp");
+    var mapClampedAt1783 = await zeroSeed.QueryFeaturesAsync(WorldDimension.Overworld,
+        -1783 - 2048, -3202 - 2048, -1783 + 2048, -3202 + 2048, new([16], 256), ct);
+    Check(!mapClampedAt1783.Any(p => p is { X: -422, Z: -3202, Type: 16 }) &&
+        mapClampedAt1783.All(p => Math.Abs(p.X - (-1783)) <= 1360 && Math.Abs(p.Z - (-3202)) <= 1360),
+        "QueryFeaturesAsync did not exclude out-of-clamp desert well at (-422, -3202)");
+    var stronghold = await seed.FindStructureAsync(WorldDimension.Overworld, -1676, 1988, 25, ct);
+    Check(stronghold == new WorldFeaturePin(-1676, 1988, "要塞", 25), "stronghold search regression");
+    var geode = await seed.FindStructureAsync(WorldDimension.Overworld, 0, 0, 17, ct);
+    Check(geode is { Type: 17 }, "dense geode search returned no result");
+    var foundGeode = geode!.Value;
+    long geodeDistSq = (long)foundGeode.X * foundGeode.X + (long)foundGeode.Z * foundGeode.Z;
+    int geodeCheckRadius = (int)Math.Ceiling(Math.Sqrt(geodeDistSq)) + 64;
+    var nearbyGeodes = await seed.QueryFeaturesAsync(WorldDimension.Overworld,
+        -geodeCheckRadius, -geodeCheckRadius, geodeCheckRadius, geodeCheckRadius, new([17], 2048), ct);
+    Check(nearbyGeodes.Count > 0, "dense geode reference query returned no candidates");
+    long minGeodeDistSq = nearbyGeodes.Min(p => (long)p.X * p.X + (long)p.Z * p.Z);
+    Check(geodeDistSq == minGeodeDistSq && nearbyGeodes.Any(p => p.X == foundGeode.X && p.Z == foundGeode.Z && p.Type == 17),
+        $"dense geode search did not return the nearest geode: got ({foundGeode.X}, {foundGeode.Z}) distSq={geodeDistSq}, expected minDistSq={minGeodeDistSq}");
     var biome = await seed.FindBiomeAsync(0, -1, 0, 64, "ocean", ct);
     Check(biome is { X: -1, Z: 0 }, "biome search uses selected Y");
     foreach (var dim in Enum.GetValues<WorldDimension>())
