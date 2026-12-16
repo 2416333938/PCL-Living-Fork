@@ -16,6 +16,10 @@ internal static class WorldBackupPipelineTests {
         yield return ("world backup pipeline commit faults cancellation and persisted journal recovery preserve current world", RestoreFailureAndRecovery);
         yield return ("world backup restore rollback preserves concurrent external writes and modified files", RestoreRollbackPreservesConcurrentWrites);
         yield return ("world backup recovery transient lock leaves externalWritePreserved unset and retries cleanly", RestoreRecoveryTransientLockAllowsRetry);
+        yield return ("committed restore preserves external changes to the previous world", PreservePreviousWorld);
+        foreach (string mode in new[] { "locked", "interrupted", "new-content", "bad-archive", "preserved", "unreadable", "archive-lease", "missing-world" })
+            yield return ("previous world cleanup: " + mode, () => RetryPreviousCleanup(mode));
+        yield return ("directory-only previous world cleanup resumes without accepting unrecorded changes", DirectoryCleanupRecovery);
         yield return ("world cleanup resumes across deletion and legacy checkpoints", InterruptedStageCleanup);
         yield return ("failed partial world extraction journals and preserves an external write", PartialExtraction);
         yield return ("world backup workflow keeps confirmation output stopped and rejected-worker boundaries", WorkflowLifecycle);
@@ -448,6 +452,162 @@ internal static class WorldBackupPipelineTests {
             Throws<IOException>(() => context.Engine.RecoverPending(context.Owner.GameFolder, CancellationToken.None));
             Equal(true, JObject.Parse(File.ReadAllText(journalFile!))["externalWritePreserved"]?.ToObject<bool>() == true);
             Sequence(new byte[] { 4 }, File.ReadAllBytes(Path.Combine(stage, "remaining.dat")));
+        }
+    }
+
+    private static void PreservePreviousWorld() {
+        foreach (string change in new[] { "extra", "changed", "missing", "directory", "session", "new-lock" }) {
+            using Fixture fixture = new();
+            Context context = new(fixture);
+            string game = context.Owner.GameFolder;
+            string world = context.World("World A", [1]);
+            string id = context.Engine.CaptureWorld(game, "World A", "manual", 50, CancellationToken.None);
+            File.WriteAllBytes(Path.Combine(world, "level.dat"), [9]);
+            File.WriteAllBytes(Path.Combine(world, "a.dat"), [7]);
+            if (change == "session") File.WriteAllBytes(Path.Combine(world, "session.lock"), [3]);
+            string previous = "";
+            string? undo = context.Engine.Restore(game, id, 1, CancellationToken.None, phase => {
+                if (phase != 2) return;
+                previous = Directory.GetDirectories(Path.Combine(game, "saves"), ".pcl-world-*.before").Single();
+                switch (change) {
+                    case "extra": File.WriteAllBytes(Path.Combine(previous, "external.dat"), [5]); break;
+                    case "changed": File.WriteAllBytes(Path.Combine(previous, "level.dat"), [6]); break;
+                    case "missing": File.Delete(Path.Combine(previous, "level.dat")); break;
+                    case "directory": Directory.CreateDirectory(Path.Combine(previous, "external")); break;
+                    default: File.WriteAllBytes(Path.Combine(previous, "session.lock"), [4]); break;
+                }
+            });
+            Sequence(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(world, "level.dat")));
+            Equal(true, Directory.Exists(previous));
+            Equal(true, context.Events.Any(message => message.StartsWith("hint:") && message.Contains(previous)));
+            Equal(false, context.Engine.HasPendingRecovery(game));
+            context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+            Sequence(new byte[] { 7 }, File.ReadAllBytes(Path.Combine(previous, "a.dat")));
+            if (change == "extra") Sequence(new byte[] { 5 }, File.ReadAllBytes(Path.Combine(previous, "external.dat")));
+            if (change == "changed") Sequence(new byte[] { 6 }, File.ReadAllBytes(Path.Combine(previous, "level.dat")));
+            if (change == "directory") Equal(true, Directory.Exists(Path.Combine(previous, "external")));
+            if (change is "session" or "new-lock") Sequence(new byte[] { 4 }, File.ReadAllBytes(Path.Combine(previous, "session.lock")));
+            Equal("World A", (string?)context.Engine.Metadata(game, undo!)["world"]);
+        }
+    }
+
+    private static void RetryPreviousCleanup(string mode) {
+        using Fixture fixture = new();
+        Context context = new(fixture);
+        string game = context.Owner.GameFolder;
+        string world = context.World("World A", [1]);
+        string id = context.Engine.CaptureWorld(game, "World A", "manual", 50, CancellationToken.None);
+        File.WriteAllBytes(Path.Combine(world, "level.dat"), [9]);
+        File.WriteAllBytes(Path.Combine(world, "a.dat"), [7]);
+        string previous = "";
+        FileStream? writer = null;
+        string? undo;
+        try {
+            undo = context.Engine.Restore(game, id, 1, CancellationToken.None, phase => {
+                if (phase != 2) return;
+                previous = Directory.GetDirectories(Path.Combine(game, "saves"), ".pcl-world-*.before").Single();
+                writer = new FileStream(Path.Combine(previous, "level.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            });
+            Equal(true, context.Engine.HasPendingRecovery(game));
+            if (mode == "locked") {
+                context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+                Equal(true, context.Engine.HasPendingRecovery(game));
+                Throws<IOException>(() => context.Engine.RecoverPending(game, CancellationToken.None));
+            }
+            Sequence(new byte[] { 7 }, File.ReadAllBytes(Path.Combine(previous, "a.dat")));
+            Sequence(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(world, "level.dat")));
+        } finally { writer?.Dispose(); }
+        string store = context.Engine.Store(game);
+        string file = Directory.GetFiles(Path.Combine(store, "transactions"), "*.json").Single();
+        JObject journal = JObject.Parse(File.ReadAllText(file));
+        Equal(true, (bool)journal["complete"]!);
+        if (mode == "interrupted") {
+            journal["deletingBeforeFile"] = "a.dat";
+            File.WriteAllText(file, journal.ToString(), Utf8);
+            File.Delete(Path.Combine(previous, "a.dat"));
+        }
+        if (mode == "new-content") File.WriteAllBytes(Path.Combine(previous, "level.dat"), [6]);
+        string undoFolder = Path.Combine(store, "points", undo!);
+        string archive = Path.Combine(undoFolder, "world.zip");
+        if (mode == "bad-archive") {
+            byte[] original = File.ReadAllBytes(archive);
+            File.WriteAllBytes(archive, [0, 1, 2]);
+            context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+            Throws<IOException>(() => context.Engine.RecoverPending(game, CancellationToken.None));
+            Sequence(new byte[] { 9 }, File.ReadAllBytes(Path.Combine(previous, "level.dat")));
+            Equal(true, context.Engine.HasPendingRecovery(game));
+            File.WriteAllBytes(archive, original);
+        }
+        if (mode == "preserved") {
+            journal["beforePreserved"] = true;
+            File.WriteAllText(file, journal.ToString(), Utf8);
+            using var session = new FileStream(Path.Combine(previous, "session.lock"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+            Equal(false, context.Engine.HasPendingRecovery(game));
+            Sequence(new byte[] { 9 }, File.ReadAllBytes(Path.Combine(previous, "level.dat")));
+            return;
+        }
+        if (mode == "unreadable") {
+            // Directory.Exists returns false for this obstruction, as it does for access denied.
+            string displaced = previous + "-displaced";
+            Directory.Move(previous, displaced);
+            File.WriteAllText(previous, "external");
+            context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+            Equal(true, File.Exists(file));
+            Equal("external", File.ReadAllText(previous));
+            File.Delete(previous);
+            Directory.Move(displaced, previous);
+        }
+        if (mode == "missing-world") {
+            Directory.Move(world, world + "-moved");
+            Throws<IOException>(() => context.Engine.RecoverBeforeLaunch(game, CancellationToken.None));
+            Equal(true, File.Exists(file));
+            Directory.Move(world + "-moved", world);
+        }
+        bool checkedArchive = false, visitedUndo = false;
+        if (mode == "archive-lease") {
+            context.Host.RemoveExtendedPrefix = path => {
+                if (path == undoFolder) visitedUndo = true;
+                if (visitedUndo && path == previous && !checkedArchive) {
+                    Throws<IOException>(() => File.Open(archive, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete).Dispose());
+                    checkedArchive = true;
+                }
+                return path;
+            };
+        }
+        context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+        if (mode == "archive-lease") {
+            Equal(true, checkedArchive);
+            using var released = File.Open(archive, FileMode.Open, FileAccess.Write, FileShare.None);
+        }
+        Sequence(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(world, "level.dat")));
+        if (mode == "new-content") Sequence(new byte[] { 6 }, File.ReadAllBytes(Path.Combine(previous, "level.dat")));
+        else AssertClean(context);
+    }
+
+    private static void DirectoryCleanupRecovery() {
+        foreach (bool interrupted in new[] { false, true }) {
+            using Fixture fixture = new();
+            Context context = new(fixture);
+            string game = context.Owner.GameFolder;
+            string world = context.World("World A", [1]);
+            string id = context.Engine.CaptureWorld(game, "World A", "manual", 50, CancellationToken.None);
+            File.Delete(Path.Combine(world, "level.dat"));
+            Directory.CreateDirectory(Path.Combine(world, "empty", "child"));
+            string undo = context.Engine.CaptureWorld(game, "World A", "恢复前自动保存", 50, CancellationToken.None);
+            string tx = Guid.NewGuid().ToString("N");
+            string previous = Path.Combine(game, "saves", ".pcl-world-" + tx + ".before");
+            Directory.Move(world, previous);
+            context.World("World A", [1]);
+            Directory.Delete(Path.Combine(previous, "empty", "child"));
+            string folder = Directory.CreateDirectory(Path.Combine(context.Engine.Store(game), "transactions")).FullName;
+            var journal = new JObject { ["gameFolder"] = game, ["world"] = "World A", ["point"] = id,
+                ["existed"] = true, ["complete"] = true, ["undo"] = undo, ["deletingBeforeDirectories"] = interrupted };
+            File.WriteAllText(Path.Combine(folder, tx + ".json"), journal.ToString(), Utf8);
+            context.Engine.RecoverBeforeLaunch(game, CancellationToken.None);
+            Equal(!interrupted, Directory.Exists(previous));
+            Equal(false, context.Engine.HasPendingRecovery(game));
+            Sequence(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(world, "level.dat")));
         }
     }
 

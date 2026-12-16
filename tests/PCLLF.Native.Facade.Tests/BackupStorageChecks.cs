@@ -29,7 +29,7 @@ internal static class BackupStorageChecks {
             profileProperty.SetValue(null,profile);worldProperty.SetValue(null,null);historyProperty.SetValue(null,null);
             PageSetupSystem page=new(); Native.Call(typeof(PageSetupSystem),"RefreshBackupStorage",page);
             var label=Part<System.Windows.Controls.TextBox>(page,"TextBackupStoragePath");var button=Part<System.Windows.Controls.Button>(page,"BtnBackupStorageChoose");
-            Native.Check(label.Text==profile && label.IsReadOnly && button.Content?.ToString()=="选择" && button.IsEnabled,"Settings did not reuse the native path textbox and picker button.");
+            Native.Check(label.Text==profile && label.IsReadOnly && button.Content?.ToString()=="更改" && button.IsEnabled,"Settings did not reuse the native path textbox and picker button.");
             int confirmations=0;
             Native.Set(page,"SelectBackupFolder",new Func<string>(()=>""));
             Native.Set(page,"ConfirmBackupMove",new Func<string,string,bool>((_,_)=>{confirmations++;return false;}));

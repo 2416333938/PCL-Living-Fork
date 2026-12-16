@@ -78,9 +78,15 @@ internal static class BackupPreferenceChecks {
             Native.Call(typeof(PageSetupSystem), "RefreshBackupRetention", globalPage);
             var globalWorldPolicy = Part<ComboBox>(globalPage, "ComboWorldBackupRetention");
             var globalCreate = Part<CheckBox>(globalPage, "CheckHistoryAutoCreate");
+            static string? RowTitle(FrameworkElement control) {
+                for (DependencyObject? parent = control.Parent; parent is not null; parent = LogicalTreeHelper.GetParent(parent))
+                    if (parent is GlassSettingItem row) return row.Title;
+                return null;
+            }
             Native.Check(SettingService.GetKey(globalCreate) == "LaunchEnvironmentHistoryAutoEnabled" &&
-                Part<TextBlock>(globalPage, "LabHistoryAutoCreate").Text == "自动创建" &&
-                Part<TextBlock>(globalPage, "LabHistoryPolicy").Text == "保留策略" && Grid.GetColumn(globalWorldPolicy) == 1,
+                RowTitle(globalCreate) == "自动创建还原点" &&
+                RowTitle(Part<ComboBox>(globalPage, "ComboHistoryRetention")) == "还原点保留策略" &&
+                RowTitle(globalWorldPolicy) == "存档备份保留策略",
                 "Global restore-point creation or labeled policy rows are missing.");
             foreach (string controlName in new[] { "CheckWorldBackupAuto", "CheckHistoryAutoCreate", "TextWorldBackupRetention", "TextHistoryRetention" })
                 SettingService.RefreshSettings(Part<FrameworkElement>(globalPage, controlName));
