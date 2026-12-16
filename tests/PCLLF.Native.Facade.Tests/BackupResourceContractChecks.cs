@@ -27,7 +27,7 @@ internal static class BackupResourceContractChecks
             Native.Check(sample.Control.CommandBindings.Count == before + sample.Added, "Same clipboard value repeated the change callback."); sample.Control.SetValue(property, false); sample.Control.SetValue(property, true);
             Native.Check(sample.Control.CommandBindings.Count == before + sample.Added * 2, "Clipboard false/true lost original accumulation."); sample.Control.CommandBindings.Clear();
         }
-        PackDetails(root, "测试补充信息");
+        PackDetails(root, "\U0001F30D"); // A surrogate pair must straddle the 180-code-unit boundary.
         Console.WriteLine("PASS backup-resources contracts: actual attached DP/page state, enum/field maps, independent Windows names/extensions/messages, cultures and JSON/UTF16 edge cases.");
     }
 
