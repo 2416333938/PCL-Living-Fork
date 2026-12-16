@@ -854,6 +854,9 @@ internal sealed partial class GlassAgentChatView
     private void ClearDraft()
     {
         _draftRevision++;
+        _diagnosticReviewPending = false;
+        _savedComposerDraftBeforeDiagnostic = null;
+        _diagnosticReviewBar.Visibility = Visibility.Collapsed;
         _attachments.Clear();
         _inputBox.Clear();
         RefreshAttachments();
