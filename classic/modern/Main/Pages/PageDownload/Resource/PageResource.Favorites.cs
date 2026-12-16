@@ -21,6 +21,7 @@ public partial class PageResource {
     private ResourceTypes? FavoriteCategory;
     private IReadOnlyList<ResourceFavorite> FavoriteEntries;
     private Exception FavoriteError;
+    private long FavoriteVersionCacheRevision = -1;
     private ResourceFavoriteFilter FavoriteQuery = new();
     private TextBlock FavoriteStatus;
     private bool FavoriteLoading, FavoriteRebuilding;
@@ -155,7 +156,8 @@ public partial class PageResource {
             if (force) PresentFavoriteEntries();
             return;
         }
-        if (!force && ReferenceEquals(entries, FavoriteEntries) && ReferenceEquals(error, FavoriteError)) return;
+        bool versionCacheChanged = FavoriteVersionCacheRevision != ResourceVersion.ProjectFilesCache.Revision;
+        if (!force && !versionCacheChanged && ReferenceEquals(entries, FavoriteEntries) && ReferenceEquals(error, FavoriteError)) return;
         FavoriteEntries = entries; FavoriteError = error;
         if (selectedFavorites.Count > 0)
             selectedFavorites.IntersectWith(entries.Where(IsSelectableFavorite).Select(entry => entry.Identity));
@@ -339,19 +341,35 @@ public partial class PageResource {
         return grid;
     }
 
+    private static (IReadOnlyDictionary<string, ModLoaders> Pairs, bool Partial) CachedFavoriteVersionLoaders(ResourceFavorite entry) =>
+        ResourceVersion.ProjectFilesCache.TryGetValue(ResourceProjectKey.Get(entry.Identity.Platform, entry.Identity.ProjectId), out var cached)
+            ? (ResourceFavorite.BuildVersionLoaders(cached, out bool partial), partial)
+            : (null, false);
+
     private void RenderFavorites() {
+        long versionCacheRevision = ResourceVersion.ProjectFilesCache.Revision;
         var all = FavoriteEntries ?? Array.Empty<ResourceFavorite>();
-        var shown = all.Where(entry => FavoriteQuery.Matches(entry)).ToArray();
+        var evaluated = all
+            .Select(entry => {
+                var cached = CachedFavoriteVersionLoaders(entry);
+                return (Entry: entry, State: FavoriteQuery.Evaluate(entry, verifiedVersionLoaders: cached.Pairs, verifiedVersionLoadersPartial: cached.Partial));
+            })
+            .Where(item => item.State != ResourceFavoriteCompatibilityState.Mismatch)
+            .OrderBy(item => item.State == ResourceFavoriteCompatibilityState.Unverified ? 1 : 0)
+            .ToArray();
+        FavoriteVersionCacheRevision = versionCacheRevision;
+        var shown = evaluated.Select(item => item.Entry).ToArray();
         int size = resultPageSize;
         int pages = Math.Max(1, (shown.Length + size - 1) / size); Page = Math.Clamp(Page, 0, pages - 1);
         PanProjects.Children.Clear();
         favoriteChecks.Clear();
-        var projects = shown.Skip(Page * size).Take(size)
-            .Select(entry => (Entry: entry, Project: new ResourceProject(entry.ProjectJson))).ToArray();
+        var projects = evaluated.Skip(Page * size).Take(size)
+            .Select(item => (item.Entry, item.State, Project: new ResourceProject(item.Entry.ProjectJson))).ToArray();
         favoriteNotesButton.Visibility = projects.Length > 0 && ResourceNotes.HasAny(projects.Select(item => item.Project)) ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var (entry, project) in projects) {
+        foreach (var (entry, state, project) in projects) {
             var row = project.ToResourceItem(FavoriteQuery.GameVersion is null, FavoriteQuery.Loader == ModLoaders.None,
-                FavoriteCategory, ShowStatistics: false);
+                FavoriteCategory, ShowStatistics: false,
+                CompatibilityNotice: state == ResourceFavoriteCompatibilityState.Unverified ? "兼容性待确认" : null);
             PanProjects.Children.Add(FavoriteRow(entry, row));
             if (showNotes && ResourceNotes.Get(project) is { } note) {
                 PanProjects.Children.Add(new TextBlock { Text = ResourceNotes.Quote(note), Margin = new Thickness(48 + FavoriteSelectionColumnWidth, 0, 16, 6),
