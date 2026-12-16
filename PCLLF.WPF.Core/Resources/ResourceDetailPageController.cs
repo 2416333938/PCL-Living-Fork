@@ -55,7 +55,7 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
         switch (type) {
             case ResourceTypes.Any: return results.Where(file => file.ResourceType != ResourceTypes.Plugin).ToList();
             case ResourceTypes.Shader: case ResourceTypes.ResourcePack: return results;
-            default: return results.Where(file => file.ResourceType == type).ToList();
+            default: return results.Where(file => (file.ResourceType & type) != 0).ToList();
         }
     }
     public void LoadOnFinish() {
@@ -83,9 +83,11 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
             }
         }
 
-        var loaders = results.Where(file => file.ResourceType == ResourceTypes.Mod)
-            .SelectMany(file => file.ModLoaders.Flags()).Distinct()
-            .OrderBy(loader => loader.ToString(), StringComparer.Ordinal).ToArray();
+        var loaders = TargetResourceType == ResourceTypes.DataPack
+            ? Array.Empty<ModLoaders>()
+            : results.Where(file => file.ResourceType.HasFlagF(ResourceTypes.Mod))
+                .SelectMany(file => file.ModLoaders.Flags()).Distinct()
+                .OrderBy(loader => loader.ToString(), StringComparer.Ordinal).ToArray();
         if (loaders.Contains(TargetLoaders)) LoaderFilter = TargetLoaders;
         if (loaders.Length > 0) {
             foreach (ModLoaders loader in loaders.Prepend(ModLoaders.None)) {
@@ -105,11 +107,12 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
     }
     public void UpdateFilterResult() {
         List<TVersion> results = GetResults();
-        bool groupByLoader = LoaderFilter != ModLoaders.None || Project.ModLoaders.Flags().Skip(1).Any() ||
-            results.Where(file => file.ResourceType == ResourceTypes.Mod)
-                .SelectMany(file => file.ModLoaders.Flags()).Distinct().Skip(1).Any();
-        if (LoaderFilter != ModLoaders.None)
-            results = results.Where(file => file.ResourceType == ResourceTypes.Mod && (file.ModLoaders & LoaderFilter) != 0).ToList();
+        bool showLoaders = TargetResourceType != ResourceTypes.DataPack;
+        bool groupByLoader = showLoaders && (LoaderFilter != ModLoaders.None || Project.ModLoaders.Flags().Skip(1).Any() ||
+            results.Where(file => file.ResourceType.HasFlagF(ResourceTypes.Mod))
+                .SelectMany(file => file.ModLoaders.Flags()).Distinct().Skip(1).Any());
+        if (showLoaders && LoaderFilter != ModLoaders.None)
+            results = results.Where(file => file.ResourceType.HasFlagF(ResourceTypes.Mod) && (file.ModLoaders & LoaderFilter) != 0).ToList();
         bool showTarget = (LoaderFilter == ModLoaders.None || TargetLoaders == ModLoaders.None || TargetLoaders == LoaderFilter) &&
             (!Same(TargetVersion, "") || TargetLoaders != ModLoaders.None);
         string targetCard = showTarget ? (TargetLoaders != ModLoaders.None ? TargetLoaders + " " : "") + TargetVersion + "（所选版本）" : "";
@@ -118,7 +121,7 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
             if (VersionFilter is not null && !Same(GetGroupedVersionName(gameVersion, GroupedDrop, GroupedOld), VersionFilter)) continue;
             string name = GetGroupedVersionName(gameVersion, false, false);
             List<string> loaders = new();
-            if (groupByLoader && version.ResourceType == ResourceTypes.Mod && McVersion.IsStandardFormat(name))
+            if (groupByLoader && version.ResourceType.HasFlagF(ResourceTypes.Mod) && McVersion.IsStandardFormat(name))
                 loaders.AddRange(version.ModLoaders.Flags().Where(value => LoaderFilter == ModLoaders.None || value == LoaderFilter).Select(value => value + " "));
             if (!loaders.Any()) loaders.Add("");
             foreach (string loader in loaders) {

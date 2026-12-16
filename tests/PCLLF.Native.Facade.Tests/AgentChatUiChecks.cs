@@ -625,25 +625,29 @@ internal static class AgentChatUiChecks
             var diagConfirm = (Button)Native.Get(view, "_diagnosticConfirmBtn")!;
             var diagThread = (AgentChatThreadRecord)Native.Get(view, "_activeThread")!;
 
-            // Pre-existing draft text + attachment survive opening and canceling crash diagnosis while idle.
+            // Pre-existing conversation + draft text + attachment survive opening and canceling crash diagnosis while idle.
+            diagThread.Messages.Add(new AgentChatMessageRecord { Role = "user", Text = "之前的聊天内容" });
             diagInput.Text = "正在编辑的草稿";
             attachments.Add(png);
             Native.Call(view.GetType(), "RefreshAttachments", view);
             view.StartCrashDiagnosis("Synthetic crash report with C:\\Users\\Test\\secret-server.local");
             window.UpdateLayout();
             VisualAssetChecks.Drain();
-            Native.Check(!view.IsBusy && diagThread.Messages.Count == 0 && diagBar.Visibility == Visibility.Visible &&
+            Native.Check(!view.IsBusy && ReferenceEquals(Native.Get(view, "_activeThread"), diagThread) &&
+                diagThread.Messages.Count == 1 && diagBar.Visibility == Visibility.Visible &&
                 diagTitle.Text.Contains("example.invalid", StringComparison.Ordinal) &&
                 diagInput.Text.Contains("secret-server.local", StringComparison.Ordinal) &&
                 attachments.Count == 1 && ReferenceEquals(attachments[0], png),
-                "Crash diagnosis auto-submitted, dropped pre-existing attachments, or failed to show destination preview banner.");
+                "Crash diagnosis auto-submitted, switched conversations prematurely, dropped pre-existing attachments, or failed to show destination preview banner.");
             diagCancel.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             window.UpdateLayout();
             VisualAssetChecks.Drain();
-            Native.Check(!view.IsBusy && diagThread.Messages.Count == 0 && diagBar.Visibility == Visibility.Collapsed &&
+            Native.Check(!view.IsBusy && ReferenceEquals(Native.Get(view, "_activeThread"), diagThread) &&
+                diagThread.Messages.Count == 1 && diagBar.Visibility == Visibility.Collapsed &&
                 diagInput.Text == "正在编辑的草稿" && attachments.Count == 1 && ReferenceEquals(attachments[0], png) &&
                 strip.Visibility == Visibility.Visible,
-                "Canceling idle crash diagnosis preview lost pre-existing composer draft or attachment.");
+                "Canceling idle crash diagnosis preview lost active conversation, pre-existing composer draft, or attachment.");
+            diagThread.Messages.Clear();
 
             // Pre-existing draft text + attachment also survive opening and canceling crash diagnosis while a reply is in flight.
             Native.Set(view, "_isBusy", true);

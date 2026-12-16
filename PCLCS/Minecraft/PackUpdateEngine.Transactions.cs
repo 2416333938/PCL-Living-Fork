@@ -134,6 +134,7 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
             checkedCount = checked(checkedCount + 1);
         }
         string txDir = Path.GetDirectoryName(box)!;
+        using FileStream txLock = AcquireTransactionLock(txDir);
         JObject log = new(new JProperty("complete", false), new JProperty("gameRoot", Path.GetFullPath(gameRoot)), new JProperty("files", new JArray()));
         JArray logFiles = (JArray)log["files"]!;
         for (int index = 0; index < operations.Count; index++) {
@@ -303,35 +304,52 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
     private static bool VerifyAndDeleteLocked(string path, string? expectedDigest) =>
         TryVerifyAndDeleteLocked(path, expectedDigest, out _) == LockedDeleteResult.Deleted;
 
+    private FileStream AcquireTransactionLock(string txDir) {
+        Directory.CreateDirectory(txDir);
+        string lockPath = Path.Combine(txDir, "transaction.lock");
+        host.EnsureWithin(txDir, lockPath);
+        try {
+            return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            throw new IOException("另一个更新或恢复任务正在占用此事务目录，请等待完成后重试：" + txDir, ex);
+        }
+    }
+
+    private static string AllocateUniqueConflictBackupPath(string preferredPath) {
+        if (!File.Exists(preferredPath)) return preferredPath;
+        for (int suffix = 1; suffix <= 1000; suffix++) {
+            string candidate = preferredPath + "." + suffix;
+            if (!File.Exists(candidate)) return candidate;
+        }
+        return preferredPath + "." + Guid.NewGuid().ToString("N");
+    }
+
     private static LockedDeleteResult TryVerifyAndDeleteLocked(string path, string? expectedDigest, out string? errorMessage) {
         errorMessage = null;
         if (string.IsNullOrEmpty(expectedDigest))
             return File.Exists(path) ? LockedDeleteResult.ContentMismatch : LockedDeleteResult.NotFound;
         string normalized = NormalizeHash(expectedDigest!);
         string algorithm = normalized.Split(':')[0];
-        try {
-            // Omitting FileShare.Write rejects active writers and prevents writes between digest verification and File.Delete.
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
-            if (!Same(DigestOpenStream(stream, algorithm), normalized)) return LockedDeleteResult.ContentMismatch;
-            File.Delete(path);
-            return LockedDeleteResult.Deleted;
-        } catch (FileNotFoundException) {
-            return LockedDeleteResult.NotFound;
-        } catch (DirectoryNotFoundException) {
-            return LockedDeleteResult.NotFound;
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            errorMessage = ex.Message;
-            return LockedDeleteResult.IoError;
-        }
+        HandleDeleteStatus status = SafeHandleDeletion.TryVerifyAndDelete(
+            path,
+            stream => Same(DigestOpenStream(stream, algorithm), normalized),
+            out errorMessage);
+        return status switch {
+            HandleDeleteStatus.Deleted => LockedDeleteResult.Deleted,
+            HandleDeleteStatus.NotFound => LockedDeleteResult.NotFound,
+            HandleDeleteStatus.ContentMismatch or HandleDeleteStatus.ReparsePoint => LockedDeleteResult.ContentMismatch,
+            _ => LockedDeleteResult.IoError
+        };
     }
 
-    private static bool CopyLockedWithDigest(string source, string destination, string algorithm, out string? digest, out string? errorMessage) {
+    private static bool CopyLockedWithDigest(string source, string destination, string algorithm, out string? digest, out string? errorMessage, out string actualDestination) {
         digest = null;
         errorMessage = null;
+        actualDestination = destination;
         string temp = destination + ".pcl-copy-" + Guid.NewGuid().ToString("N");
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            using (FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Delete))
+            using (FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (FileStream output = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (HashAlgorithm hasher = CreateHashAlgorithm(algorithm)) {
                 byte[] buffer = new byte[64 * 1024];
@@ -347,8 +365,18 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
                 output.Flush(true);
                 digest = algorithm + ":" + BitConverter.ToString(hasher.Hash!).Replace("-", "").ToLowerInvariant();
             }
-            if (File.Exists(destination)) File.Replace(temp, destination, null);
-            else File.Move(temp, destination);
+            for (int attempt = 0; attempt < 16; attempt++) {
+                string candidate = AllocateUniqueConflictBackupPath(destination);
+                try {
+                    File.Move(temp, candidate);
+                    actualDestination = candidate;
+                    return true;
+                } catch (IOException) when (File.Exists(candidate)) {
+                }
+            }
+            string fallback = destination + "." + Guid.NewGuid().ToString("N");
+            File.Move(temp, fallback);
+            actualDestination = fallback;
             return true;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             errorMessage = ex.Message;
@@ -359,11 +387,12 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
     }
 
     private static string TryCopyUnmutatedConflict(string source, string conflictBackupPath) {
-        if (CopyLockedWithDigest(source, conflictBackupPath, "sha1", out _, out _)) return conflictBackupPath;
+        if (CopyLockedWithDigest(source, conflictBackupPath, "sha1", out _, out _, out string actual)) return actual;
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(conflictBackupPath)!);
-            File.Copy(source, conflictBackupPath, overwrite: true);
-            return conflictBackupPath;
+            string unique = AllocateUniqueConflictBackupPath(conflictBackupPath);
+            File.Copy(source, unique, overwrite: false);
+            return unique;
         } catch (IOException) {
             return source;
         } catch (UnauthorizedAccessException) {
@@ -437,10 +466,11 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
                     FailureMessage: "替换后未能校验被替换的原文件，已保留交换文件：" + swapped + (string.IsNullOrEmpty(swapError) ? "" : "（" + swapError + "）"),
                     ConfirmedConflict: false);
             }
-            // Displaced file differs from expectedBeforeDigest (concurrent save B). Copy under FileShare.Delete before touching swapped.
-            if (!CopyLockedWithDigest(swapped, conflictBackupPath, digestAlgorithm, out string? swappedDigest, out _)) {
+            // Displaced file differs from expectedBeforeDigest (concurrent save B). Copy under exclusive read before touching swapped.
+            if (!CopyLockedWithDigest(swapped, conflictBackupPath, digestAlgorithm, out string? swappedDigest, out _, out string preservedConflictPath)) {
                 return new(swapped, DestinationUnrestored: true, HasFailure: true, ConfirmedConflict: true);
             }
+            conflictBackupPath = preservedConflictPath;
             // Only restore B back to destination if destination still holds incoming C; never overwrite a newer external save D.
             if (!MatchesLocked(destination, expectedAfterDigest, out _)) {
                 bool swappedCleaned = VerifyAndDeleteLocked(swapped, swappedDigest);
@@ -472,14 +502,14 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
             // Newer external save D arrived before restore (or restoreDisplaced is locked/unreadable). Preserve BOTH B and D!
             string newerBackupPath = conflictBackupPath + ".newer.bak";
             string preservedNewerPath = restoreDisplaced;
-            if (CopyLockedWithDigest(restoreDisplaced, newerBackupPath, digestAlgorithm, out string? newerDigest, out _)) {
-                preservedNewerPath = newerBackupPath;
+            if (CopyLockedWithDigest(restoreDisplaced, newerBackupPath, digestAlgorithm, out string? newerDigest, out _, out string uniqueNewerBackup)) {
+                preservedNewerPath = uniqueNewerBackup;
                 if (MatchesLocked(destination, swappedDigest, out _)) {
                     string secondDisplaced = destination + ".pcl-restore-b-" + Guid.NewGuid().ToString("N");
                     try {
                         File.Replace(restoreDisplaced, destination, secondDisplaced);
                         if (!VerifyAndDeleteLocked(secondDisplaced, swappedDigest)) {
-                            preservedNewerPath = newerBackupPath + " / " + secondDisplaced;
+                            preservedNewerPath = uniqueNewerBackup + " / " + secondDisplaced;
                         }
                     } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                         _ = VerifyAndDeleteLocked(restoreDisplaced, newerDigest);
@@ -531,10 +561,11 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
                 FailureMessage: "删除后未能校验原文件，已保留交换文件：" + swapped + (string.IsNullOrEmpty(swapError) ? "" : "（" + swapError + "）"),
                 ConfirmedConflict: false);
         }
-        // ContentMismatch: swapped holds concurrent save B. Preserve under FileShare.Delete before restoring.
-        if (!CopyLockedWithDigest(swapped, conflictBackupPath, digestAlgorithm, out string? swappedDigest, out _)) {
+        // ContentMismatch: swapped holds concurrent save B. Preserve under exclusive read before restoring.
+        if (!CopyLockedWithDigest(swapped, conflictBackupPath, digestAlgorithm, out string? swappedDigest, out _, out string preservedConflictPath)) {
             return new(swapped, DestinationUnrestored: true, HasFailure: true, ConfirmedConflict: true);
         }
+        conflictBackupPath = preservedConflictPath;
         try {
             File.Move(swapped, destination);
             bool destinationHasB = MatchesLocked(destination, swappedDigest, out _);
@@ -638,8 +669,8 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
         }
         string algorithm = AlgorithmOf(expectedDigest);
         string preservedPath = artifactPath!;
-        bool copied = CopyLockedWithDigest(artifactPath!, conflictBackupPath, algorithm, out string? artifactDigest, out _);
-        if (copied) preservedPath = conflictBackupPath;
+        bool copied = CopyLockedWithDigest(artifactPath!, conflictBackupPath, algorithm, out string? artifactDigest, out _, out string uniqueBackupPath);
+        if (copied) preservedPath = uniqueBackupPath;
         item[conflictFieldName] = preservedPath;
         item["conflictDetected"] = true;
         log["complete"] = false;
@@ -666,12 +697,31 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
         }
         return result;
     }
+    private bool EnsureRecoveryBackup(JObject item, int index, string txDir, string versionFolder,
+        string gameRoot, string before, JObject log, string logFile) {
+        if (OptionalString(item["backup"]) is string backup) {
+            host.EnsureWithin(txDir, backup);
+            if (MatchesLocked(backup, before, out _)) return true;
+        }
+        if (OptionalString(item["swapped"]) is not string swap) return false;
+        EnsureTargetWithin(versionFolder, gameRoot, swap);
+        if (!MatchesLocked(swap, before, out _)) return false;
+        string repaired = Path.Combine(txDir, index + ".recovered.bak");
+        if (!CopyLockedWithDigest(swap, repaired, AlgorithmOf(before), out _, out _, out string actual) ||
+            !MatchesLocked(actual, before, out _)) return false;
+        item["backup"] = actual;
+        host.AtomicWrite(logFile, Encoding.UTF8.GetBytes(log.ToString()));
+        return true;
+    }
+
     public void Recover(string versionFolder, string gameRoot) {
         MmcInstanceCapabilities.RequireLegacy(versionFolder, "恢复旧环境文件事务");
         MmcInstanceCapabilities.RequireLegacyContainingInstance(gameRoot, "恢复旧环境文件事务");
         foreach (string logFile in Pending(versionFolder)) {
             string txDir = Path.GetDirectoryName(logFile)!;
+            using FileStream txLock = AcquireTransactionLock(txDir);
             JObject log = JObject.Parse(File.ReadAllText(logFile));
+            if ((bool)log["complete"]!) continue;
             JArray items = (JArray)log["files"]!;
             if (!PathUtils.IsSame(log["gameRoot"]!.ToString(), gameRoot)) throw new IOException("更新备份对应的游戏目录已经变化，请手动检查备份。");
 
@@ -688,6 +738,13 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
                 string conflictBackup = OptionalString(item["conflictBackup"]) ?? Path.Combine(txDir, index + ".conflict.bak");
                 if (PathUtils.IsParentOf(txDir, conflictBackup)) host.EnsureWithin(txDir, conflictBackup);
                 else conflictBackup = Path.Combine(txDir, index + ".conflict.bak");
+
+                // Keep the swap intact until an independently verified baseline exists.
+                if (before is not null && !EnsureRecoveryBackup(item, index, txDir, versionFolder, gameRoot, before, log, logFile)) {
+                    blockedIndices.Add(index);
+                    errors.Add("更新备份校验失败，已保留交换文件：" + destination);
+                    continue;
+                }
 
                 var artifacts = new (string? Path, string? Expected, string Backup, string Field)[] {
                     (OptionalString(item["swapped"]), before, conflictBackup, "conflictBackup"),
@@ -725,13 +782,6 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
                     anyConfirmedConflict = true;
                     errors.Add("中断后文件又发生变化，已保留现场：" + destination);
                     continue;
-                }
-                if (OptionalString(item["backup"]) is string backup) {
-                    host.EnsureWithin(txDir, backup);
-                    if (!MatchesLocked(backup, before, out _)) {
-                        blockedIndices.Add(index);
-                        errors.Add("更新备份校验失败：" + destination);
-                    }
                 }
             }
 

@@ -351,7 +351,6 @@ internal static partial class ModFavoriteChecks {
                 var sodium1211 = Version("sodium-1211"); sodium1211.GameVersions = ["1.21.1"]; sodium1211.ExactGameVersions = ["1.21.1"]; sodium1211.ModLoaders = ModLoaders.NeoForge;
                 versionCache.Store(ResourceProjectKey.Get(ResourcePlatforms.Modrinth, "AANobbMI"), new List<ResourceVersion> { sodium1201, sodium1211 });
                 Native.Check(versionCache.Revision > revisionBeforeStore, "Storing cached project files did not advance Revision.");
-                page.Refresh();
                 Wait(() => ReferenceEquals(Native.Get(page, "_displayed"), Native.Get(page, "_pending")) &&
                     rows.Children.Count == 1 && rows.Children.OfType<Grid>().All(slot => slot.Children[0] is GlassResourceProjectRow));
                 Native.Check(ReferenceEquals(scope.Store.Snapshot, snapshotBeforeCache), "Expected favorite store snapshot to remain unchanged during ProjectFilesCache invalidation check.");
@@ -361,7 +360,6 @@ internal static partial class ModFavoriteChecks {
 
                 // Invalidating ProjectFilesCache immediately restores Sodium as Unverified without a store reload.
                 versionCache.InvalidateProject("AANobbMI");
-                page.Refresh();
                 Wait(() => ReferenceEquals(Native.Get(page, "_displayed"), Native.Get(page, "_pending")) &&
                     rows.Children.Count == 2 && rows.Children.OfType<Grid>().All(slot => slot.Children[0] is GlassResourceProjectRow));
                 realized = rows.Children.OfType<Grid>().Select(slot => (GlassResourceProjectRow)slot.Children[0]).ToArray();

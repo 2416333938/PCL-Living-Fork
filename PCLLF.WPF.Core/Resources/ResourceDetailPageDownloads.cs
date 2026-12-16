@@ -85,8 +85,9 @@ public sealed partial class ResourceDetailPageController<TProject, TVersion, TCa
 
     private void DownloadResource(TVersion file, bool saveAs) {
         try {
-            var type = TargetResourceType is ResourceTypes.ResourcePack or ResourceTypes.Shader or ResourceTypes.ModPack
-                ? TargetResourceType : file.ResourceType;
+            var type = TargetResourceType is ResourceTypes.ResourcePack or ResourceTypes.Shader or ResourceTypes.ModPack or ResourceTypes.DataPack or ResourceTypes.Mod
+                ? TargetResourceType
+                : file.ResourceType == ResourceTypes.ModOrDataPack ? ResourceTypes.Mod : file.ResourceType;
             string kind = type switch {
                 ResourceTypes.Map => "地图", ResourceTypes.DataPack => "数据包", ResourceTypes.Shader => "光影包",
                 ResourceTypes.ResourcePack => "资源包", ResourceTypes.ModPack => "整合包", ResourceTypes.Mod => "Mod", _ => "资源"

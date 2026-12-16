@@ -177,6 +177,7 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
     private readonly Button _diagnosticConfirmBtn;
     private readonly Button _diagnosticCancelBtn;
     private bool _diagnosticReviewPending;
+    private bool _startNewThreadForDiagnostic;
     private string? _savedComposerDraftBeforeDiagnostic;
 
     internal ScrollViewer Scroll => _messagesScroll;
@@ -987,11 +988,7 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         if (!_diagnosticReviewPending)
         {
             _savedComposerDraftBeforeDiagnostic = _inputBox.Text;
-        }
-
-        if (!_isBusy)
-        {
-            StartNewThreadCore(clearDraft: false);
+            _startNewThreadForDiagnostic = !_isBusy;
         }
 
         _inputBox.Text = prompt;
@@ -1012,6 +1009,7 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
 
         string restoredDraft = _savedComposerDraftBeforeDiagnostic ?? string.Empty;
         _diagnosticReviewPending = false;
+        _startNewThreadForDiagnostic = false;
         _savedComposerDraftBeforeDiagnostic = null;
         _diagnosticReviewBar.Visibility = Visibility.Collapsed;
         _inputBox.Text = restoredDraft;
@@ -1945,6 +1943,11 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
             return;
         }
         if (!CheckSendConfig()) return;
+        if (_startNewThreadForDiagnostic)
+        {
+            _startNewThreadForDiagnostic = false;
+            StartNewThreadCore(clearDraft: false);
+        }
         ClearDraft();
         CloseModelPickerPopup();
         await RunTurnsAsync(request);

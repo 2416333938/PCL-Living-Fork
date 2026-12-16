@@ -353,8 +353,12 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             if (!_synchronizingChoices) UpdateLoaderVisibility(present: true);
         };
         SizeChanged += (_, _) => { if (_filterOpen) MeasureFilter(); };
-        Loaded += (_, _) => { FitPager(); Refresh(); ScheduleViewport(); };
+        Loaded += (_, _) => {
+            if (_search is null) ResourceVersion.ProjectFilesCache.Changed += OnVersionCacheChanged;
+            FitPager(); Refresh(); ScheduleViewport();
+        };
         Unloaded += (_, _) => {
+            ResourceVersion.ProjectFilesCache.Changed -= OnVersionCacheChanged;
             _viewportTimer.Stop();
             if (!_active) ReleaseRows();
         };
@@ -511,15 +515,14 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         PresentFavorites();
     }
 
-    private static (IReadOnlyDictionary<string, ModLoaders>? Pairs, bool Partial) CachedFavoriteVersionLoaders(ResourceFavorite entry) =>
-        ResourceVersion.ProjectFilesCache.TryGetValue(ResourceProjectKey.Get(entry.Identity.Platform, entry.Identity.ProjectId), out var cached)
-            ? (ResourceFavorite.BuildVersionLoaders(cached, out bool partial), partial)
-            : (null, false);
-
-    private ResourceFavoriteCompatibilityState EvaluateFavorite(ResourceFavorite entry)
+    private int _cacheRefreshQueued;
+    private void OnVersionCacheChanged()
     {
-        var cached = CachedFavoriteVersionLoaders(entry);
-        return _favoriteFilter.Evaluate(entry, verifiedVersionLoaders: cached.Pairs, verifiedVersionLoadersPartial: cached.Partial);
+        if (Dispatcher.HasShutdownStarted || System.Threading.Interlocked.Exchange(ref _cacheRefreshQueued, 1) != 0) return;
+        _ = Dispatcher.InvokeAsync(() => {
+            System.Threading.Interlocked.Exchange(ref _cacheRefreshQueued, 0);
+            if (IsLoaded && !_disposed && _active && _search is null) UpdateFavorites();
+        }, DispatcherPriority.Background);
     }
 
     private void PresentFavorites()
@@ -531,14 +534,13 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             _filteredFavorites = null;
         if (_filteredFavorites is null)
         {
-            var evaluated = entries
-                .Select(entry => (Entry: entry, State: EvaluateFavorite(entry)))
+            var snapshot = ResourceVersion.ProjectFilesCache.Snapshot(out _filteredVersionCacheRevision);
+            var evaluated = entries.Select(entry => (Entry: entry, State: _favoriteFilter.EvaluateCached(entry, snapshot)))
                 .Where(item => item.State != ResourceFavoriteCompatibilityState.Mismatch)
                 .OrderBy(item => item.State == ResourceFavoriteCompatibilityState.Unverified ? 1 : 0)
                 .ToArray();
             _filteredFavorites = evaluated.Select(item => item.Entry).ToArray();
             _filteredFavoriteStates = evaluated.Select(item => item.State).ToArray();
-            _filteredVersionCacheRevision = versionCacheRevision;
             _favoriteDisplayPage = -1;
         }
         int pages = Math.Max(1, (_filteredFavorites.Length + _favoritesPerPage - 1) / _favoritesPerPage);
@@ -1089,6 +1091,7 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         if (_disposed) return;
         Leave();
         _disposed = true;
+        ResourceVersion.ProjectFilesCache.Changed -= OnVersionCacheChanged;
         _search?.Dispose();
         _rowMotion.Dispose();
         _filterMotion.Dispose();

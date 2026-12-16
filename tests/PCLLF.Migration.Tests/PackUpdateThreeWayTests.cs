@@ -242,6 +242,24 @@ internal static class PackUpdateThreeWayTests {
     }
 
     private static void TransactionRecoveryAndSwappedPreservation() {
+        // Exercise both sides of the transaction lease, including a live updater
+        // paused after publishing the journal and before its first replacement.
+        using (Context f = new()) {
+            string target = f.Path("config/active.json");
+            f.Text("config/active.json", "old");
+            string incoming = System.IO.Path.Combine(f.StagePath(), "incoming.json");
+            File.WriteAllText(incoming, "new");
+            bool checkedLease = false;
+            f.Engine.ApplyTransaction(f.Game, f.Game,
+                new List<Tuple<string, string?, string?>> { new(target, incoming, Digest(target)) },
+                CancellationToken.None, _ => {
+                    Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+                    Require(File.ReadAllText(target) == "old", "Recovery changed a live transaction");
+                    checkedLease = true;
+                });
+            Require(checkedLease && File.ReadAllText(target) == "new", "The active update did not finish normally");
+        }
+
         // 1. Crash right after File.Replace when swapped holds concurrent save B and destination holds newer save D:
         // Recover must preserve B to conflictBackup, leave D untouched at destination, mark rollbackIncomplete, and throw.
         using (Context f = new()) {
@@ -279,13 +297,22 @@ internal static class PackUpdateThreeWayTests {
             Require(File.Exists(conflictBackup) && File.ReadAllText(conflictBackup) == "concurrent-B-before-crash", "Recover did not preserve displaced concurrent save B from swapped.");
             JObject afterLog = JObject.Parse(File.ReadAllText(logFile));
             Require(afterLog["complete"]!.Value<bool>() == false && afterLog["rollbackIncomplete"]!.Value<bool>(), "Recover did not mark swapped conflict as rollbackIncomplete.");
-            // Subsequent Recover call must continue refusing to overwrite destination.
+            // Subsequent Recover call must continue refusing to overwrite destination, and a newer artifact must not overwrite the existing conflict backup.
+            File.WriteAllText(swapped, "newer-concurrent-B2");
             Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
             Require(File.ReadAllText(target) == "concurrent-D-at-dest", "Repeated Recover overwrote destination after conflict detection.");
+            Require(File.ReadAllText(conflictBackup) == "concurrent-B-before-crash", "Repeated Recover overwrote earlier conflict backup.");
+            Require(Directory.GetFiles(txDir, "0.conflict.bak*").Any(path => File.ReadAllText(path) == "newer-concurrent-B2"),
+                "Repeated Recover did not preserve newer conflict artifact separately.");
+
+            // Active updater holding transaction.lock must prevent Recover from racing it.
+            using (FileStream activeLock = new(System.IO.Path.Combine(txDir, "transaction.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
+                Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+            }
         }
 
-        // 2. Crash right after File.Replace when swapped matches baseline A and destination holds incoming C:
-        // Recover verifies and deletes swapped under FileShare.Delete and cleanly rolls back destination to A.
+        // 2. Crash right after File.Replace when swapped matches baseline A and backup is missing/corrupt:
+        // Recover repairs backup from swapped instead of deleting the last valid copy, and cleanly rolls back destination to A.
         using (Context f = new()) {
             string target = f.Path("config/crash-clean.json");
             f.Text("config/crash-clean.json", "baseline-A");
@@ -300,7 +327,7 @@ internal static class PackUpdateThreeWayTests {
             string backup = System.IO.Path.Combine(txDir, "0.bak");
             string conflictBackup = System.IO.Path.Combine(txDir, "0.conflict.bak");
             string swapped = target + ".pcl-swap-" + Guid.NewGuid().ToString("N");
-            File.Copy(target, backup, overwrite: true);
+            File.WriteAllText(backup, "corrupt-backup");
             File.Copy(target, swapped, overwrite: true);
             File.WriteAllText(target, "incoming-C");
             string logFile = System.IO.Path.Combine(txDir, "transaction.json");
