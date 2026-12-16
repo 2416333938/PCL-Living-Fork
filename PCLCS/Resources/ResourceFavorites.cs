@@ -76,7 +76,11 @@ public sealed class ResourceFavorite {
     }
     public static IReadOnlyDictionary<string, ModLoaders> BuildVersionLoaders(IEnumerable<ResourceVersionModelData> versions, bool requireDownloadAvailable = true) =>
         BuildVersionLoaders(versions, out _, requireDownloadAvailable);
-    public static IReadOnlyDictionary<string, ModLoaders> BuildVersionLoaders(IEnumerable<ResourceVersionModelData> versions, out bool partial, bool requireDownloadAvailable = true) {
+    public static IReadOnlyDictionary<string, ModLoaders> BuildVersionLoaders(IEnumerable<ResourceVersionModelData> versions, out bool partial, bool requireDownloadAvailable = true) =>
+        BuildVersionLoaders(versions, out partial, requireDownloadAvailable, includeUnattributed: false);
+
+    internal static IReadOnlyDictionary<string, ModLoaders> BuildVersionLoaders(IEnumerable<ResourceVersionModelData> versions,
+        out bool partial, bool requireDownloadAvailable, bool includeUnattributed) {
         Dictionary<string, ModLoaders> pairs = new(StringComparer.Ordinal);
         partial = false;
         foreach (ResourceVersionModelData version in versions) {
@@ -90,7 +94,7 @@ public sealed class ResourceFavorite {
             }
             if (version.ModLoaders == PCLCS.ModLoaders.None) {
                 partial = true;
-                continue;
+                if (!includeUnattributed) continue;
             }
             bool addedLabel = false;
             foreach (string raw in gameVersions) {
@@ -180,7 +184,8 @@ public sealed class ResourceFavoriteFilter {
         IReadOnlyDictionary<string, List<TVersion>> snapshot) where TVersion : ResourceVersionModelData {
         string key = ResourceProjectKey.Get(entry.Identity.Platform, entry.Identity.ProjectId);
         if (!snapshot.TryGetValue(key, out var versions)) return Evaluate(entry);
-        var pairs = ResourceFavorite.BuildVersionLoaders(versions, out bool partial);
+        // A zero loader mask proves version presence only. Keep it out of persisted pairs.
+        var pairs = ResourceFavorite.BuildVersionLoaders(versions, out bool partial, requireDownloadAvailable: true, includeUnattributed: true);
         return Evaluate(entry, verifiedVersionLoaders: pairs, verifiedVersionLoadersPartial: partial);
     }
 
@@ -205,7 +210,9 @@ public sealed class ResourceFavoriteFilter {
             ModLoaders loaders = verifiedVersionLoaders is null
                 ? entry.ModLoaders
                 : verifiedVersionLoaders.Values.Aggregate(entry.ModLoaders, (current, value) => current | value);
-            return (loaders & Loader) == Loader ? ResourceFavoriteCompatibilityState.Exact : ResourceFavoriteCompatibilityState.Mismatch;
+            if ((loaders & Loader) == Loader) return ResourceFavoriteCompatibilityState.Exact;
+            bool partial = verifiedVersionLoaders is null ? entry.KnownVersionLoadersPartial : verifiedVersionLoadersPartial;
+            return partial ? ResourceFavoriteCompatibilityState.Unverified : ResourceFavoriteCompatibilityState.Mismatch;
         }
         // Both game version and Mod loader are specified: check file-level pairs whenever available.
         if (verifiedVersionLoaders is not null) {

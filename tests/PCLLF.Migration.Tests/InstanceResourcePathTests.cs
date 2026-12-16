@@ -24,7 +24,24 @@ internal static class InstanceResourcePathTests {
     internal static IEnumerable<(string Name, Action Run)> WindowsLinkCases() {
         yield return ("resource Windows boundary rejects linked directory and linked inner ancestor", InnerDirectoryLink);
         yield return ("resource Windows boundary trusts root links and links above root", TrustedRootLinks);
+        yield return ("recovery refuses an identical file behind a redirected ancestor", RecoveryAncestor);
         yield return ("resource Windows boundary rejects a linked file without changing its target", LinkedFile);
+    }
+
+    private static void RecoveryAncestor() {
+        using Fixture fixture = new();
+        string outside = Directory.CreateDirectory(Path.Combine(fixture.Root, "outside")).FullName;
+        string target = Path.Combine(outside, "level.dat");
+        File.WriteAllText(target, "identical");
+        string link = fixture.DirectoryLink(Path.Combine("scope", "parent"), outside);
+        bool verified = false;
+        var result = SafeHandleDeletion.TryVerifyAndDelete(Path.Combine(link, "level.dat"), _ => {
+            verified = true;
+            return true;
+        }, out _);
+        Equal(HandleDeleteStatus.ReparsePoint, result);
+        Equal(false, verified);
+        Equal("identical", File.ReadAllText(target));
     }
 
     private static void NormalizeCallback() {

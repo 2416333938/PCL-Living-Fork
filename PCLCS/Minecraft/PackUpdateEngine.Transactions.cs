@@ -100,6 +100,7 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
     public string Commit(TPlan plan, string versionFolder, CancellationToken token, Dictionary<string, string>? extraFiles = null, Action<int>? beforeApply = null, Action<double>? progress = null) {
         MmcInstanceCapabilities.RequireLegacy(versionFolder, "旧整合包更新");
         token.ThrowIfCancellationRequested();
+        using var gameLock = AcquireGameLock(plan.Root!);
         ValidateChoices(plan, token);
         var operations = BuildFileOperations(plan, token, stageMergedConfigurations: true);
         if (extraFiles is not null) foreach (var pair in extraFiles)
@@ -111,12 +112,30 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
         File.WriteAllBytes(statePayload, SerializeManifest(nextManifest));
         string statePath = Target(versionFolder, ManifestName);
         operations.Add(Tuple.Create(statePath, (string?)statePayload, Digest(statePath)));
-        return ApplyTransactionWithProgress(plan.Root!, versionFolder, operations, token, progress, beforeApply, box);
+        return ApplyUnderLock(plan.Root!, versionFolder, operations, token, progress, beforeApply, box);
     }
     public string ApplyTransaction(string gameRoot, string versionFolder, List<Tuple<string, string?, string?>> operations, CancellationToken token, Action<int>? beforeApply = null, string? box = null) =>
         ApplyTransactionWithProgress(gameRoot, versionFolder, operations, token, null, beforeApply, box);
 
     public string ApplyTransactionWithProgress(string gameRoot, string versionFolder, List<Tuple<string, string?, string?>> operations, CancellationToken token, Action<double>? progress, Action<int>? beforeApply = null, string? box = null) {
+        using var gameLock = AcquireGameLock(gameRoot);
+        return ApplyUnderLock(gameRoot, versionFolder, operations, token, progress, beforeApply, box);
+    }
+
+    // Ownership lasts as long as the named kernel object exists. A nested recovery
+    // on the same thread must not be allowed to re-enter the updater.
+    private static IDisposable AcquireGameLock(string gameRoot) {
+        string canonical = MmcCanonicalPaths.ForTrustedRoot(gameRoot);
+        if (OperatingSystem.IsWindows()) canonical = canonical.ToUpperInvariant();
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        string prefix = OperatingSystem.IsWindows() ? @"Global\" : "";
+        var lease = new Mutex(false, prefix + "PCLLF.PackUpdate." + key, out bool created);
+        if (created) return lease;
+        lease.Dispose();
+        throw new IOException("另一个更新或恢复任务正在占用此游戏目录，请稍后重试。");
+    }
+
+    private string ApplyUnderLock(string gameRoot, string versionFolder, List<Tuple<string, string?, string?>> operations, CancellationToken token, Action<double>? progress, Action<int>? beforeApply, string? box) {
         MmcInstanceCapabilities.RequireLegacy(versionFolder, "旧环境文件事务");
         MmcInstanceCapabilities.RequireLegacyContainingInstance(gameRoot, "旧环境文件事务");
         foreach (var operation in operations) MmcInstanceCapabilities.RequireLegacyContainingInstance(operation.Item1, "旧环境文件事务");
@@ -715,6 +734,7 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
     }
 
     public void Recover(string versionFolder, string gameRoot) {
+        using var gameLock = AcquireGameLock(gameRoot);
         MmcInstanceCapabilities.RequireLegacy(versionFolder, "恢复旧环境文件事务");
         MmcInstanceCapabilities.RequireLegacyContainingInstance(gameRoot, "恢复旧环境文件事务");
         foreach (string logFile in Pending(versionFolder)) {

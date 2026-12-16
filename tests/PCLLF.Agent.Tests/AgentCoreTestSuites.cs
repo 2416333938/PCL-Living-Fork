@@ -567,6 +567,22 @@ internal static partial class AgentCoreTestSuites
             // NTFS metadata & Alternate Data Stream preservation via File.Replace
             if (OperatingSystem.IsWindows())
             {
+                // Exercise cancellation inside the writer, after CREATE_NEW and before
+                // the caller has a digest to use in its normal cleanup path.
+                var writer = typeof(WorkspaceFileTools).GetMethod("WriteTempTextAndHashAsync",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                string partial = Path.Combine(configDir, "canceled.tmp");
+                using (var stagingCancellation = new CancellationTokenSource())
+                {
+                    stagingCancellation.Cancel();
+                    try
+                    {
+                        await (Task<string>)writer.Invoke(null, [partial, "payload", System.Text.Encoding.UTF8, stagingCancellation.Token])!;
+                        throw new InvalidOperationException("Canceled staging unexpectedly succeeded");
+                    }
+                    catch (OperationCanceledException) { }
+                    Assert.False(File.Exists(partial), "Canceled staging left a temporary file");
+                }
                 string guardedParent = Directory.CreateDirectory(Path.Combine(configDir, "guarded")).FullName;
                 string guardedPath = Path.Combine(guardedParent, "file.txt");
                 await File.WriteAllTextAsync(guardedPath, "before");

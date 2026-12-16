@@ -292,6 +292,17 @@ internal static class ResourceFavoriteTests {
         }, ResourceTypes.Mod, () => new ResourceVersionModel(versionServices));
         Check(unattributedFile.DownloadAvailable && unattributedFile.ModLoaders == ModLoaders.None,
             "Legacy CurseForge fixture should be downloadable with unattributed ModLoaders.None");
+        var cachedOnly = new ResourceVersionListCache<ResourceVersionModel>();
+        var oldMetadata = Project("394470", platform: ResourcePlatforms.CurseForge).ProjectJson;
+        oldMetadata["KnownGameVersions"] = new JArray("1.20.1");
+        oldMetadata["ModLoaders"] = (int)ModLoaders.Fabric;
+        var oldFavorite = ResourceFavorite.FromMetadata(oldMetadata, DateTime.UtcNow);
+        cachedOnly.Store(ResourceProjectKey.Get(ResourcePlatforms.CurseForge, "394470"), [unattributedFile]);
+        var cachedSnapshot = cachedOnly.Snapshot(out _);
+        Check(filter1122Forge.EvaluateCached(oldFavorite, cachedSnapshot) == ResourceFavoriteCompatibilityState.Unverified &&
+            new ResourceFavoriteFilter { GameVersion = "1.12.2" }.EvaluateCached(oldFavorite, cachedSnapshot) == ResourceFavoriteCompatibilityState.Exact &&
+            new ResourceFavoriteFilter { Loader = ModLoaders.Forge }.EvaluateCached(oldFavorite, cachedSnapshot) == ResourceFavoriteCompatibilityState.Unverified,
+            "Unknown loader must not discard a version seen only in a cached file");
         var onlyUnattributedPairs = ResourceFavorite.BuildVersionLoaders(new[] { unattributedFile }, out bool onlyUnattributedPartial);
         Check(onlyUnattributedPairs.Count == 0 && onlyUnattributedPartial &&
             filter1122Forge.Evaluate(cfAllUnattributedEntry, verifiedVersionLoaders: onlyUnattributedPairs, verifiedVersionLoadersPartial: onlyUnattributedPartial) == ResourceFavoriteCompatibilityState.Unverified &&
@@ -472,11 +483,23 @@ internal static class ResourceFavoriteTests {
         versionCache.InvalidateProject("8oi3bsk5");
         Check(versionCache.Revision != revision && snapshot[cacheKey].Single() == dualVersion,
             "An in-progress render must retain one consistent cache revision");
+        foreach (bool clear in new[] { true, false }) {
+            try {
+                versionCache.GetOrFetch(cacheKey, () => {
+                    if (clear) versionCache.Clear(); else versionCache.InvalidateProject("8oi3bsk5");
+                    return [validLabeled];
+                });
+                throw new InvalidOperationException("Invalidated versions were returned to a downloader");
+            } catch (OperationCanceledException) { }
+            Check(!versionCache.TryGetValue(cacheKey, out _), "An invalidated response repopulated the cache");
+        }
         versionCache.GetOrFetch(cacheKey, () => {
-            versionCache.Clear();
-            return new List<ResourceVersionModel> { validLabeled };
+            try { versionCache.GetOrFetch(cacheKey, () => throw new IOException("newer fetch failed")); }
+            catch (IOException) { }
+            return [validLabeled];
         });
-        Check(!versionCache.TryGetValue(cacheKey, out _), "A response arriving after Clear must not repopulate the cache");
+        Check(versionCache.TryGetValue(cacheKey, out var earlier) && earlier.Single() == validLabeled,
+            "A failed later fetch discarded an earlier successful response");
         versionCache.Store(cacheKey, new List<ResourceVersionModel> { dualVersion });
         Check(versionCache.TryGetValue(cacheKey, out var cachedLatest) && cachedLatest.Single().Id == "terralith-v1", "Stale fetch overwrote fresher version list");
     }

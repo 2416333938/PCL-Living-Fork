@@ -16,6 +16,7 @@ internal static class WorldBackupPipelineTests {
         yield return ("world backup pipeline commit faults cancellation and persisted journal recovery preserve current world", RestoreFailureAndRecovery);
         yield return ("world backup restore rollback preserves concurrent external writes and modified files", RestoreRollbackPreservesConcurrentWrites);
         yield return ("world backup recovery transient lock leaves externalWritePreserved unset and retries cleanly", RestoreRecoveryTransientLockAllowsRetry);
+        yield return ("world cleanup resumes across deletion and legacy checkpoints", InterruptedStageCleanup);
         yield return ("failed partial world extraction journals and preserves an external write", PartialExtraction);
         yield return ("world backup workflow keeps confirmation output stopped and rejected-worker boundaries", WorkflowLifecycle);
         yield return ("world backup display summaries reuse validated metadata and invalidate changed corrupt or deleted points", DisplaySummaries);
@@ -450,22 +451,54 @@ internal static class WorldBackupPipelineTests {
         }
     }
 
+    private static void InterruptedStageCleanup() {
+        foreach (string mode in new[] { "intent", "unlinked", "legacy" }) {
+            using Fixture fixture = new();
+            Context context = new(fixture);
+            string game = context.Owner.GameFolder;
+            string world = context.World("World A", [1]);
+            File.WriteAllBytes(Path.Combine(world, "a.dat"), [2]);
+            string id = context.Engine.CaptureWorld(game, "World A", "manual", 50, CancellationToken.None);
+            File.WriteAllBytes(Path.Combine(world, "level.dat"), [9]);
+            string tx = Guid.NewGuid().ToString("N");
+            string stage = Path.Combine(game, "saves", ".pcl-world-" + tx + ".stage");
+            string store = context.Engine.Store(game);
+            string folder = Directory.CreateDirectory(Path.Combine(store, "transactions")).FullName;
+            string record = Path.Combine(folder, tx + ".json");
+            Directory.CreateDirectory(stage);
+            context.Engine.ReadArchive(Path.Combine(store, "points", id), context.Engine.Metadata(game, id), CancellationToken.None, stage);
+            var journal = new JObject { ["gameFolder"] = game, ["world"] = "World A", ["point"] = id,
+                ["existed"] = true, ["complete"] = false };
+            if (mode == "legacy") journal["stageCleanupStarted"] = true;
+            else journal["deletingStageFile"] = "a.dat";
+            File.WriteAllText(record, journal.ToString(), Utf8);
+            if (mode != "intent") File.Delete(Path.Combine(stage, "a.dat"));
+            context.Engine.RecoverPending(game, CancellationToken.None);
+            Equal(false, Directory.Exists(stage));
+            Equal(false, File.Exists(record));
+            Sequence(new byte[] { 9 }, File.ReadAllBytes(Path.Combine(world, "level.dat")));
+        }
+    }
+
     private static void PartialExtraction() {
         using Fixture fixture = new();
         Context context = new(fixture);
         string game = context.Owner.GameFolder;
         string world = context.World("World A", [1, 2, 3]);
+        File.WriteAllBytes(Path.Combine(world, "second.dat"), [4, 5, 6]);
         string id = context.Engine.CaptureWorld(game, "World A", "manual", 50, CancellationToken.None);
         File.WriteAllBytes(Path.Combine(world, "level.dat"), [9]);
-        string? external = null;
+        string? external = null, firstFile = null;
         Throws<IOException>(() => context.Engine.RestoreWithProgress(game, id, 50, CancellationToken.None, progress => {
-            if (progress <= .02 || progress > .4) return;
+            if (progress <= .02 || progress >= .4) return;
             string stage = Directory.GetDirectories(Path.Combine(game, "saves"), ".pcl-world-*.stage").Single();
+            firstFile = Directory.GetFiles(stage).Single();
             external = Path.Combine(stage, "external.dat");
             File.WriteAllBytes(external, [8, 7]);
             throw new IOException("stop extraction before capture");
         }));
         Sequence(new byte[] { 9 }, File.ReadAllBytes(Path.Combine(world, "level.dat")));
+        Sequence(Path.GetFileName(firstFile) == "level.dat" ? new byte[] { 1, 2, 3 } : new byte[] { 4, 5, 6 }, File.ReadAllBytes(firstFile!));
         Sequence(new byte[] { 8, 7 }, File.ReadAllBytes(external!));
         string journal = Directory.GetFiles(Path.Combine(context.Engine.Store(game), "transactions"), "*.json").Single();
         Equal(true, JObject.Parse(File.ReadAllText(journal))["externalWritePreserved"]!.Value<bool>());

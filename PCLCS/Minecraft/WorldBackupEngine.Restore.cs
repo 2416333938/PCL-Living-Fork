@@ -216,7 +216,11 @@ public sealed partial class WorldBackupEngine<TInstance> where TInstance : class
 
         bool extractingPartial = journal?["stageExtracting"]?.ToObject<bool>() == true;
         string? lastDeleted = (string?)journal?["lastDeletedStageFile"];
-        bool allowSubset = extractingPartial || lastDeleted is not null;
+        // Older journals only recorded that cleanup had started. Continue to verify
+        // every remaining file, but allow already missing entries for that format.
+        bool legacyPartial = journal?["stageCleanupStarted"]?.ToObject<bool>() == true;
+        string? deleting = (string?)journal?["deletingStageFile"];
+        bool allowSubset = extractingPartial || legacyPartial || deleting is not null || lastDeleted is not null;
         JObject expectedFiles = (JObject)point["files"]!;
         HashSet<string> expectedDirectories = new(((JArray)point["directories"]!).Select(item => item.ToString()), StringComparer.OrdinalIgnoreCase);
         List<string> scannedFiles = new();
@@ -277,7 +281,17 @@ public sealed partial class WorldBackupEngine<TInstance> where TInstance : class
             error = new IOException("临时存档清理进度与实际文件不一致。");
             return VerifiedStageCleanupResult.ContentMismatch;
         }
-        if (!extractingPartial) {
+        // The intent was flushed before the unlink. A still-present file is
+        // rechecked below; an absent one may already have been removed.
+        if (deleting is not null) {
+            if (expectedFiles[deleting] is null || string.CompareOrdinal(deleting, lastDeleted) <= 0 ||
+                (scannedFiles.Count > 0 && string.CompareOrdinal(scannedFiles[0], deleting) < 0)) {
+                error = new IOException("临时存档待清理文件与清单顺序不一致。");
+                return VerifiedStageCleanupResult.ContentMismatch;
+            }
+            if (scannedFiles.Count == 0 || scannedFiles[0] != deleting) lastDeleted = deleting;
+        }
+        if (!extractingPartial && !legacyPartial) {
             var present = new HashSet<string>(scannedFiles, StringComparer.Ordinal);
             foreach (JProperty expected in expectedFiles.Properties()) {
                 if (string.CompareOrdinal(expected.Name, lastDeleted) > 0 && !present.Contains(expected.Name)) {
@@ -322,6 +336,18 @@ public sealed partial class WorldBackupEngine<TInstance> where TInstance : class
             long expectedLength = expected["length"]!.ToObject<long>();
             string expectedSha256 = expected["sha256"]!.ToString();
             string fullPath = Safe(stage, relative);
+            // Persist the previous completion and next intent in one atomic write.
+            // Failure here leaves the file intact; after the last unlink the journal
+            // itself is retired only once the empty stage has also been removed.
+            if (journal is not null && journalFile is not null) {
+                if (lastDeleted is not null) journal["lastDeletedStageFile"] = lastDeleted;
+                journal["deletingStageFile"] = relative;
+                try { WriteJson(journalFile, journal); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    error = ex;
+                    return VerifiedStageCleanupResult.TransientError;
+                }
+            }
             HandleDeleteStatus status = SafeHandleDeletion.TryVerifyAndDelete(
                 fullPath,
                 input => {
@@ -330,15 +356,7 @@ public sealed partial class WorldBackupEngine<TInstance> where TInstance : class
                 },
                 out string? deleteError);
             if (status == HandleDeleteStatus.Deleted) {
-                if (journal is not null && journalFile is not null) {
-                    try {
-                        journal["lastDeletedStageFile"] = relative;
-                        WriteJson(journalFile, journal);
-                    } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-                        error = ex;
-                        return VerifiedStageCleanupResult.TransientError;
-                    }
-                }
+                lastDeleted = relative;
             } else if (status == HandleDeleteStatus.ContentMismatch || status == HandleDeleteStatus.ReparsePoint || status == HandleDeleteStatus.NotFound) {
                 error = new IOException("清理期间检测到临时存档文件内容变化：" + relative + (string.IsNullOrEmpty(deleteError) ? "" : "（" + deleteError + "）"));
                 return VerifiedStageCleanupResult.ContentMismatch;

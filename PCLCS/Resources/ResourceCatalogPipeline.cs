@@ -87,8 +87,14 @@ public sealed class ResourceCatalogPipeline<TProject, TVersion>
             host.Info($"项目 {projectId} 中需要加载的前置：{string.Join("，", dependencies)}");
             foreach (TProject dependencyProject in FromProjectIds(dependencies, targetProject.Platform)) {
                 foreach (TVersion file in result) {
-                    if (file.RawDependencies.Contains(dependencyProject.Id!) && !string.Equals(dependencyProject.Id ?? "", projectId ?? "", StringComparison.Ordinal) && !file.Dependencies.Contains(dependencyProject.Id!))
-                        file.Dependencies.Add(dependencyProject.Id!);
+                    string id = dependencyProject.Id!;
+                    if (!file.RawDependencies.Contains(id) || string.Equals(id, projectId, StringComparison.Ordinal)) continue;
+                    // Readers may already be enumerating the cached list. Publish a new
+                    // list under the shared version's lock instead of modifying it in place.
+                    lock (file) {
+                        if (!file.Dependencies.Contains(id))
+                            System.Threading.Volatile.Write(ref file.Dependencies, new List<string>(file.Dependencies) { id });
+                    }
                 }
             }
         }

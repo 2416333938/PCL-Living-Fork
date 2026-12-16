@@ -253,7 +253,14 @@ internal static class PackUpdateThreeWayTests {
             f.Engine.ApplyTransaction(f.Game, f.Game,
                 new List<Tuple<string, string?, string?>> { new(target, incoming, Digest(target)) },
                 CancellationToken.None, _ => {
-                    Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+                    try {
+                        f.Engine.ApplyTransaction(f.Game, f.Game, new(), CancellationToken.None);
+                        throw new Exception("A second transaction acquired the same game root.");
+                    } catch (IOException ex) when (ex.Message.Contains("占用此游戏目录")) { }
+                    try {
+                        f.Engine.Recover(f.Game, f.Game);
+                        throw new Exception("Recovery entered an active game root.");
+                    } catch (IOException ex) when (ex.Message.Contains("占用此游戏目录")) { }
                     Require(File.ReadAllText(target) == "old", "Recovery changed a live transaction");
                     checkedLease = true;
                 });
@@ -305,10 +312,6 @@ internal static class PackUpdateThreeWayTests {
             Require(Directory.GetFiles(txDir, "0.conflict.bak*").Any(path => File.ReadAllText(path) == "newer-concurrent-B2"),
                 "Repeated Recover did not preserve newer conflict artifact separately.");
 
-            // Active updater holding transaction.lock must prevent Recover from racing it.
-            using (FileStream activeLock = new(System.IO.Path.Combine(txDir, "transaction.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
-                Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
-            }
         }
 
         // 2. Crash right after File.Replace when swapped matches baseline A and backup is missing/corrupt:
@@ -343,7 +346,16 @@ internal static class PackUpdateThreeWayTests {
                     new JProperty("conflictBackup", conflictBackup)))));
             File.WriteAllText(logFile, log.ToString());
 
+            using (new FileStream(System.IO.Path.Combine(txDir, "transaction.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
+                try {
+                    f.Engine.Recover(f.Game, f.Game);
+                    throw new Exception("Recovery ignored the transaction lock.");
+                } catch (IOException ex) when (ex.Message.Contains("占用此事务目录")) { }
+                Require(File.ReadAllText(target) == "incoming-C" && File.Exists(swapped), "Locked recovery modified files.");
+            }
             f.Engine.Recover(f.Game, f.Game);
+            string repaired = (string)JObject.Parse(File.ReadAllText(logFile))["files"]![0]!["backup"]!;
+            Require(File.Exists(repaired) && Digest(repaired) == beforeDigest, "Journal must reference the repaired baseline backup.");
             Require(File.ReadAllText(target) == "baseline-A", "Clean crash recovery did not restore baseline A.");
             Require(!File.Exists(swapped), "Clean crash recovery did not remove verified swapped file.");
             Require(f.Engine.Pending(f.Game).Count == 0, "Clean crash recovery did not mark transaction complete.");

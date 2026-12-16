@@ -115,7 +115,7 @@ internal static class SafeWorkspaceHandleOps
 
     internal static bool IsHandleInsideWorkspace(SafeFileHandle handle, AgentWorkspaceGuard guard, string expectedPath)
     {
-        if (!OperatingSystem.IsWindows()) return true;
+        if (!OperatingSystem.IsWindows()) return false;
         string? finalPath = TryGetFinalPath(handle);
         if (!string.Equals(finalPath, Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase)) return false;
         WorkspacePathResolution res = guard.Resolve(finalPath!);
@@ -135,10 +135,7 @@ internal static class SafeWorkspaceHandleOps
             {
                 string parent = Path.GetDirectoryName(Path.GetFullPath(filePath))!;
                 if (!OperatingSystem.IsWindows())
-                {
-                    if (createParents) Directory.CreateDirectory(parent);
-                    return lease;
-                }
+                    throw new PlatformNotSupportedException("当前平台无法验证工作区目录句柄，已取消文件修改。");
                 var directories = new Stack<string>();
                 for (var dir = new DirectoryInfo(parent); dir.Parent != null; dir = dir.Parent)
                     directories.Push(dir.FullName);
@@ -183,7 +180,7 @@ internal static class SafeWorkspaceHandleOps
         cancellationToken.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows())
         {
-            return await TryVerifyAndDeleteFallbackAsync(filePath, expectedSha256Hex, cancellationToken).ConfigureAwait(false);
+            return (WorkspaceHandleDeleteStatus.BoundaryViolation, "当前平台无法验证文件句柄，已取消删除。");
         }
 
         string winPath = NativePath(Path.GetFullPath(filePath));
@@ -255,32 +252,24 @@ internal static class SafeWorkspaceHandleOps
         }
     }
 
-    private static async Task<(WorkspaceHandleDeleteStatus Status, string? ErrorMessage)> TryVerifyAndDeleteFallbackAsync(
-        string filePath,
-        string expectedSha256Hex,
-        CancellationToken cancellationToken)
+    // CREATE_NEW with DELETE access allows a failed write to retire exactly the
+    // object we just created, even before a digest of its complete contents exists.
+    internal static SafeFileHandle CreateTemporary(string path)
     {
-        try
-        {
-            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Delete, 65536, useAsync: true);
-            byte[] digest = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(Convert.ToHexString(digest), expectedSha256Hex, StringComparison.Ordinal))
-                return (WorkspaceHandleDeleteStatus.ConcurrentChange, null);
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Delete(filePath);
-            return (WorkspaceHandleDeleteStatus.Deleted, null);
-        }
-        catch (FileNotFoundException)
-        {
-            return (WorkspaceHandleDeleteStatus.NotFound, null);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return (WorkspaceHandleDeleteStatus.NotFound, null);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return (WorkspaceHandleDeleteStatus.SharingConflict, ex.Message);
-        }
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        const uint genericWrite = 0x40000000, createNew = 1, overlapped = 0x40000000;
+        var handle = CreateFileW(NativePath(path), genericWrite | DeleteAccess, 0, IntPtr.Zero,
+            createNew, overlapped | FileFlagOpenReparsePoint, IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        int error = Marshal.GetLastWin32Error();
+        handle.Dispose();
+        throw new IOException("无法创建工作区临时文件。", new Win32Exception(error));
+    }
+
+    internal static void DiscardTemporary(SafeFileHandle handle)
+    {
+        FileDispositionInfo disposition = new() { DeleteFile = 1 };
+        if (!SetFileInformationByHandle(handle, FileDispositionInfoClass, ref disposition, Marshal.SizeOf<FileDispositionInfo>()))
+            throw new IOException("临时文件写入失败且无法清理。", new Win32Exception(Marshal.GetLastWin32Error()));
     }
 }

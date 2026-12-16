@@ -88,7 +88,8 @@ internal static class SafeHandleDeletion {
         out string? errorMessage) {
         errorMessage = null;
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
-            return TryVerifyAndDeleteFallback(path, verify, out errorMessage);
+            errorMessage = "当前平台不支持按文件句柄安全删除，已保留原文件。";
+            return HandleDeleteStatus.IoError;
         }
 
         string fullPath = Path.GetFullPath(path);
@@ -130,6 +131,15 @@ internal static class SafeHandleDeletion {
         }
 
         try {
+            // OPEN_REPARSE_POINT only applies to the leaf. Bind the entire opened
+            // path to the approved name before reading, then dispose this exact handle.
+            string expected = fullPath.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+                ? @"\\" + fullPath.Substring(8)
+                : fullPath.StartsWith(@"\\?\", StringComparison.Ordinal) ? fullPath.Substring(4) : fullPath;
+            if (!string.Equals(MmcCanonicalPaths.ForHandle(handle), expected, StringComparison.OrdinalIgnoreCase)) {
+                errorMessage = "目标文件实际路径与预期不一致，拒绝删除。";
+                return HandleDeleteStatus.ReparsePoint;
+            }
             using FileStream stream = new(handle, FileAccess.Read, 64 * 1024, isAsync: false);
             if (!verify(stream)) return HandleDeleteStatus.ContentMismatch;
 
@@ -140,30 +150,6 @@ internal static class SafeHandleDeletion {
                 return HandleDeleteStatus.IoError;
             }
             return HandleDeleteStatus.Deleted;
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            errorMessage = ex.Message;
-            return HandleDeleteStatus.IoError;
-        }
-    }
-
-    private static HandleDeleteStatus TryVerifyAndDeleteFallback(
-        string path,
-        Func<FileStream, bool> verify,
-        out string? errorMessage) {
-        errorMessage = null;
-        try {
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) {
-                errorMessage = "目标文件为链接，拒绝删除。";
-                return HandleDeleteStatus.ReparsePoint;
-            }
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
-            if (!verify(stream)) return HandleDeleteStatus.ContentMismatch;
-            File.Delete(path);
-            return HandleDeleteStatus.Deleted;
-        } catch (FileNotFoundException) {
-            return HandleDeleteStatus.NotFound;
-        } catch (DirectoryNotFoundException) {
-            return HandleDeleteStatus.NotFound;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             errorMessage = ex.Message;
             return HandleDeleteStatus.IoError;

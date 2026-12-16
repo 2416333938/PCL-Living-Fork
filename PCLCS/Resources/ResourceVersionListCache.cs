@@ -14,7 +14,12 @@ public sealed class ResourceVersionListCache<TVersion> where TVersion : Resource
 
     private readonly object gate = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> entries = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, object> pending = new(StringComparer.Ordinal);
+    private sealed class FetchGroup {
+        public int Active;
+        public long Started, Published;
+        public List<TVersion>? Latest;
+    }
+    private readonly Dictionary<string, FetchGroup> pending = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> recency = new();
     private readonly int maxProjects;
     private readonly int maxVersions;
@@ -44,27 +49,35 @@ public sealed class ResourceVersionListCache<TVersion> where TVersion : Resource
         }
     }
 
-    // Only outstanding misses need tokens. Invalidation, eviction after a newer
-    // result, and a failed fetch cannot leave a permanent per-project entry.
+    // A failed request cannot supersede an earlier success. Only the most recent
+    // successful request publishes. Invalidation detaches the entire group.
     public List<TVersion> GetOrFetch(string key, Func<List<TVersion>> fetch) {
-        object ticket = new();
+        FetchGroup group;
+        long ticket;
         lock (gate) {
             if (TryGetValue(key, out var cached)) return cached;
-            pending[key] = ticket;
+            if (!pending.TryGetValue(key, out group!)) pending[key] = group = new();
+            group.Active++;
+            ticket = ++group.Started;
         }
         try {
             var versions = fetch();
             lock (gate) {
-                if (!pending.TryGetValue(key, out var current) || current != ticket)
-                    return TryGetValue(key, out var newer) ? newer : versions;
-                pending.Remove(key);
+                if (!pending.TryGetValue(key, out var current) || current != group) {
+                    if (TryGetValue(key, out var newer)) return newer;
+                    throw new OperationCanceledException("资源版本列表已失效，请刷新后重试。");
+                }
+                if (ticket < group.Published) return group.Latest!;
+                group.Published = ticket;
+                group.Latest = versions;
                 if (!StoreLocked(key, versions)) return versions;
             }
             Changed?.Invoke();
             return versions;
         } finally {
             lock (gate) {
-                if (pending.TryGetValue(key, out var current) && current == ticket) pending.Remove(key);
+                if (--group.Active == 0 && pending.TryGetValue(key, out var current) && current == group)
+                    pending.Remove(key);
             }
         }
     }

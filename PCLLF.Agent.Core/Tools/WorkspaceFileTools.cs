@@ -306,7 +306,10 @@ public sealed class WorkspaceFileTools
             {
                 int lineNo = 0;
                 var sanitizer = new PCLCS.LogExportBackend.LineSanitizer();
-                foreach (string raw in File.ReadLines(file))
+                using var stream = File.OpenRead(file);
+                if (!SafeWorkspaceHandleOps.IsHandleInsideWorkspace(stream.SafeFileHandle, _guard, file)) continue;
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                while (reader.ReadLine() is { } raw)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     string line = sanitizer.Clean(raw);
@@ -1276,28 +1279,25 @@ public sealed class WorkspaceFileTools
         byte[] body = encoding.GetBytes(content);
 
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        await using var fs = new FileStream(
-            tempPath,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 65536,
-            useAsync: true);
-
-        if (preamble.Length > 0)
+        using var handle = SafeWorkspaceHandleOps.CreateTemporary(tempPath);
+        try
         {
-            await fs.WriteAsync(preamble, cancellationToken).ConfigureAwait(false);
-            hasher.AppendData(preamble);
-        }
-
-        if (body.Length > 0)
-        {
-            await fs.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+            // RandomAccess never owns or closes the handle on failure.
+            if (preamble.Length > 0)
+            {
+                await RandomAccess.WriteAsync(handle, preamble, 0, cancellationToken).ConfigureAwait(false);
+                hasher.AppendData(preamble);
+            }
+            await RandomAccess.WriteAsync(handle, body, preamble.Length, cancellationToken).ConfigureAwait(false);
             hasher.AppendData(body);
+            cancellationToken.ThrowIfCancellationRequested();
+            return Convert.ToHexString(hasher.GetHashAndReset());
         }
-
-        await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
-        return Convert.ToHexString(hasher.GetHashAndReset());
+        catch
+        {
+            SafeWorkspaceHandleOps.DiscardTemporary(handle);
+            throw;
+        }
     }
 
     private async Task<CheckedDiskCommitResult> ReplaceExistingFileCheckedAsync(

@@ -47,12 +47,12 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
             catch (Exception error) { error.ThrowIfCanceled(); host.Alert(error, "手动安装整合包失败"); }
         });
     }
-    public TLoader ModpackInstall(string file, string? instanceName = null, string? logo = null, JObject? source = null,
-        string? minecraftFolder = null, bool ownsArchive = false, Action<TLoader>? onInstallerCreated = null) =>
+    public TLoader ModpackInstall(string file, string? instanceName, string? logo, JObject? source,
+        string? minecraftFolder, bool ownsArchive, Action<TLoader>? onInstallerCreated) =>
         ModpackInstall(file, instanceName, logo, source, minecraftFolder, ownsArchive, onInstallerCreated, deleteExtractedModpack: false);
 
-    public TLoader ModpackInstall(string file, string? instanceName, string? logo, JObject? source,
-        string? minecraftFolder, bool ownsArchive, Action<TLoader>? onInstallerCreated, bool deleteExtractedModpack) {
+    public TLoader ModpackInstall(string file, string? instanceName = null, string? logo = null, JObject? source = null,
+        string? minecraftFolder = null, bool ownsArchive = false, Action<TLoader>? onInstallerCreated = null, bool deleteExtractedModpack = false) {
         if (host.PackMode() && !PathUtils.IsSame(file, host.BaseFolder() + "modpack.mrpack") && !PathUtils.IsSame(file, host.BaseFolder() + "modpack.zip")) {
             host.Hint("整合包模式下不支持导入其他整合包。请关闭整合包模式后再导入。", false);
             throw new OperationCanceledException();
