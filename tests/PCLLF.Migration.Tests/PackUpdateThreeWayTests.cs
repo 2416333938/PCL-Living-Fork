@@ -34,6 +34,9 @@ internal static class PackUpdateThreeWayTests {
         yield return ("pack update download failure, cancellation and corrupted payloads leave the instance intact", DownloadFailures);
         yield return ("pack update commit failure and cancellation roll back renamed files and the manifest", CommitRollback);
         yield return ("pack update rollback preserves external writes and leaves incomplete recovery pending", RollbackExternalWrites);
+        yield return ("pack update replacement detects concurrent write during copy and preserves conflict copy", ReplaceConcurrentWriteDuringCopy);
+        yield return ("pack update crash recovery preserves swapped concurrent saves and blocks deletion under open writer", TransactionRecoveryAndSwappedPreservation);
+        yield return ("manual modpack install never deletes user-selected modpack.zip or modpack.mrpack", ManualModpackSourcePreserved);
         yield return ("pack update rejects changed renamed files and new mods after preview", StalePreview);
         yield return ("pack update personal additions occupying an author target retain their provenance across updates", PersonalTargetAcrossUpdates);
         yield return ("pack update stages only changed selectable author files and skips unavailable unchanged or optional URLs", SelectiveDownloads);
@@ -143,9 +146,371 @@ internal static class PackUpdateThreeWayTests {
             Require(File.ReadAllText(first) == "EXTERNAL_PERSONAL_EDIT" && File.ReadAllText(second) == "SECOND_OLD", "Rollback overwrote external data or changed an unapplied file.");
             string journal = f.Engine.Pending(f.Game).Single(); JObject log = JObject.Parse(File.ReadAllText(journal));
             Require(log["complete"]!.Value<bool>() == false && log["rolledBack"]!.Value<bool>() == false && log["rollbackIncomplete"]!.Value<bool>(), "Incomplete rollback was falsely marked complete.");
-            if (existed) Require(File.ReadAllText(log["files"]![0]!["backup"]!.ToString()) == "OLD_AUTHOR", "Original backup was not retained.");
+            if (existed) {
+                Require(File.ReadAllText(log["files"]![0]!["backup"]!.ToString()) == "OLD_AUTHOR", "Original backup was not retained.");
+                string? rollbackConflict = log["files"]![0]!["rollbackConflictBackup"]?.ToString();
+                Require(!string.IsNullOrEmpty(rollbackConflict) && File.Exists(rollbackConflict) && File.ReadAllText(rollbackConflict) == "EXTERNAL_PERSONAL_EDIT",
+                    "Checked rollback did not preserve the concurrent edit into a rollback conflict backup.");
+            }
             Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
             Require(File.ReadAllText(first) == "EXTERNAL_PERSONAL_EDIT", "Recovery overwrote unresolved external content.");
+        }
+
+        // Deleted-file rollback must not overwrite a file concurrently recreated at the deleted path.
+        using (Context f = new()) {
+            string first = f.Path("config/deleted-then-recreated.txt"), second = f.Path("config/second.txt");
+            f.Text("config/deleted-then-recreated.txt", "OLD_BEFORE_DELETE");
+            f.Text("config/second.txt", "SECOND_OLD");
+            string stage = f.StagePath(), secondPayload = System.IO.Path.Combine(stage, "second");
+            File.WriteAllText(secondPayload, "SECOND_NEW");
+            var operations = new List<Tuple<string, string?, string?>> {
+                Tuple.Create(first, (string?)null, (string?)Digest(first)),
+                Tuple.Create(second, (string?)secondPayload, (string?)Digest(second))
+            };
+            IOException? error = null;
+            try {
+                f.Engine.ApplyTransaction(f.Game, f.Game, operations, CancellationToken.None, index => {
+                    if (index == 1) { File.WriteAllText(first, "RECREATED_CONCURRENT_SAVE"); throw new IOException("injected"); }
+                });
+            } catch (IOException failure) { error = failure; }
+            Require(error?.Message.Contains("回滚未完成", StringComparison.Ordinal) == true, "Recreated-file rollback conflict was not reported as incomplete rollback.");
+            Require(File.ReadAllText(first) == "RECREATED_CONCURRENT_SAVE", "Delete rollback overwrote a concurrently recreated file.");
+            Require(File.ReadAllText(second) == "SECOND_OLD", "Unapplied second file was modified.");
+        }
+    }
+
+    private static void ReplaceConcurrentWriteDuringCopy() {
+        using Context f = new();
+        string target = f.Path("config/sample.json");
+        f.Text("config/sample.json", "original-data");
+        string stage = f.StagePath();
+        string incoming = System.IO.Path.Combine(stage, "incoming.json");
+        string payloadC = new string('C', 384 * 1024);
+        File.WriteAllText(incoming, payloadC);
+        string markerB = "concurrent-save-B-" + Guid.NewGuid().ToString("N");
+        var operations = new List<Tuple<string, string?, string?>> {
+            Tuple.Create(target, (string?)incoming, (string?)Digest(target))
+        };
+        bool injected = false;
+        bool writeSucceeded = false;
+        IOException? error = null;
+        try {
+            f.Engine.ApplyTransactionWithProgress(f.Game, f.Game, operations, CancellationToken.None, p => {
+                if (!injected && p >= 0.80) {
+                    injected = true;
+                    File.WriteAllText(target, markerB);
+                    writeSucceeded = true;
+                }
+            });
+        } catch (IOException ex) { error = ex; }
+        Require(injected && writeSucceeded, "Progress hook did not complete concurrent write during copy.");
+        Require(error is not null, "Concurrent write during copy did not fail with conflict IOException.");
+        Require(File.ReadAllText(target) == markerB, "Concurrent save B was overwritten by incoming payload C.");
+        string[] conflictCopies = Directory.GetFiles(System.IO.Path.Combine(f.Game, "PCL", "PackUpdateBackups"), "*.conflict.bak", SearchOption.AllDirectories);
+        Require(conflictCopies.Length == 1 && File.ReadAllText(conflictCopies[0]) == markerB, "Conflict backup copy of B was not preserved.");
+
+        // Deletion path: pre-delete digest stops cleanly, and DeleteChecked post-digest race preserves both file and conflict copy.
+        string deleteTarget = f.Path("config/delete-race.json");
+        f.Text("config/delete-race.json", "original-before-delete");
+        string expectedDeleteDigest = Digest(deleteTarget);
+        string markerDel = "concurrent-delete-edit-" + Guid.NewGuid().ToString("N");
+        var deleteOps = new List<Tuple<string, string?, string?>> {
+            Tuple.Create(deleteTarget, (string?)null, (string?)expectedDeleteDigest)
+        };
+        bool deleteInjected = false;
+        IOException? deleteError = null;
+        try {
+            f.Engine.ApplyTransaction(f.Game, f.Game, deleteOps, CancellationToken.None, index => {
+                if (!deleteInjected && index == 0) {
+                    deleteInjected = true;
+                    File.WriteAllText(deleteTarget, markerDel);
+                }
+            });
+        } catch (IOException ex) { deleteError = ex; }
+        Require(deleteInjected && deleteError is not null, "Concurrent modification before delete did not fail with conflict.");
+        Require(File.Exists(deleteTarget) && File.ReadAllText(deleteTarget) == markerDel, "Concurrent edit was deleted instead of preserved.");
+
+        string deleteConflictBackup = System.IO.Path.Combine(f.Game, "PCL", "PackUpdateBackups", "delete-checked.conflict.bak");
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(deleteConflictBackup)!);
+        var deleteChecked = f.Engine.GetType().GetMethod("DeleteChecked", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        object result = deleteChecked.Invoke(null, new object?[] { deleteTarget, expectedDeleteDigest, deleteConflictBackup })!;
+        string? conflictPath = (string?)result.GetType().GetProperty("ConflictPath")!.GetValue(result);
+        bool unrestored = (bool)result.GetType().GetProperty("DestinationUnrestored")!.GetValue(result)!;
+        Require(conflictPath == deleteConflictBackup && !unrestored, "DeleteChecked did not report restored conflict backup.");
+        Require(File.Exists(deleteTarget) && File.ReadAllText(deleteTarget) == markerDel, "DeleteChecked failed to restore concurrently modified file.");
+        Require(File.Exists(deleteConflictBackup) && File.ReadAllText(deleteConflictBackup) == markerDel, "Conflict backup copy for delete race was not preserved.");
+    }
+
+    private static void TransactionRecoveryAndSwappedPreservation() {
+        // 1. Crash right after File.Replace when swapped holds concurrent save B and destination holds newer save D:
+        // Recover must preserve B to conflictBackup, leave D untouched at destination, mark rollbackIncomplete, and throw.
+        using (Context f = new()) {
+            string target = f.Path("config/crash-race.json");
+            f.Text("config/crash-race.json", "baseline-A");
+            string beforeDigest = Digest(target);
+            string stage = f.StagePath();
+            string incoming = System.IO.Path.Combine(stage, "incoming.json");
+            File.WriteAllText(incoming, "incoming-C");
+            string afterDigest = Digest(incoming);
+
+            string txDir = System.IO.Path.Combine(f.Game, "PCL", "PackUpdateBackups", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(txDir);
+            string backup = System.IO.Path.Combine(txDir, "0.bak");
+            string conflictBackup = System.IO.Path.Combine(txDir, "0.conflict.bak");
+            string swapped = target + ".pcl-swap-" + Guid.NewGuid().ToString("N");
+            File.Copy(target, backup, overwrite: true);
+            File.WriteAllText(swapped, "concurrent-B-before-crash");
+            File.WriteAllText(target, "concurrent-D-at-dest");
+            string logFile = System.IO.Path.Combine(txDir, "transaction.json");
+            JObject log = new(
+                new JProperty("complete", false),
+                new JProperty("gameRoot", System.IO.Path.GetFullPath(f.Game)),
+                new JProperty("files", new JArray(new JObject(
+                    new JProperty("target", target),
+                    new JProperty("backup", backup),
+                    new JProperty("before", beforeDigest),
+                    new JProperty("after", afterDigest),
+                    new JProperty("swapped", swapped),
+                    new JProperty("conflictBackup", conflictBackup)))));
+            File.WriteAllText(logFile, log.ToString());
+
+            Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+            Require(File.ReadAllText(target) == "concurrent-D-at-dest", "Recover overwrote a concurrent save at destination.");
+            Require(File.Exists(conflictBackup) && File.ReadAllText(conflictBackup) == "concurrent-B-before-crash", "Recover did not preserve displaced concurrent save B from swapped.");
+            JObject afterLog = JObject.Parse(File.ReadAllText(logFile));
+            Require(afterLog["complete"]!.Value<bool>() == false && afterLog["rollbackIncomplete"]!.Value<bool>(), "Recover did not mark swapped conflict as rollbackIncomplete.");
+            // Subsequent Recover call must continue refusing to overwrite destination.
+            Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+            Require(File.ReadAllText(target) == "concurrent-D-at-dest", "Repeated Recover overwrote destination after conflict detection.");
+        }
+
+        // 2. Crash right after File.Replace when swapped matches baseline A and destination holds incoming C:
+        // Recover verifies and deletes swapped under FileShare.Delete and cleanly rolls back destination to A.
+        using (Context f = new()) {
+            string target = f.Path("config/crash-clean.json");
+            f.Text("config/crash-clean.json", "baseline-A");
+            string beforeDigest = Digest(target);
+            string stage = f.StagePath();
+            string incoming = System.IO.Path.Combine(stage, "incoming.json");
+            File.WriteAllText(incoming, "incoming-C");
+            string afterDigest = Digest(incoming);
+
+            string txDir = System.IO.Path.Combine(f.Game, "PCL", "PackUpdateBackups", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(txDir);
+            string backup = System.IO.Path.Combine(txDir, "0.bak");
+            string conflictBackup = System.IO.Path.Combine(txDir, "0.conflict.bak");
+            string swapped = target + ".pcl-swap-" + Guid.NewGuid().ToString("N");
+            File.Copy(target, backup, overwrite: true);
+            File.Copy(target, swapped, overwrite: true);
+            File.WriteAllText(target, "incoming-C");
+            string logFile = System.IO.Path.Combine(txDir, "transaction.json");
+            JObject log = new(
+                new JProperty("complete", false),
+                new JProperty("gameRoot", System.IO.Path.GetFullPath(f.Game)),
+                new JProperty("files", new JArray(new JObject(
+                    new JProperty("target", target),
+                    new JProperty("backup", backup),
+                    new JProperty("before", beforeDigest),
+                    new JProperty("after", afterDigest),
+                    new JProperty("swapped", swapped),
+                    new JProperty("conflictBackup", conflictBackup)))));
+            File.WriteAllText(logFile, log.ToString());
+
+            f.Engine.Recover(f.Game, f.Game);
+            Require(File.ReadAllText(target) == "baseline-A", "Clean crash recovery did not restore baseline A.");
+            Require(!File.Exists(swapped), "Clean crash recovery did not remove verified swapped file.");
+            Require(f.Engine.Pending(f.Game).Count == 0, "Clean crash recovery did not mark transaction complete.");
+        }
+
+        // 3. Open writable handle on swapped blocks deletion; a subsequent write through that handle is detected and preserved.
+        using (Context f = new()) {
+            string target = f.Path("config/crash-open-writer.json");
+            f.Text("config/crash-open-writer.json", "baseline-A");
+            string beforeDigest = Digest(target);
+            string stage = f.StagePath();
+            string incoming = System.IO.Path.Combine(stage, "incoming.json");
+            File.WriteAllText(incoming, "incoming-C");
+            string afterDigest = Digest(incoming);
+
+            string txDir = System.IO.Path.Combine(f.Game, "PCL", "PackUpdateBackups", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(txDir);
+            string backup = System.IO.Path.Combine(txDir, "0.bak");
+            string conflictBackup = System.IO.Path.Combine(txDir, "0.conflict.bak");
+            string swapped = target + ".pcl-swap-" + Guid.NewGuid().ToString("N");
+            File.Copy(target, backup, overwrite: true);
+            File.Copy(target, swapped, overwrite: true);
+            File.WriteAllText(target, "incoming-C");
+            string logFile = System.IO.Path.Combine(txDir, "transaction.json");
+            JObject log = new(
+                new JProperty("complete", false),
+                new JProperty("gameRoot", System.IO.Path.GetFullPath(f.Game)),
+                new JProperty("files", new JArray(new JObject(
+                    new JProperty("target", target),
+                    new JProperty("backup", backup),
+                    new JProperty("before", beforeDigest),
+                    new JProperty("after", afterDigest),
+                    new JProperty("swapped", swapped),
+                    new JProperty("conflictBackup", conflictBackup)))));
+            File.WriteAllText(logFile, log.ToString());
+
+            FileShare writerShare = OperatingSystem.IsWindows() ? FileShare.ReadWrite : FileShare.None;
+            using (FileStream openWriter = new(swapped, FileMode.Open, FileAccess.ReadWrite, writerShare)) {
+                Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+                Require(File.Exists(swapped), "Locked swapped file was deleted while a writer still held a writable handle.");
+                Require(f.Engine.Pending(f.Game).Count == 1, "Transaction was falsely marked complete while swapped remained locked.");
+                byte[] lateBytes = Encoding.UTF8.GetBytes("late-write-through-open-handle");
+                openWriter.SetLength(0);
+                openWriter.Write(lateBytes, 0, lateBytes.Length);
+                openWriter.Flush();
+            }
+
+            Throws<IOException>(() => f.Engine.Recover(f.Game, f.Game));
+            Require(File.Exists(conflictBackup) && File.ReadAllText(conflictBackup) == "late-write-through-open-handle",
+                "Late write flushed through an open writer handle on swapped was not preserved.");
+            Require(File.ReadAllText(target) == "incoming-C", "Recover overwrote destination when swapped contained a late concurrent write.");
+        }
+    }
+
+    private static void ManualModpackSourcePreserved() {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pcllf-modpack-preserve-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try {
+            string mcDir = System.IO.Path.Combine(root, "mc") + System.IO.Path.DirectorySeparatorChar;
+            Directory.CreateDirectory(mcDir);
+            string launcherTargetDir = System.IO.Path.Combine(root, "launcher-out") + System.IO.Path.DirectorySeparatorChar;
+            Directory.CreateDirectory(launcherTargetDir);
+
+            byte[] cfManifestZip(string name) => Jar(("manifest.json", new JObject {
+                ["minecraft"] = new JObject { ["version"] = "1.21.1", ["modLoaders"] = new JArray() },
+                ["name"] = name,
+                ["overrides"] = "",
+                ["files"] = new JArray()
+            }.ToString()));
+
+            string userZip = System.IO.Path.Combine(root, "modpack.zip");
+            File.WriteAllBytes(userZip, cfManifestZip("ManualZip"));
+
+            string userMrpack = System.IO.Path.Combine(root, "modpack.mrpack");
+            File.WriteAllBytes(userMrpack, Jar(("modrinth.index.json", new JObject {
+                ["formatVersion"] = 1,
+                ["game"] = "minecraft",
+                ["versionId"] = "1.0.0",
+                ["name"] = "ManualMrpack",
+                ["dependencies"] = new JObject { ["minecraft"] = "1.21.1" },
+                ["files"] = new JArray()
+            }.ToString())));
+
+            string launcherZip = System.IO.Path.Combine(root, "launcher-pack.zip");
+            byte[] innerModpackBytes = cfManifestZip("LauncherInnerZip");
+            using (ZipArchive outer = ZipFile.Open(launcherZip, ZipArchiveMode.Create)) {
+                using Stream entry = outer.CreateEntry("modpack.zip").Open();
+                entry.Write(innerModpackBytes, 0, innerModpackBytes.Length);
+            }
+
+            Queue<Action> scheduled = new();
+            List<string> recordedFiles = new();
+            List<string> sentinelFiles = new();
+            string? selectedPackFile = null;
+            int tempCounter = 0;
+
+            var host = new ModpackInstallHost<Action, object, ResourceVersionModelData, ResourceProjectModelData, InstanceCloneExportChoiceData, MinecraftOptiFineEntryData> {
+                PackMode = () => false,
+                BaseFolder = () => root + System.IO.Path.DirectorySeparatorChar,
+                MinecraftFolder = () => mcDir,
+                RequestTempFolder = () => {
+                    string temp = System.IO.Path.Combine(root, "tmp-" + (++tempCounter)) + System.IO.Path.DirectorySeparatorChar;
+                    Directory.CreateDirectory(temp);
+                    return temp;
+                },
+                SelectPackFile = () => selectedPackFile,
+                SelectInstallFolder = () => launcherTargetDir,
+                RunInThread = run => run(),
+                RunInUi = run => run(),
+                Alert = (error, msg) => throw new Exception(msg, error),
+                Hint = (_, _) => { },
+                Message = _ => 1,
+                NameValidator = _ => new ModpackNameValidator {
+                    Validate = name => string.IsNullOrWhiteSpace(name) ? "empty" : "",
+                    Prompt = () => "PromptedPack"
+                },
+                WriteIni = (_, _, _) => { },
+                ClearIniCache = _ => { },
+                ReadIsolation = (_, _) => null,
+                GameFolder = (versionFolder, _, _) => versionFolder,
+                SaveModrinthIsolation = (_, _, _) => { },
+                InstallGame = (_, versionFolder, _, _) => new List<Action> { () => Directory.CreateDirectory(versionFolder) },
+                PlanModrinthGame = (instanceName, versionFolder, _, _) => {
+                    Action prepare = null!;
+                    prepare = () => OrdinaryInstallCleanupProof.WriteMarker(prepare, versionFolder);
+                    OrdinaryInstallCleanupProof.RegisterExclusive(prepare, versionFolder, instanceName);
+                    Action finish = () => {
+                        string ignore = System.IO.Path.Combine(versionFolder, ".pclignore");
+                        if (File.Exists(ignore)) File.Delete(ignore);
+                    };
+                    return new MinecraftInstallPlan<Action>(prepare, new List<Action>(), finish);
+                },
+                TextIntTask = (_, run, _) => () => run(new ModpackInstallTask<string, int> {
+                    Input = () => "", Output = _ => { }, Cancellation = () => CancellationToken.None,
+                    ProgressProvider = _ => new ProgressProvider(), Progress = () => 0, SetProgress = _ => { }, Cancel = () => { }
+                }),
+                TextTextTask = (_, run, _) => () => run(new ModpackInstallTask<string, string> {
+                    Input = () => "", Output = _ => { }, Cancellation = () => CancellationToken.None,
+                    ProgressProvider = _ => new ProgressProvider(), Progress = () => 0, SetProgress = _ => { }, Cancel = () => { }
+                }),
+                TextCombo = (_, children, _) => () => { foreach (Action child in children) child(); },
+                IntCombo = (_, children, _) => () => { foreach (Action child in children) child(); },
+                Weight = _ => 1.0,
+                TaskbarNames = () => Array.Empty<string>(),
+                AttachInstallState = _ => { },
+                AddTaskbar = _ => { },
+                Start = (loader, _) => scheduled.Enqueue(loader),
+                RefreshDownload = () => { },
+                RibbleDownload = () => { },
+                RecordInstalled = (file, versionFolder, _, _) => {
+                    recordedFiles.Add(file);
+                    Directory.CreateDirectory(versionFolder);
+                    string sentinel = System.IO.Path.Combine(versionFolder, "原始整合包.zip");
+                    File.WriteAllText(sentinel, "sentinel");
+                    sentinelFiles.Add(sentinel);
+                },
+                OpenExplorer = _ => { },
+                Sleep = _ => { },
+                AddFolder = (_, _, _) => { }
+            };
+            var engine = new ModpackInstallEngine<Action, object, ResourceVersionModelData, ResourceProjectModelData, InstanceCloneExportChoiceData, MinecraftOptiFineEntryData>(host);
+
+            void DrainScheduled() {
+                while (scheduled.Count > 0) scheduled.Dequeue()();
+            }
+
+            // 1. Normal manual import path (ModpackInstall() -> ModpackInstall(file) with default arguments) must preserve user-selected modpack.zip.
+            selectedPackFile = userZip;
+            engine.ModpackInstall();
+            DrainScheduled();
+            Require(recordedFiles.Any(file => string.Equals(file, userZip, StringComparison.OrdinalIgnoreCase)), "CurseForge ModpackInstall did not run through finalization.");
+            Require(sentinelFiles.Count == 1 && !File.Exists(sentinelFiles[0]), "DeleteOriginalPacks did not execute during CurseForge ModpackInstall.");
+            Require(File.Exists(userZip), "Manual ModpackInstall deleted user-selected modpack.zip.");
+
+            // 2. Normal manual import path must also preserve user-selected modpack.mrpack (default deleteExtractedModpack: false).
+            if (OperatingSystem.IsWindows()) {
+                selectedPackFile = userMrpack;
+                engine.ModpackInstall();
+                DrainScheduled();
+                Require(recordedFiles.Any(file => string.Equals(file, userMrpack, StringComparison.OrdinalIgnoreCase)), "Modrinth ModpackInstall did not run through finalization.");
+                Require(sentinelFiles.Count == 2 && !File.Exists(sentinelFiles[1]), "DeleteOriginalPacks did not execute during Modrinth ModpackInstall.");
+                Require(File.Exists(userMrpack), "Manual ModpackInstall deleted user-selected modpack.mrpack.");
+            }
+
+            // 3. Launcher-pack import extracts an inner modpack.zip and forwards deleteExtractedModpack: true, cleaning up the extracted inner archive while preserving the outer zip.
+            engine.ModpackInstall(launcherZip);
+            DrainScheduled();
+            string extractedInner = System.IO.Path.Combine(launcherTargetDir, "modpack.zip");
+            Require(recordedFiles.Any(file => string.Equals(System.IO.Path.GetFullPath(file), System.IO.Path.GetFullPath(extractedInner), StringComparison.OrdinalIgnoreCase)),
+                "InstallPackLauncherPack did not invoke ModpackInstall on the extracted inner modpack.zip.");
+            Require(!File.Exists(extractedInner), "Launcher-extracted inner modpack.zip was not cleaned up by InstallPackLauncherPack.");
+            Require(File.Exists(launcherZip), "InstallPackLauncherPack deleted the user-selected outer launcher archive.");
+        } finally {
+            try { Directory.Delete(root, true); } catch { }
         }
     }
     private static void DisabledEnableChoice() {
