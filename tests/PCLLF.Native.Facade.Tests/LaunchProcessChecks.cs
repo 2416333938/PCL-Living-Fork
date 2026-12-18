@@ -31,6 +31,7 @@ internal static class LaunchProcessChecks
     private static void CheckRepairBarrier()
     {
         var service = Native.Field(typeof(ModLaunch), "Service").GetValue(null)!;
+        foreach (bool preserve in new[] { false, true })
         foreach (bool optimize in new[] { false, true })
         foreach (var expected in new[] { LegacyLaunchState.Finished, LegacyLaunchState.Failed, LegacyLaunchState.Canceled }) {
             using var started = new ManualResetEventSlim();
@@ -41,15 +42,22 @@ internal static class LaunchProcessChecks
                 if (!release.Wait(5000)) throw new TimeoutException("Fixture did not release the repair.");
                 if (expected == LegacyLaunchState.Failed) throw new IOException("Simulated repair failure");
             });
-            var combo = new ModLoader.LoaderCombo<string>("Client repair", new ModLoader.LoaderBase[] { task });
+            var combo = new ModLoader.LoaderCombo<string>("Client repair", new ModLoader.LoaderBase[] { task }) { Block = false };
             var repair = new LegacyLaunchExistingStep { Name = "Client repair", Block = false,
-                Task = new LegacyLaunchTaskPort { Source = combo }, PreserveMetadata = false };
+                Task = new LegacyLaunchTaskPort { Source = combo }, PreserveMetadata = preserve };
             var memory = optimize ? new LegacyLaunchIntStep { Name = "Memory", Work = _ => Interlocked.Increment(ref memoryRuns) } : null;
-            var prep = (LegacyLaunchStep[])Native.Call(service.GetType(), "ClientPreparation", null, repair, memory)!;
-            var steps = new List<LegacyLaunchStep>(prep) {
-                new LegacyLaunchIntStep { Name = "Recovery", Work = _ => Interlocked.Increment(ref recovered) },
-                new LegacyLaunchIntStep { Name = "Dependencies", Work = _ => Interlocked.Increment(ref inspected) }
-            };
+            var steps = (List<LegacyLaunchStep>)Native.Call(service.GetType(), "BuildClientLaunchSteps", service, repair, memory)!;
+            int fix = steps.IndexOf(repair);
+            Native.Check(fix == (optimize ? 3 : 2) && (!optimize || ReferenceEquals(memory, steps[fix - 1])) &&
+                steps[fix + 1].Name == "恢复未完成的存档操作" && steps[fix + 2].Name == "检查模组依赖" &&
+                steps[fix + 3] is LegacyLaunchStringStep && steps.FindIndex(s => s is LegacyLaunchProcessStep) > fix + 3,
+                "The production launch plan did not put file repair before recovery and launch readers.");
+            // Run the actual plan segment. Exclude Java/login and process creation from
+            // this offline fixture; replace only the work delegates of the file readers.
+            ((LegacyLaunchIntStep)steps[fix + 1]).Work = _ => Interlocked.Increment(ref recovered);
+            ((LegacyLaunchIntStep)steps[fix + 2]).Work = _ => Interlocked.Increment(ref inspected);
+            steps.RemoveRange(fix + 3, steps.Count - fix - 3);
+            steps.RemoveRange(0, 2);
             var operation = (LegacyLaunchOperation)Native.Static("PCL.ModLaunch", "CreateLaunchCombo", "Repair barrier", steps)!;
             try {
                 operation.Start();
@@ -69,7 +77,7 @@ internal static class LaunchProcessChecks
                 if (operation.State == LegacyLaunchState.Loading) operation.Cancel();
             }
         }
-        Console.WriteLine("PASS delayed, failed and canceled client repair gates recovery and dependencies with memory optimization on and off.");
+        Console.WriteLine("PASS delayed, failed and canceled client repair gates recovery and dependencies with both metadata policies and memory optimization on and off.");
     }
 
     private static void CheckLaunchWakeup()
