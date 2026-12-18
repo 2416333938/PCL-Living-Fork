@@ -104,6 +104,9 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
                 entry.FromJson((JObject)cached);
                 if (entry.OnlineDataLoaded && DateTime.Now - cached["Project"]!["CacheTime"]!.ToObject<DateTime>() < new TimeSpan(6, 0, 0)) continue;
             }
+            // 两个平台只合并本轮查询的候选，避免已失效的更新被再次写入缓存。
+            entry.ChangelogUrls.Clear();
+            if (entry.UpdateFile is not null) entry.UpdateFile = null;
             mods.Add(entry);
         }
         host.Info($"有 {mods.Count(m => m.Project is null)} 个 Mod 需要联网获取信息，{mods.Count(m => m.Project is not null)} 个 Mod 需要更新信息");
