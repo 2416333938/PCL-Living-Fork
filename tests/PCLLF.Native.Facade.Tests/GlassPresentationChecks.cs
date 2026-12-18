@@ -398,6 +398,16 @@ internal static class GlassPresentationChecks
         Native.Check(storage.Results.Select(project => project.Platform).ToHashSet().SetEquals([ResourcePlatforms.CurseForge, ResourcePlatforms.Modrinth]),
             "The final resource search lost one of the selected sources.");
 
+        var canceled = new ResourceSearcher.SearchResult();
+        int cancel = 0;
+        engine.Run(new ResourceSearcher.SearchRequest(ResourceTypes.Mod, canceled, 15) {
+            PresentationPageSize = 15, Sources = ResourcePlatforms.Modrinth | ResourcePlatforms.CurseForge
+        }, new ResourceSearchTask { IsCanceled = () => Volatile.Read(ref cancel) != 0, Progress = () => 0, SetProgress = _ => { } },
+            _ => Interlocked.Exchange(ref cancel, 1));
+        Native.Check(cancel == 1 && canceled.Results.Count == 0 && canceled.CurseForgeOffset == 0 &&
+            canceled.ModrinthOffset == 0 && canceled.ModrinthDirectOffset == 0,
+            "Canceling a preview published offsets without their search results.");
+
         // Identical ids inside the first response leave one missing item. Fetch the
         // tail in one batch and retain surplus results for the following page.
         var pages = new ResourceSearcher.SearchResult();
@@ -409,7 +419,9 @@ internal static class GlassPresentationChecks
             Request = url => {
                 int n = int.Parse(url.Split("limit=")[1].Split('&')[0]);
                 sizes.Add(n);
-                int offset = pages.ModrinthOffset;
+                int offset = url.Contains("&offset=", StringComparison.Ordinal)
+                    ? int.Parse(url.Split("&offset=")[1].Split('&')[0]) : 0;
+                Native.Check(pages.ModrinthOffset == 0, "An in-flight request published a cursor before completion.");
                 return new JObject { ["hits"] = new JArray(Enumerable.Range(offset, n).Select(i =>
                     Project(ResourcePlatforms.Modrinth, "item" + (i == 29 ? 28 : i)))), ["total_hits"] = 100 };
             }

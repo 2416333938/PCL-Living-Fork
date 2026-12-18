@@ -17,6 +17,15 @@ public class ResourceSearchResultData<TProject> where TProject : ResourceProject
     public int ModrinthDirectOffset, ModrinthDirectTotal;
     public List<TProject> Results = new();
     public string? ErrorMessage;
+
+    internal void CopyCursorsFrom(ResourceSearchResultData<TProject> source) {
+        CurseForgeOffset = source.CurseForgeOffset;
+        CurseForgeTotal = source.CurseForgeTotal;
+        ModrinthOffset = source.ModrinthOffset;
+        ModrinthTotal = source.ModrinthTotal;
+        ModrinthDirectOffset = source.ModrinthDirectOffset;
+        ModrinthDirectTotal = source.ModrinthDirectTotal;
+    }
 }
 public class ResourceSearchRequestData<TProject, TResult>
     where TProject : ResourceProjectModelData where TResult : ResourceSearchResultData<TProject> {

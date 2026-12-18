@@ -31,17 +31,20 @@ internal static class LaunchProcessChecks
     {
         var loader = new ModLoader.LoaderTask<int, int>("Launch wait fixture", _ => { });
         loader.State = ModBase.LoadState.Loading;
-        var signal = new Thread(() => {
-            Thread.Sleep(25);
-            loader.State = ModBase.LoadState.Finished;
+        using var entered = new ManualResetEventSlim();
+        var waiter = new Thread(() => {
+            entered.Set();
+            loader.WaitForProgressTick(3000);
         }) { IsBackground = true };
-        signal.Start();
+        waiter.Start();
+        Native.Check(entered.Wait(2000) && SpinWait.SpinUntil(() =>
+            (waiter.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 1500) && !waiter.Join(25),
+            "The progress waiter returned before the state change.");
         var elapsed = Stopwatch.StartNew();
-        loader.WaitForProgressTick(2000);
-        elapsed.Stop();
-        Native.Check(signal.Join(2000) && elapsed.ElapsedMilliseconds < 1500 &&
-            loader.State == ModBase.LoadState.Finished, "Launch completion failed to wake the waiting worker.");
-        Console.WriteLine($"PASS launch worker woke after {elapsed.ElapsedMilliseconds} ms with 25 ms of simulated work.");
+        loader.State = ModBase.LoadState.Finished;
+        Native.Check(waiter.Join(1500) && loader.State == ModBase.LoadState.Finished,
+            "Launch completion failed to wake the waiting worker.");
+        Console.WriteLine($"PASS launch worker woke {elapsed.ElapsedMilliseconds} ms after the state change.");
     }
 
     private static void RunForcedExit(FixtureEnvironment environment)

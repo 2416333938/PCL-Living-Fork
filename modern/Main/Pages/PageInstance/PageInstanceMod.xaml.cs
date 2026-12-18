@@ -34,7 +34,7 @@ namespace PCL
         private bool _showLoadingProgress;
         private readonly DispatcherTimer _loadingProgress = new() { Interval = TimeSpan.FromMilliseconds(160) };
         private int _rangeStart = -1;
-        private bool _rangeSelected;
+        private bool _rangeSelected, _trackingSelection;
         private GlassLocalModRow _rangeAnchor;
         private readonly DispatcherTimer _rangeScroll = new() { Interval = TimeSpan.FromMilliseconds(40) };
 
@@ -106,15 +106,15 @@ namespace PCL
             Unloaded += (_, _) => LeavePage();
             // A WPF Button captures the pointer on press. Track motion above the button
             // and take capture only on crossing a row, preserving ordinary clicks.
-            PanList.PreviewMouseMove += (_, e) => TrackSelection(e.GetPosition(RowsScroll));
+            PanList.PreviewMouseMove += (_, e) => TrackSelection(e.GetPosition(RowsScroll), e.LeftButton);
             PanList.PreviewMouseLeftButtonUp += (_, _) => EndSelectionRange();
             PanList.LostMouseCapture += (_, e) => {
                 if (ReferenceEquals(e.OriginalSource, PanList)) EndSelectionRange();
             };
             RowsScroll.ScrollChanged += (_, _) => {
-                if (_rangeAnchor != null) TrackSelection(Mouse.GetPosition(RowsScroll));
+                if (_rangeAnchor != null) TrackSelection(Mouse.GetPosition(RowsScroll), Mouse.LeftButton);
             };
-            _rangeScroll.Tick += (_, _) => TrackSelection(Mouse.GetPosition(RowsScroll), scroll: true);
+            _rangeScroll.Tick += (_, _) => TrackSelection(Mouse.GetPosition(RowsScroll), Mouse.LeftButton, scroll: true);
         }
 
         private void SetIndexCaption(string caption)
@@ -236,10 +236,19 @@ namespace PCL
             _rangeSelected = !item.Checked;
         }
 
-        private void TrackSelection(Point point, bool scroll = false)
+        internal void TrackSelection(Point point, MouseButtonState button, bool scroll = false)
         {
-            if (_rangeAnchor == null) return;
-            if (Mouse.LeftButton != MouseButtonState.Pressed || !PanList.IsVisible ||
+            // CaptureMouse synchronously raises another move. Only the original
+            // pointer event should advance (or end) this range.
+            if (_rangeAnchor == null || _trackingSelection) return;
+            _trackingSelection = true;
+            try { TrackSelectionCore(point, button, scroll); }
+            finally { _trackingSelection = false; }
+        }
+
+        private void TrackSelectionCore(Point point, MouseButtonState button, bool scroll)
+        {
+            if (button != MouseButtonState.Pressed || !PanList.IsVisible ||
                 _rangeStart < 0 || _rangeStart >= PanList.Items.Count || !ReferenceEquals(PanList.Items[_rangeStart], _rangeAnchor)) {
                 EndSelectionRange();
                 return;
@@ -258,7 +267,9 @@ namespace PCL
             if (end < 0) return;
             if (end != _rangeStart) {
                 if (!PanList.IsMouseCaptured && !PanList.CaptureMouse()) { EndSelectionRange(); return; }
+                if (_rangeAnchor == null || !PanList.IsMouseCaptured || end >= PanList.Items.Count) return;
                 ExtendSelectionRange(end);
+                if (_rangeAnchor == null) return;
             }
 
             double step = point.Y < 36 ? -18 : point.Y > height - 36 ? 18 : 0;
@@ -273,8 +284,13 @@ namespace PCL
 
         private void ExtendSelectionRange(int end)
         {
-            for (int index = Math.Min(end, _rangeStart); index <= Math.Max(end, _rangeStart); index++)
+            int start = _rangeStart;
+            if (start < 0 || end < 0 || Math.Max(end, start) >= PanList.Items.Count) return;
+            for (int index = Math.Min(end, start); index <= Math.Max(end, start); index++) {
+                if (_rangeAnchor == null || index >= PanList.Items.Count) return;
                 ((GlassLocalModRow)PanList.Items[index]).Checked = _rangeSelected;
+            }
+            if (_rangeAnchor == null || end >= PanList.Items.Count) return;
             _rangeStart = end;
             _rangeAnchor = (GlassLocalModRow)PanList.Items[end];
         }
