@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.VisualBasic.CompilerServices;
 using MeloongCore;
 using MeloongCore.Extensions;
 using Newtonsoft.Json.Linq;
@@ -34,8 +33,11 @@ public static class ResourceVersionRules {
             if (result.Size == 0) result.Size = -1;
             result.Hash = ((JArray)data["hashes"]!).ToList().FirstOrDefault(value => value["algo"]!.ToObject<int>() == 1)?["value"]?.ToString().ToLowerInvariant();
             result.Hash ??= ((JArray)data["hashes"]!).ToList().FirstOrDefault(value => value["algo"]!.ToObject<int>() == 2)?["value"]?.ToString().ToLowerInvariant();
-            string url = data["downloadUrl"]!.ToString();
-            if (url == "") url = $"https://edge.forgecdn.net/files/{Conversions.ToInteger(result.Id!.Substring(0, 4))}/{Conversions.ToInteger(result.Id.Substring(4))}/{result.FileName}";
+            string url = (string?)data["downloadUrl"] ?? "";
+            if (url == "") {
+                long fileId = (long)data["id"]!;
+                url = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{result.FileName}";
+            }
             result.DownloadUrls = ParseCurseForgeDownloadUrls(url.Replace(result.FileName!, StringUtils.UrlEscape(result.FileName!)));
             result.DownloadUrls.Add(result.Services.MirrorUrl(url));
             result.DownloadUrls = result.DownloadUrls.Distinct().ToList();
