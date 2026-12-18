@@ -49,7 +49,13 @@ internal sealed class GlassModalEffects : IDisposable {
     private IInputElement? _returnFocus;
     private static readonly Color NeutralScrim = Color.FromRgb(0, 0, 0), WarningScrim = Color.FromRgb(120, 8, 10);
     private readonly SolidColorBrush _scrimBrush = new(NeutralScrim);
+    private (FrameworkElement Host, ImageSource Source)? _ownedSnapshot;
     private DispatcherOperation? _snapshotRefresh;
+    private (Size Size, double X, double Y)? _capturedLayout;
+    private (Size Size, double X, double Y) CaptureLayout() {
+        var dpi = VisualTreeHelper.GetDpi(_blurTarget);
+        return (_blurTarget.RenderSize, dpi.DpiScaleX, dpi.DpiScaleY);
+    }
     internal double Progress => _motion.Value;
     /// <summary>Called with the veil's progress (0–1) on every step, for surfaces outside the body that go under it too.</summary>
     internal Action<double, double>? Companion { get; set; }
@@ -85,6 +91,7 @@ internal sealed class GlassModalEffects : IDisposable {
 
     internal void SetMessage(object? message) {
         if (_disposed || ReferenceEquals(_message, message)) return;
+        CancelSnapshotRefresh();
         _message = message;
         if (message is not null) {
             bool warning = GlassModalState.IsWarning(message);
@@ -122,7 +129,15 @@ internal sealed class GlassModalEffects : IDisposable {
         }
     }
 
+    private void ReleaseOwnedSnapshot() {
+        if (_ownedSnapshot is not { } snapshot) return;
+        _ownedSnapshot = null;
+        GlassMaterial.SetWallpaperSource(_dialog, null);
+        GlassBackdropSampling.Release(snapshot.Host, snapshot.Source);
+    }
+
     private void UpdateBackdrop() {
+        ReleaseOwnedSnapshot();
         GlassMaterial.SetIgnoreWallpaperHostEffect(_dialog, true);
         GlassMaterial.SetDesktopBackdropEnabled(_dialog, false);
         if (_videoWallpaper is { } wallpaper) {
@@ -142,6 +157,8 @@ internal sealed class GlassModalEffects : IDisposable {
 
     private void UpdateStaticBackdrop() {
         ImageSource? snapshot = Snapshot();
+        ReleaseOwnedSnapshot();
+        _capturedLayout = snapshot is null ? null : CaptureLayout();
         GlassMaterial.SetWallpaperStretch(_dialog, Stretch.Fill);
         if (IsCrashReport(_message) && _crashSnapshot is not null && snapshot is not null) {
             // The workspace can continue to change behind a long report. Blur a single still instead
@@ -159,6 +176,7 @@ internal sealed class GlassModalEffects : IDisposable {
             _blurTarget.CacheMode ??= _blurCache;
             _blurTarget.Effect = _blur;
         }
+        if (snapshot != null) _ownedSnapshot = (GlassMaterial.GetWallpaperHost(_dialog) ?? _blurTarget, snapshot);
         GlassMaterial.SetWallpaperSource(_dialog, snapshot);
     }
 
@@ -199,6 +217,8 @@ internal sealed class GlassModalEffects : IDisposable {
 
     private void ClearBackdrop() {
         _backdropActive = false;
+        ReleaseOwnedSnapshot();
+        _capturedLayout = null;
         RestoreBodyEffect();
         ReleaseCrashSnapshot();
         GlassMaterial.SetWallpaperSource(_dialog, null);
@@ -245,8 +265,7 @@ internal sealed class GlassModalEffects : IDisposable {
         if (_resizing == resizing) return;
         _resizing = resizing;
         if (!resizing) { RefreshSnapshot(); return; }
-        if (_snapshotRefresh?.Status == DispatcherOperationStatus.Pending) _snapshotRefresh.Abort();
-        _snapshotRefresh = null;
+        CancelSnapshotRefresh();
     }
 
     private void OnBackgroundSizeChanged(object sender, SizeChangedEventArgs args) => RefreshSnapshot();
@@ -254,9 +273,14 @@ internal sealed class GlassModalEffects : IDisposable {
         if (_disposed || _resizing || _message is null || _videoWallpaper is not null || _owner.Dispatcher.HasShutdownStarted || _snapshotRefresh?.Status == DispatcherOperationStatus.Pending) return;
         _snapshotRefresh = _owner.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => {
             _snapshotRefresh = null;
-            if (_disposed || _resizing || _message is null || _videoWallpaper is not null) return;
+            if (_disposed || _resizing || _message is null || _videoWallpaper is not null || _capturedLayout == CaptureLayout()) return;
             UpdateStaticBackdrop();
         }));
+    }
+
+    private void CancelSnapshotRefresh() {
+        if (_snapshotRefresh?.Status == DispatcherOperationStatus.Pending) _snapshotRefresh.Abort();
+        _snapshotRefresh = null;
     }
 
     private ImageSource? Snapshot() {
@@ -268,19 +292,9 @@ internal sealed class GlassModalEffects : IDisposable {
             if (bodyHidden) _blurTarget.SetCurrentValue(UIElement.OpacityProperty, _bodyOpacity);
             _blurTarget.Effect = _originalEffect;
             _blurTarget.CacheMode = _originalCacheMode;
-            DpiScale dpi = VisualTreeHelper.GetDpi(_blurTarget);
-            var image = new RenderTargetBitmap((int)Math.Ceiling(_blurTarget.ActualWidth * dpi.DpiScaleX), (int)Math.Ceiling(_blurTarget.ActualHeight * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
-            var visual = new DrawingVisual();
-            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.LowQuality);
-            var bounds = new Rect(_blurTarget.RenderSize);
-            // An absolute VisualBrush viewbox uses the visual's parent coordinates. The output bitmap starts at
-            // (0, 0) even when layout centres the source or a descendant paints outside the body's bounds.
-            Rect viewbox = VisualTreeHelper.GetParent(_blurTarget) is Visual parent
-                ? _blurTarget.TransformToVisual(parent).TransformBounds(bounds) : bounds;
-            using (DrawingContext context = visual.RenderOpen())
-                context.DrawRectangle(new VisualBrush(_blurTarget) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = viewbox }, null, bounds);
-            image.Render(visual); image.Freeze(); return image;
-        } catch (InvalidOperationException) { return null; }
+            return GlassBackdropSampling.Capture(_blurTarget);
+        } catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException or
+            System.Runtime.InteropServices.COMException or OutOfMemoryException) { return null; }
         finally {
             if (bodyHidden) _blurTarget.SetCurrentValue(UIElement.OpacityProperty, 0d);
             _blurTarget.CacheMode = cacheMode;
@@ -319,8 +333,7 @@ internal sealed class GlassModalEffects : IDisposable {
         _blurTarget.SizeChanged -= OnBackgroundSizeChanged;
         if (_videoOverlay is not null) _videoOverlay.SizeChanged -= OnVideoSizeChanged;
         if (_videoWallpaper is not null) _videoWallpaper.SizeChanged -= OnVideoSizeChanged;
-        if (_snapshotRefresh?.Status == DispatcherOperationStatus.Pending) _snapshotRefresh.Abort();
-        _snapshotRefresh = null;
+        CancelSnapshotRefresh();
         _motion.Dispose();
         ClearBackdrop();
         RestoreInput();

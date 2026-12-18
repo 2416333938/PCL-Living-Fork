@@ -10,12 +10,14 @@ using System.Windows;
 namespace PCLLF.Wpf.Glass;
 
 /// <summary>Decodes a local file to top-down RGB32 on one background thread.</summary>
-internal sealed unsafe class MediaFoundationVideoReader : IDisposable {
+internal sealed unsafe class MediaFoundationVideoReader : IWallpaperReader {
     private const uint AllStreams = 0xffff_fffe;
     private const uint VideoStream = 0xffff_fffc;
     private const uint Error = 0x1, EndOfStream = 0x2, CurrentTypeChanged = 0x20;
     private const uint Rgb32Format = 22;
     private static readonly Guid AdvancedVideoProcessing = new("0f81da2c-b537-4672-a8b2-a681b17307a3");
+    private static readonly Guid LowLatency = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
+    private static readonly Guid DisableDxva = new("aa456cfd-3943-4a1e-a77d-1838c0ea2e35");
     private static readonly Guid HardwareTransforms = new("a634a91c-822b-41b9-a494-4de4643612b0");
     private static readonly Guid MajorType = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
     private static readonly Guid Subtype = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
@@ -31,17 +33,21 @@ internal sealed unsafe class MediaFoundationVideoReader : IDisposable {
 
     internal readonly record struct Frame(VideoWallpaperBuffers.FrameBuffer Buffer, int Width, int Height);
 
-    internal MediaFoundationVideoReader(string path, Size viewportPixels, VideoWallpaperBuffers buffers) {
+    internal MediaFoundationVideoReader(string path, Size viewportPixels, VideoWallpaperBuffers buffers, bool software = false) {
         _buffers = buffers;
         try {
             Check(CoInitializeEx(0, 0)); // COINIT_MULTITHREADED
             _comStarted = true;
             Check(MFStartup(0x00020070, 0));
             _mediaStarted = true;
-            Check(MFCreateAttributes(out nint attributes, 2));
+            Check(MFCreateAttributes(out nint attributes, 4));
             try {
                 SetUInt32(attributes, AdvancedVideoProcessing, 1);
-                SetUInt32(attributes, HardwareTransforms, 1);
+                SetUInt32(attributes, HardwareTransforms, software ? 0u : 1u);
+                if (software) SetUInt32(attributes, DisableDxva, 1);
+                // MF_LOW_LATENCY avoids decoding a second deep queue in addition to
+                // our timestamped presentation queue, particularly for UHD sources.
+                SetUInt32(attributes, LowLatency, 1);
                 Check(MFCreateSourceReaderFromURL(Path.GetFullPath(path), attributes, out _reader));
             } finally { Release(attributes); }
             var select = (delegate* unmanaged[Stdcall]<nint, uint, int, int>)Method(_reader, 4); // SetStreamSelection
@@ -61,7 +67,7 @@ internal sealed unsafe class MediaFoundationVideoReader : IDisposable {
     }
 
     internal static (int Width, int Height) SelectOutputSize(int width, int height, Size viewportPixels) {
-        double scale = Math.Min(1, Math.Min(1920d / width, 1080d / height));
+        double scale = WallpaperImageDecoder.OutputScale(width, height);
         if (viewportPixels.Width > 0 && double.IsFinite(viewportPixels.Width) &&
             viewportPixels.Height > 0 && double.IsFinite(viewportPixels.Height)) {
             // Cover the viewport without stretching one axis, and retain the existing maximum output size.
@@ -105,12 +111,12 @@ internal sealed unsafe class MediaFoundationVideoReader : IDisposable {
     }
 
     private void ValidateSize() {
-        if (_width > 1920 || _height > 1080)
+        if (WallpaperImageDecoder.OutputScale(_width, _height) < 1)
             throw new NotSupportedException("系统解码器未提供适合壁纸的画面尺寸。");
     }
 
     /// <summary>Transfers a buffer for an accepted frame. A null frame is a skipped sample or stream tick.</summary>
-    internal bool Read(Func<long, bool> shouldCopy, out Frame? frame) {
+    public bool Read(Func<long, bool> shouldCopy, out Frame? frame) {
         frame = null;
         uint flags = 0;
         long timestamp = 0;
@@ -169,9 +175,9 @@ internal sealed unsafe class MediaFoundationVideoReader : IDisposable {
         GC.KeepAlive(pixels);
     }
 
-    internal void Rewind() {
+    public void Seek(long timestamp) {
         Guid timeFormat = Guid.Empty;
-        var position = new PropVariant { Type = 20, Value = 0 }; // VT_I8, zero in 100 ns units
+        var position = new PropVariant { Type = 20, Value = timestamp }; // VT_I8, zero in 100 ns units
         Check(((delegate* unmanaged[Stdcall]<nint, Guid*, PropVariant*, int>)Method(_reader, 8))(_reader, &timeFormat, &position)); // SetCurrentPosition
     }
 

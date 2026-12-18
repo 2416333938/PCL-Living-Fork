@@ -72,7 +72,6 @@ public sealed class GlassLocalModRow : Grid
         _check.Checked += (_, _) => SelectionChanged?.Invoke(this);
         _check.Unchecked += (_, _) => SelectionChanged?.Invoke(this);
         _check.PreviewMouseLeftButtonDown += (_, _) => _owner.BeginSelectionRange(this);
-        _check.MouseEnter += (_, _) => _owner.ExtendSelectionRange(this);
         Children.Add(_check);
 
         // Keep the filename aligned with ordinary rows; the update glyph follows the title.
@@ -121,6 +120,9 @@ public sealed class GlassLocalModRow : Grid
             MinHeight = GlassPageLayout.CompactResourceRowHeight, Padding = GlassPageLayout.CompactResourceRowPadding,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         _body.Click += (_, _) => Checked = !Checked;
+        _body.PreviewMouseLeftButtonDown += (_, _) => {
+            if (!_update.IsMouseOver) _owner.BeginSelectionRange(this);
+        };
         _body.PreviewMouseRightButtonUp += OpenDetails;
         _check.PreviewMouseRightButtonUp += OpenDetails;
         SetColumn(_body, 1);

@@ -20,7 +20,7 @@ namespace PCLLF.Presentation.Windowing;
 
 public sealed partial class LegacyMainWindowController<TStack, TInstance, TAnimation>
     where TStack : class, ILegacyMainPageStack, new() where TInstance : class where TAnimation : struct {
-    private const string ForkReleaseHighlights = "- 新增可选的 LivingAgent，支持分析崩溃日志、检查模组和管理实例\r\n- 新旧界面都可预览存档和探索种子，支持 2D、3D 与自由飞行\r\n- 改进启动前模组检查、前置补全和冲突处理，检查过程可随运行栈导出\r\n- 修复弹窗关闭时背景抖动，更新成功后自动清理旧更新文件\r\n- Windows x64 预发布版需 .NET 10 Desktop Runtime";
+    private const string ForkReleaseHighlights = "- 新增可选的 LivingAgent、存档预览和种子探索器\r\n- 现代工作台支持拖动连选 Mod，改进前置补全、冲突处理和下载筛选\r\n- 修复存档恢复、整合包更新和外部文件保护问题\r\n- 优化预览内存、动态壁纸和磨砂，新增三项默认关闭的启动性能实验\r\n- Windows x64 正式版需 .NET 10 Desktop Runtime";
     // The updater shares the completion of the session's one automatic release notice.
     private TaskCompletionSource<bool>? automaticUpdateLog;
     private volatile bool isStarting;

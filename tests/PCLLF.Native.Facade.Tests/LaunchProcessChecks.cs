@@ -17,6 +17,7 @@ internal static class LaunchProcessChecks
 {
     internal static void Run(FixtureEnvironment environment)
     {
+        CheckLaunchWakeup();
         RunExit(environment, 0);
         RunExit(environment, 23);
         RunCancel(environment);
@@ -24,6 +25,26 @@ internal static class LaunchProcessChecks
         RunQuietExit(environment);
         RunClosingNotice(environment);
         environment.AssertNoForbiddenIo();
+    }
+
+    private static void CheckLaunchWakeup()
+    {
+        var loader = new ModLoader.LoaderTask<int, int>("Launch wait fixture", _ => { });
+        loader.State = ModBase.LoadState.Loading;
+        using var entered = new ManualResetEventSlim();
+        var waiter = new Thread(() => {
+            entered.Set();
+            loader.WaitForProgressTick(3000);
+        }) { IsBackground = true };
+        waiter.Start();
+        Native.Check(entered.Wait(2000) && SpinWait.SpinUntil(() =>
+            (waiter.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 1500) && !waiter.Join(25),
+            "The progress waiter returned before the state change.");
+        var elapsed = Stopwatch.StartNew();
+        loader.State = ModBase.LoadState.Finished;
+        Native.Check(waiter.Join(1500) && loader.State == ModBase.LoadState.Finished,
+            "Launch completion failed to wake the waiting worker.");
+        Console.WriteLine($"PASS launch worker woke {elapsed.ElapsedMilliseconds} ms after the state change.");
     }
 
     private static void RunForcedExit(FixtureEnvironment environment)
@@ -122,6 +143,8 @@ internal static class LaunchProcessChecks
                 ModLaunch.McLaunchWatcher.LatestLog.Contains(scope.OutputMarker) && ModLaunch.McLaunchWatcher.LatestLog.Contains(scope.ErrorMarker),
                 "real log-progress Running state and launch completion");
             string streamed = scope.LiveLog.ReadBatch();
+            Native.Check(streamed.Contains("[启动性能][普通] 启动进程") && streamed.Contains("等待游戏窗口出现") &&
+                streamed.Contains("累计"), "Launch timing did not reach the ordinary live log.");
             Native.Check(streamed.Contains(scope.OutputMarker) && streamed.Contains(scope.ErrorMarker),
                 "The launch log did not receive both watcher pipes.");
             Native.Check(scope.LiveLog.ExitedGameDirectory is null, "Running game exposed an exit-only log directory.");

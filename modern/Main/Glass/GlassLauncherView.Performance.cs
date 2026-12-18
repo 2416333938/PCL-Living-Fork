@@ -30,6 +30,8 @@ public partial class GlassLauncherView
     {
         if (PerformanceMode == enabled) return;
         PerformanceMode = enabled;
+        if (enabled && _customWallpaperMaterial is { } source)
+            GlassMaterial.ReleaseWallpaperCache(WallpaperImage, source);
         // Plain alpha inside the body (the layered-window path used without a blur backend), no wallpaper sample anywhere.
         if (enabled) GlassMaterial.SetAlphaFallback(BodyFrame, true); else BodyFrame.ClearValue(GlassMaterial.AlphaFallbackProperty);
         UpdateWallpaperMaterial();

@@ -870,10 +870,18 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         RefreshConfigChrome();
     }
 
+    private bool _lastHighContrast;
+
     internal void RefreshAppearance()
     {
         _resources.ApplyPalette();
-        RefreshConfigChrome();
+        // Loaded and LauncherAgentConfigStore.Changed own config refresh. The
+        // periodic shell tick must not recreate the model icon and composer.
+        if (_lastHighContrast != SystemParameters.HighContrast)
+        {
+            _lastHighContrast = SystemParameters.HighContrast;
+            ApplyApprovalMode();
+        }
     }
 
     internal void FocusComposer()
@@ -1393,8 +1401,8 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         _effortButton.ToolTip = "推理强度 · " + _effortLabel.Text;
         _approvalMode = cfg.ApprovalMode;
         if (_gate is not null) _gate.Mode = _approvalMode;
+        _lastHighContrast = SystemParameters.HighContrast;
         ApplyApprovalMode();
-        UpdateUsage();
         SyncComposerVisualState();
         bool personaVisuals = cfg.ShowAssistantPersonaVisuals;
         SyncDiagnoseBuddyState(animate: true);

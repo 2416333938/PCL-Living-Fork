@@ -15,12 +15,36 @@ namespace PCLLF.Wpf.Glass;
 
 /// <summary>Presents the visible video and its shared frosted texture together from one decoded frame.</summary>
 public sealed class VideoWallpaperPlayback : IDisposable {
-    private const int BufferedFrameLimit = 4;
+    // One frame being presented and one being timed already live outside this queue.
+    // Two more cover short scheduling jitter without pinning four extra RGB32 images.
+    private const int BufferedFrameLimit = 2;
     private static readonly Duration NonBlockingLock = new(TimeSpan.Zero);
     private readonly object _gate = new();
     private readonly AutoResetEvent _wake = new(false);
     private readonly Stopwatch _clock = new();
     private readonly Dispatcher _dispatcher;
+    private Opening? _opening;
+    private readonly CancellationTokenSource _stopWorker = new();
+    private readonly long _started = Stopwatch.GetTimestamp();
+    // Opt-in aggregate timings only. No frame content, paths, per-frame messages or idle timer.
+    private readonly FrameTimings? _timings = AppContext.TryGetSwitch("PCLLF.Rendering.MeasureVideo", out bool measure) && measure
+        ? new FrameTimings() : null;
+    internal string? TimingReport => _timings?.Report();
+
+    private sealed class FrameTimings {
+        internal long ReadStarted, CopyStarted, Read, Copy, Sample, Blur, Write;
+        internal double OpenMs, FirstReadMs, FirstFrameMs;
+        internal bool Software;
+        internal int Prepared, Presented, Sampled, Skipped, Superseded, Busy, Late;
+
+        internal string Report() {
+            static double Mean(long elapsed, int count) => elapsed * 1000d / Stopwatch.Frequency / Math.Max(count, 1);
+            return $"software={Software} openMs={OpenMs:F1} firstReadMs={FirstReadMs:F1} firstFrameMs={FirstFrameMs:F1} " +
+                $"prepared={Prepared} submitted={Presented} skip={Skipped} replaced={Superseded} busy={Busy} late={Late} " +
+                $"read={Mean(Read, Prepared):F3} copy={Mean(Copy, Prepared):F3} sample={Mean(Sample, Sampled):F3} " +
+                $"blur={Mean(Blur, Sampled):F3} write={Mean(Write, Presented):F3} ms/frame";
+        }
+    }
     private readonly Action<VideoWallpaperPlayback, Exception> _failed;
     private readonly Action _present;
     private readonly ImageDrawing _picture = new(), _frost = new();
@@ -45,7 +69,10 @@ public sealed class VideoWallpaperPlayback : IDisposable {
         : this(path, dispatcher, paused, failed, default) { }
 
     public VideoWallpaperPlayback(string path, Dispatcher dispatcher, bool paused, Action<VideoWallpaperPlayback, Exception> failed,
-        Size viewportPixels) {
+        Size viewportPixels) : this(path, dispatcher, paused, failed, viewportPixels, null) { }
+
+    internal VideoWallpaperPlayback(string path, Dispatcher dispatcher, bool paused, Action<VideoWallpaperPlayback, Exception> failed,
+        Size viewportPixels, Action<bool>? beforeFirstRead) {
         _dispatcher = dispatcher;
         _failed = failed;
         _present = Present;
@@ -54,10 +81,10 @@ public sealed class VideoWallpaperPlayback : IDisposable {
         Source = new DrawingImage(_picture);
         FrostedSource = new DrawingImage(_frost);
         WallpaperBlurCache.RegisterVideoFrame(FrostedSource);
-        var decoder = new Thread(() => Decode(path, viewportPixels)) { IsBackground = true, Name = "视频壁纸解码" };
+        _opening = new Opening(this, path, viewportPixels, beforeFirstRead);
         var presenter = new Thread(ScheduleFrames) { IsBackground = true, Name = "视频壁纸播放" };
         presenter.Start();
-        decoder.Start();
+        _opening.Start();
     }
 
     public void SetFrostViewport(double width, double height, bool stretch, double backgroundBlur) =>
@@ -79,68 +106,228 @@ public sealed class VideoWallpaperPlayback : IDisposable {
         }
     }
 
-    private void Decode(string path, Size viewportPixels) {
+    // ReadSample can block inside a codec. Never release a COM reader from another
+    // thread. A retired attempt retains only its own inputs until the native call returns.
+    private sealed class Opening {
+        private static readonly SemaphoreSlim Preferred = new(2, 2), Software = new(1, 1);
+        private VideoWallpaperPlayback? _owner;
+        private readonly VideoWallpaperBuffers _buffers;
+        private readonly string _path;
+        private readonly Size _viewport;
+        private bool _retryStarted, _preferredFailed, _softwareFailed;
+        private readonly Action<bool>? _beforeRead;
+        private readonly CancellationTokenSource _worker;
+        private Timer? _deadline;
+
+        internal Opening(VideoWallpaperPlayback owner, string path, Size viewport, Action<bool>? beforeRead) {
+            _owner = owner;
+            _buffers = owner._colorBuffers;
+            _worker = owner._stopWorker;
+            _path = path;
+            _viewport = viewport;
+            _beforeRead = beforeRead;
+        }
+
+        internal void Start() {
+            _deadline = new Timer(_ => TimeoutReached(), null, 1500, Timeout.Infinite);
+            StartReader(false);
+        }
+
+        private void StartReader(bool software) {
+            new Thread(() => ReadFirst(software)) { IsBackground = true, Name = "视频壁纸解码" }.Start();
+        }
+
+        internal void Cancel() {
+            Interlocked.Exchange(ref _owner, null);
+            _deadline?.Dispose();
+        }
+
+        private void TimeoutReached() {
+            if (Volatile.Read(ref _owner) is not { } owner) return;
+            lock (owner._gate) {
+                if (_owner != owner) return;
+                if (!_retryStarted) StartRecovery();
+                else Fail(owner, new TimeoutException("视频壁纸首帧读取超时。"));
+            }
+        }
+
+        // Called under _gate. Keep accepting the preferred frame until either reader wins.
+        private void StartRecovery() {
+            _retryStarted = true;
+            _deadline!.Change(4500, Timeout.Infinite);
+            Logger.Info("视频壁纸首帧未就绪，尝试软件解码。");
+            StartReader(true);
+        }
+
+        private void Fail(VideoWallpaperPlayback owner, Exception error) {
+            Cancel();
+            _ = _worker.CancelAsync();
+            owner._opening = null;
+            owner.PostFailure(error);
+        }
+
+        private void CompleteFailure(bool software, Exception error) {
+            if (Volatile.Read(ref _owner) is not { } owner) return;
+            lock (owner._gate) {
+                if (_owner != owner) return;
+                if (software) _softwareFailed = true; else _preferredFailed = true;
+                if (!_retryStarted && (error is TimeoutException or COMException)) StartRecovery();
+                else if (!_retryStarted || _preferredFailed && _softwareFailed) Fail(owner, error);
+            }
+        }
+
+        private void ReadFirst(bool software) {
+            // Bound even abandoned native calls across rapid wallpaper changes.
+            var slots = software ? Software : Preferred;
+            if (!slots.Wait(0)) {
+                CompleteFailure(software, new TimeoutException("视频解码器正在释放。"));
+                return;
+            }
+            IWallpaperReader? reader = null;
+            bool streaming = false;
+            try {
+                if (Volatile.Read(ref _owner) == null) return;
+                long start = Stopwatch.GetTimestamp();
+                reader = WallpaperReaderWorker.Open(_path, _viewport, _buffers, software, _worker.Token);
+                long opened = Stopwatch.GetTimestamp(), timestamp = 0;
+                if (Volatile.Read(ref _owner) == null) return;
+                _beforeRead?.Invoke(software);
+                bool Accept(long time) { timestamp = time; return Volatile.Read(ref _owner) != null; }
+                while (Volatile.Read(ref _owner) != null) {
+                    if (!reader.Read(Accept, out var frame)) throw new InvalidDataException("视频没有可播放的画面。");
+                    if (frame is not { } first) continue;
+                    if (Volatile.Read(ref _owner) is not { } owner) { _buffers.Return(first.Buffer); return; }
+                    lock (owner._gate) {
+                        if (_owner != owner) { _buffers.Return(first.Buffer); return; }
+                        Cancel();
+                        if (!software && _retryStarted) _ = _worker.CancelAsync();
+                        owner._opening = null;
+                    }
+                    if (owner._timings is { } stats) {
+                        stats.OpenMs = Stopwatch.GetElapsedTime(start, opened).TotalMilliseconds;
+                        stats.FirstReadMs = Stopwatch.GetElapsedTime(opened).TotalMilliseconds;
+                        stats.Software = software;
+                    }
+                    slots.Release();
+                    streaming = true;
+                    owner.Decode(_path, _viewport, reader, first, timestamp, software);
+                    return;
+                }
+            } catch (Exception error) when (Recoverable(error)) {
+                CompleteFailure(software, error);
+            } finally {
+                if (!streaming) {
+                    try { reader?.Dispose(); }
+                    finally { slots.Release(); }
+                }
+            }
+        }
+    }
+
+    private static bool Recoverable(Exception error) => error is System.ComponentModel.Win32Exception or COMException or InvalidDataException or IOException or UnauthorizedAccessException or
+        NotSupportedException or DllNotFoundException or EntryPointNotFoundException or ArgumentException or InvalidOperationException or OverflowException;
+
+    private void Decode(string path, Size viewportPixels, IWallpaperReader? reader,
+        MediaFoundationVideoReader.Frame firstFrame, long initialTime, bool software) {
         try {
-            // A hidden startup window can prepare one frame without playing the video.
-            bool firstFramePending = true;
-            if (!WaitForDecodeSlot(firstFramePending)) return;
-            using var reader = new MediaFoundationVideoReader(path, viewportPixels, _colorBuffers);
-            long? firstTimestamp = null;
-            long? lastPreparedOffset = null;
+            QueueFrame(firstFrame, 0);
+            long? firstTimestamp = initialTime, resumeAfter = null;
+            long lastTimestamp = initialTime;
+            long? lastPreparedOffset = 0;
             long loopOffset = 0, previousOffset = 0, frameDuration = TimeSpan.TicksPerSecond / 60;
             Func<long, bool> shouldCopy = timestamp => {
+                // A seek may land on an earlier keyframe. Do not replay frames already
+                // timed or queued before the window was hidden.
+                if (resumeAfter is long saved && timestamp <= saved) return false;
+                resumeAfter = null;
+                lastTimestamp = timestamp;
                 bool first = firstTimestamp is null;
                 long startTimestamp = firstTimestamp ??= timestamp;
                 long offset = loopOffset + Math.Max(0, timestamp - startTimestamp);
                 if (!first && offset > previousOffset) frameDuration = offset - previousOffset;
                 previousOffset = offset;
                 // Keep the media clock moving on dropped frames without copying their pixels.
-                if (!ShouldPrepareFrame(_navigationActive, offset, lastPreparedOffset)) return false;
+                if (!ShouldPrepareFrame(_navigationActive, offset, lastPreparedOffset)) {
+                    if (_timings != null) _timings.Skipped++;
+                    return false;
+                }
+                if (_timings != null) _timings.CopyStarted = Stopwatch.GetTimestamp();
                 lastPreparedOffset = offset;
                 return true;
             };
-            while (WaitForDecodeSlot(firstFramePending)) {
+            while (WaitForDecodeSlot(reader != null, out bool retire)) {
+                if (retire) {
+                    // Keep the last image and the small presentation queue. The native
+                    // decoder and its reference frames can be retired off the UI thread.
+                    reader!.Dispose();
+                    reader = null;
+                    _colorBuffers.Trim();
+                    if (firstTimestamp.HasValue) resumeAfter = lastTimestamp;
+                    continue;
+                }
+                if (reader == null) {
+                    reader = WallpaperReaderWorker.Open(path, viewportPixels, _colorBuffers, software, _stopWorker.Token);
+                    if (resumeAfter is > 0) reader.Seek(resumeAfter.Value);
+                }
+                if (_timings != null) _timings.ReadStarted = Stopwatch.GetTimestamp();
                 if (!reader.Read(shouldCopy, out var decoded)) {
                     if (firstTimestamp is null) throw new InvalidDataException("视频没有可播放的画面。");
-                    reader.Rewind();
+                    reader.Seek(0);
+                    resumeAfter = null;
                     loopOffset = previousOffset + frameDuration;
                     firstTimestamp = null;
                     continue;
                 }
                 if (decoded is not { } color) continue;
-                byte[]? blurPixels = null;
-                bool transferred = false;
-                try {
-                    double scale = Math.Min(1, Math.Min(320d / color.Width, 240d / color.Height));
-                    int width = Math.Max(1, (int)Math.Round(color.Width * scale));
-                    int height = Math.Max(1, (int)Math.Round(color.Height * scale));
-                    blurPixels = ArrayPool<byte>.Shared.Rent(width * height * 4);
-                    MakeFrost(color, blurPixels, width, height);
-                    lock (_gate) {
-                        if (_disposed || _decodeFailed) return;
-                        _buffer.Enqueue(new(previousOffset, new FramePair(color, blurPixels, width, height)));
-                        firstFramePending = false;
-                        transferred = true;
-                        Monitor.PulseAll(_gate);
-                    }
-                } finally {
-                    if (!transferred) {
-                        _colorBuffers.Return(color.Buffer);
-                        if (blurPixels is not null) ArrayPool<byte>.Shared.Return(blurPixels);
-                    }
+                if (_timings != null) {
+                    _timings.Read += _timings.CopyStarted - _timings.ReadStarted;
+                    _timings.Copy += Stopwatch.GetTimestamp() - _timings.CopyStarted;
+                    _timings.Prepared++;
                 }
+                QueueFrame(color, previousOffset);
             }
-        } catch (Exception error) when (error is COMException or IOException or UnauthorizedAccessException or NotSupportedException or
-            DllNotFoundException or EntryPointNotFoundException or ArgumentException or InvalidOperationException or OverflowException) {
+        } catch (Exception error) when (Recoverable(error)) {
             PostFailure(error);
+        } finally { reader?.Dispose(); }
+    }
+
+    private void QueueFrame(MediaFoundationVideoReader.Frame color, long offset) {
+        byte[]? blurPixels = null;
+        bool transferred = false;
+        try {
+            double scale = Math.Min(1, Math.Min(320d / color.Width, 240d / color.Height));
+            int width = Math.Max(1, (int)Math.Round(color.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(color.Height * scale));
+            blurPixels = ArrayPool<byte>.Shared.Rent(width * height * 4);
+            MakeFrost(color, blurPixels, width, height);
+            lock (_gate) {
+                if (_disposed || _decodeFailed) return;
+                _buffer.Enqueue(new(offset, new FramePair(color, blurPixels, width, height)));
+                transferred = true;
+                Monitor.PulseAll(_gate);
+            }
+        } finally {
+            if (!transferred) {
+                _colorBuffers.Return(color.Buffer);
+                if (blurPixels is not null) ArrayPool<byte>.Shared.Return(blurPixels);
+            }
         }
     }
 
-    private bool WaitForDecodeSlot(bool firstFramePending) {
+    private bool WaitForDecodeSlot(bool hasReader, out bool retire) {
+        retire = false;
         lock (_gate) {
-            while (!_disposed && !_decodeFailed && ((_paused && !firstFramePending) || _buffer.Count >= BufferedFrameLimit))
-                Monitor.Wait(_gate);
-            return !_disposed && !_decodeFailed;
+            while (!_disposed && !_decodeFailed) {
+                if (_paused && hasReader) {
+                    if (!Monitor.Wait(_gate, 5000) && _paused && !_disposed && !_decodeFailed) {
+                        retire = true;
+                        return true;
+                    }
+                } else if (_paused || _buffer.Count >= BufferedFrameLimit) {
+                    Monitor.Wait(_gate);
+                } else return true;
+            }
+            return false;
         }
     }
 
@@ -162,6 +349,11 @@ public sealed class VideoWallpaperPlayback : IDisposable {
             try { firstTransferred = Enqueue(first.Pair, firstFrame: true); }
             finally { if (!firstTransferred) Release(first.Pair); }
 
+            // A slow dispatcher must still see the first frame before the next timed
+            // frame can replace it. Cancellation and pausing wake this wait too.
+            lock (_gate) {
+                while (_pending != null && !_disposed && !_decodeFailed) Monitor.Wait(_gate);
+            }
             using var timer = new PlaybackTimer(_wake);
             long? start = null;
             int consecutiveLateFrames = 0;
@@ -176,7 +368,10 @@ public sealed class VideoWallpaperPlayback : IDisposable {
                     long now = PlaybackTicks();
                     if (now - due > TimeSpan.TicksPerMillisecond * 50)
                     {
-                        if (++consecutiveLateFrames < 3) continue;
+                        if (++consecutiveLateFrames < 3) {
+                            if (_timings != null) _timings.Late++;
+                            continue;
+                        }
                         start = now - video.Offset;
                     }
                     consecutiveLateFrames = 0;
@@ -191,6 +386,7 @@ public sealed class VideoWallpaperPlayback : IDisposable {
     }
 
     private void MakeFrost(MediaFoundationVideoReader.Frame color, byte[] pixels, int width, int height) {
+        long start = _timings == null ? 0 : Stopwatch.GetTimestamp();
         var source = color.Buffer.Span;
         // Sample four points per output pixel before blurring to keep fine moving details from shimmering.
         if (_frostColumns.SourceWidth != color.Width || _frostColumns.Samples.Length != width) {
@@ -218,7 +414,13 @@ public sealed class VideoWallpaperPlayback : IDisposable {
         double displayX = (options.Width > 1 ? options.Width : color.Width) / width;
         double displayY = (options.Height > 1 ? options.Height : color.Height) / height;
         if (!options.Stretch) displayX = displayY = Math.Max(displayX, displayY);
+        long blur = _timings == null ? 0 : Stopwatch.GetTimestamp();
         WallpaperBlurCache.BlurPbgra32(pixels, width, height, options.Radius / 3 / displayX, options.Radius / 3 / displayY);
+        if (_timings != null) {
+            _timings.Sampled++;
+            _timings.Sample += blur - start;
+            _timings.Blur += Stopwatch.GetTimestamp() - blur;
+        }
     }
 
     private long PlaybackTicks() { lock (_gate) return _clock.Elapsed.Ticks; }
@@ -243,6 +445,7 @@ public sealed class VideoWallpaperPlayback : IDisposable {
                 if (_dispatcher.BeginInvoke(priority, _present).Status == DispatcherOperationStatus.Aborted) return false;
                 _queued = true;
             }
+            if (_timings != null && _pending != null) _timings.Superseded++;
             ReleasePending();
             _pending = pair;
             return true;
@@ -251,7 +454,7 @@ public sealed class VideoWallpaperPlayback : IDisposable {
 
     private void Present() {
         FramePair? pair;
-        lock (_gate) { pair = _pending; _pending = null; _queued = false; }
+        lock (_gate) { pair = _pending; _pending = null; _queued = false; Monitor.PulseAll(_gate); }
         if (pair is null) return;
         try {
             var color = pair.Color;
@@ -267,6 +470,7 @@ public sealed class VideoWallpaperPlayback : IDisposable {
                 _picture.ImageSource = initialPicture;
                 _frost.ImageSource = initialFrost;
                 if (first) {
+                    if (_timings != null) _timings.FirstFrameMs = Stopwatch.GetElapsedTime(_started).TotalMilliseconds;
                     Logger.Info($"视频壁纸同步播放已就绪（{color.Width}×{color.Height}）");
                     FirstFramePresented?.Invoke(this, EventArgs.Empty);
                 }
@@ -275,9 +479,9 @@ public sealed class VideoWallpaperPlayback : IDisposable {
             WriteableBitmap picture = _pictureBitmap!;
             WriteableBitmap frost = _frostBitmap!;
             // If WPF is still using either buffer, keep both textures on the previous video frame.
-            if (!picture.TryLock(NonBlockingLock)) return;
+            if (!picture.TryLock(NonBlockingLock)) { if (_timings != null) _timings.Busy++; return; }
             try {
-                if (!frost.TryLock(NonBlockingLock)) return;
+                if (!frost.TryLock(NonBlockingLock)) { if (_timings != null) _timings.Busy++; return; }
                 try { WritePair(pair, picture, frost); }
                 finally { frost.Unlock(); }
             } finally { picture.Unlock(); }
@@ -288,10 +492,15 @@ public sealed class VideoWallpaperPlayback : IDisposable {
     private static bool HasSize(WriteableBitmap? bitmap, int width, int height) =>
         bitmap is not null && bitmap.PixelWidth == width && bitmap.PixelHeight == height;
 
-    private static void WritePair(FramePair pair, WriteableBitmap picture, WriteableBitmap frost) {
+    private void WritePair(FramePair pair, WriteableBitmap picture, WriteableBitmap frost) {
+        long start = _timings == null ? 0 : Stopwatch.GetTimestamp();
         var color = pair.Color;
         picture.WritePixels(new Int32Rect(0, 0, color.Width, color.Height), color.Buffer.Pixels, color.Buffer.Size, color.Width * 4, 0, 0);
         frost.WritePixels(new Int32Rect(0, 0, pair.Width, pair.Height), pair.Frost, pair.Width * 4, 0);
+        if (_timings != null) {
+            _timings.Write += Stopwatch.GetTimestamp() - start;
+            _timings.Presented++;
+        }
     }
 
     private void Fail(Exception error) {
@@ -327,6 +536,9 @@ public sealed class VideoWallpaperPlayback : IDisposable {
         lock (_gate) {
             if (_disposed) return;
             _disposed = true;
+            _ = _stopWorker.CancelAsync();
+            _opening?.Cancel();
+            _opening = null;
             _clock.Stop();
             _colorBuffers.Dispose();
             ReleasePending();

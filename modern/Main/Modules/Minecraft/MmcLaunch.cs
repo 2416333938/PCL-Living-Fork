@@ -145,6 +145,12 @@ public static class MmcLaunch {
 
         public void Prepare(LegacyLaunchTask<int, int> task) => PrepareAsync(task.CreateCancellationToken(), task.CreateSyncProgressProvider()).GetAwaiter().GetResult();
         private async Task PrepareAsync(CancellationToken token, ProgressProvider progress) {
+            var timing = Settings.Get<bool>("LaunchTiming") ? Stopwatch.StartNew() : null;
+            void Phase(string phase) {
+                if (timing == null) return;
+                ModLaunch.McLaunchLog($"[启动性能][MMC] {phase} {timing.ElapsedMilliseconds} ms");
+                timing.Restart();
+            }
             var operation = ModLaunch.McLaunchLoaderReal;
             if (operation is not null) lock (operation.LockState) {
                 operation.HasOnStateChangedThread = true;
@@ -182,6 +188,7 @@ public static class MmcLaunch {
                 PackageConfiguration = saved.PackageConfiguration
             };
             initLoadProgress?.Set(1);
+            Phase("读取实例与恢复会话");
             // The existing login step is non-blocking. Bind only its completed
             // result, never a previous account result while refresh is in flight.
             var loginTask = ModLaunch.McLoginLoader;
@@ -192,8 +199,10 @@ public static class MmcLaunch {
             if (loginTask.State != ModBase.LoadState.Finished || string.IsNullOrEmpty(loginTask.Output.Type))
                 throw new IOException("现有账户登录尚未成功完成，无法绑定 MMC 启动身份。");
             authentication = MmcLaunchAuthentication.Capture(instance, loginTask.Output);
+            Phase("等待登录与绑定账号");
             java = await MmcLaunchJava.SelectAsync(instance, primary.Definition, saved.Resolved.Resolution.Profile,
                 preferences.JavaPreference, token, authentication.JavaConstraints, minimumVersion: authentication.MinimumJavaVersion).ConfigureAwait(false);
+            Phase("选择与核验 Java");
             initJavaProgress?.Set(0.5);
             selectedJava(java.Java);
             ModLaunch.McLaunchLog("MMC 本次使用 Java " + java.Java.Version + "：" + java.Java.JavaExePath);
@@ -244,10 +253,24 @@ public static class MmcLaunch {
             if (result.Status == MmcInstanceBackendStatus.Cancelled) throw new OperationCanceledException(token);
             prepared = result.Snapshot ?? throw new IOException("MMC 环境准备未完成：" + result.Failure);
             prepareProgress?.Set(1);
-            instance.Load();
+            Phase("准备组件与运行环境");
             support = result.Support.ToArray();
             var authProgress = tailProgress?.SplitTo(0.65);
-            await authentication.PrepareAsync(prepared, java.Java, authProgress, token).ConfigureAwait(false);
+            // Authentication uses the verified immutable launch snapshot, not the
+            // UI instance. Always join both jobs before recovery or session cleanup.
+            if (Settings.Get<bool>("LaunchFastPrepare")) {
+                var auth = authentication.PrepareAsync(prepared, java.Java, authProgress, token);
+                if (auth.IsCompleted) {
+                    await auth.ConfigureAwait(false);
+                    instance.Load();
+                } else {
+                    await Task.WhenAll(auth, Task.Run(() => instance.Load(), token)).ConfigureAwait(false);
+                }
+            } else {
+                instance.Load();
+                await authentication.PrepareAsync(prepared, java.Java, authProgress, token).ConfigureAwait(false);
+            }
+            Phase("认证准备与刷新实例");
             tailProgress?.Set(0.7);
             WorldBackups.RecoverBeforeLaunch(prepared.Paths.GameRoot, token);
             try {

@@ -92,7 +92,7 @@ public static class SchematicParser
     }
 
     /// <summary>读取文件并提取方块列表；任何异常都会转成 <see cref="SchematicData.Error" />，不向外抛。</summary>
-    internal static SchematicData Read(NbtCompound root, SchematicFormat format, CancellationToken token)
+    internal static SchematicData Read(NbtCompound root, SchematicFormat format, CancellationToken token, long? blockHint = null)
     {
         var data = new SchematicData();
         try
@@ -100,7 +100,7 @@ public static class SchematicParser
             switch (format)
             {
                 case SchematicFormat.Litematic:
-                    ReadLitematic(root, data, token);
+                    ReadLitematic(root, data, token, blockHint);
                     break;
                 case SchematicFormat.Sponge:
                     ReadSchem(root, data, token);
@@ -197,7 +197,7 @@ public static class SchematicParser
         }
     }
 
-    private static void ReadLitematic(NbtCompound root, SchematicData data, CancellationToken token)
+    private static void ReadLitematic(NbtCompound root, SchematicData data, CancellationToken token, long? blockHint)
     {
 
         var regions = root.Get<NbtCompound>("Regions");
@@ -264,6 +264,10 @@ public static class SchematicParser
                 if (remaining < bits) value |= (ulong)values[word + 1] << remaining;
                 var stateIndex = (int)(value & mask);
                 if ((uint)stateIndex < (uint)states.Length && states[stateIndex].IsSolid) {
+                    // Only trust the size hint after decoding a substantial number of solid blocks.
+                    // Keep normal list growth for missing, stale or out-of-range metadata.
+                    if (data.Blocks.Count == 131072 && blockHint is > 262144 and <= MaxPackedBlocks && blockHint <= totalVolume)
+                        data.Blocks.EnsureCapacity((int)blockHint.Value);
                     int row = index / sizeX;
                     AddBlock(data, checked(posX + index % sizeX), checked(posY + row / sizeZ),
                         checked(posZ + row % sizeZ), states[stateIndex], MaxPackedBlocks);

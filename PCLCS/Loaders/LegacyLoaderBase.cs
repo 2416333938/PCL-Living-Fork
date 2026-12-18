@@ -52,6 +52,15 @@ public abstract class LegacyLoaderBase<TLoader, TState, TLoadingState>
     internal bool IsState(TState value, TState expected) => EqualityComparer<TState>.Default.Equals(value, expected);
     internal bool AtOrAfterFinished => Convert.ToInt32(State) >= Convert.ToInt32(Host.Finished);
 
+    // Allocate a wait gate only for operations that report launch progress.
+    private object? progressGate;
+    public void WaitForProgressTick(int milliseconds) {
+        object gate = LazyInitializer.EnsureInitialized(ref progressGate);
+        lock (gate) {
+            if (IsState(state, Host.Loading)) Monitor.Wait(gate, milliseconds);
+        }
+    }
+
     private TState state;
     public TState State {
         get => state;
@@ -60,6 +69,9 @@ public abstract class LegacyLoaderBase<TLoader, TState, TLoadingState>
             TState previous = state;
             if (IsState(value, Host.Finished) && Host.DebugFinishDelay()) Thread.Sleep(Host.RandomInteger(100, 2000));
             state = value;
+            if (Volatile.Read(ref progressGate) is { } gate) {
+                lock (gate) Monitor.PulseAll(gate);
+            }
             if (IsState(value, Host.Canceled)) cancellationTokenSource?.Cancel();
             Logger.Log($"加载器 {GetType().Name} {Name} 状态改变：{value}", IsState(value, Host.Failed) ? LogLevel.Error : LogLevel.Info);
             Host.RunInUi(() => {

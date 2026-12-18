@@ -2,6 +2,7 @@ using System.Collections;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using PCL;
 using PCLCS;
 
@@ -86,6 +87,36 @@ internal static class LocalModSortChecks
             Native.Check(Math.Abs(pager.SizeChoice.ActualWidth - 106) < 1,
                 $"The mod layout expanded the page size selector to {pager.SizeChoice.ActualWidth:0.#} DIP.");
             var first = (GlassLocalModRow)list.Items[0];
+            // A fast swipe can skip MouseEnter on intermediate rows. Reversing direction
+            // keeps the visited range selected, and starting checked clears it.
+            var dragScroll = (ScrollViewer)page.FindName("RowsScroll");
+            var dragBody = (Button)Native.Get(first, "_body")!;
+            dragBody.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) {
+                RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent
+            });
+            var third = (GlassLocalModRow)list.Items[2];
+            page.TrackSelection(third.TranslatePoint(new Point(6, third.ActualHeight / 2), dragScroll), MouseButtonState.Pressed);
+            Native.Check(list.IsMouseCaptured && page.SelectedMods.Count == 3, "Row press and drag did not capture the list or select three rows.");
+            var timer = (System.Windows.Threading.DispatcherTimer)Native.Get(page, "_rangeScroll")!;
+            page.TrackSelection(new Point(25, dragScroll.ActualHeight - 2), MouseButtonState.Pressed, scroll: true);
+            Native.Check(timer.IsEnabled, "Dragging near the viewport edge failed to schedule scrolling.");
+            list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) {
+                RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent
+            });
+            Native.Check(!timer.IsEnabled && !list.IsMouseCaptured, "Releasing the drag retained scrolling or capture.");
+            foreach (GlassLocalModRow dragRow in list.Items) dragRow.Checked = false;
+            dragScroll.ScrollToHome();
+            window.UpdateLayout();
+            page.BeginSelectionRange(first);
+            Native.Call(page.GetType(), "ExtendSelectionRange", page, 21);
+            Native.Call(page.GetType(), "ExtendSelectionRange", page, 4);
+            Native.Call(page.GetType(), "EndSelectionRange", page);
+            Native.Check(page.SelectedMods.Count == 22 && list.Items.Cast<GlassLocalModRow>().Take(22).All(row => row.Checked),
+                "Dragging across multiple mod rows skipped or inverted the selection.");
+            page.BeginSelectionRange((GlassLocalModRow)list.Items[21]);
+            Native.Call(page.GetType(), "ExtendSelectionRange", page, 0);
+            Native.Call(page.GetType(), "EndSelectionRange", page);
+            Native.Check(page.SelectedMods.Count == 0, "Swiping from a checked row did not clear the range.");
             string firstKey = first.Entry.StorageKey;
             first.Checked = true;
             next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, next));

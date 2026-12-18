@@ -33,6 +33,10 @@ internal sealed class VideoWallpaperBuffers(int capacity) : IDisposable {
         }
     }
 
+    internal void Trim() {
+        lock (_gate) ReleaseFree();
+    }
+
     public void Dispose() {
         lock (_gate) {
             _disposed = true;

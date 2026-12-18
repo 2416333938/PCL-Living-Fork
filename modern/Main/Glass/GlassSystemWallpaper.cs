@@ -149,8 +149,7 @@ internal sealed class GlassSystemWallpaper
         bitmap.BeginInit();
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
         bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-        if (width >= height && width > DecodeLimit) bitmap.DecodePixelWidth = DecodeLimit;
-        if (height > width && height > DecodeLimit) bitmap.DecodePixelHeight = DecodeLimit;
+        PCLLF.Wpf.Glass.WallpaperImageDecoder.ApplyDecodeBounds(bitmap, width, height, DecodeLimit);
         bitmap.StreamSource = stream;
         bitmap.EndInit();
         bitmap.Freeze();

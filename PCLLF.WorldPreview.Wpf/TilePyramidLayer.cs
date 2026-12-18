@@ -19,7 +19,7 @@ internal sealed class TilePyramidLayer(IWorldTileSource source)
         public long Bytes => (Data?.Bytes ?? 0) + 8L * (Display?.Length ?? 0) + 512;
     }
     public readonly record struct Options(bool Slime, bool Borders, int Highlight);
-    public void Clear() => cache.Clear();
+    public void Clear() { lock (cache) cache.Clear(); }
     public Tile? Get(TileKey key) => cache.TryGet(key, out var tile) ? tile : null;
     public async Task<Tile> LoadAsync(TileKey key, Options options, CancellationToken ct)
     {
@@ -58,7 +58,11 @@ internal sealed class TilePyramidLayer(IWorldTileSource source)
         var tile = new Tile(data, image, display);
         // A single damaged chunk must not hide its entire 128-pixel tile.
         // Explicit refresh clears partial and missing entries before retrying them.
-        cache.Put(key, tile, tile.Bytes);
+        lock (cache)
+        {
+            ct.ThrowIfCancellationRequested();
+            cache.Put(key, tile, tile.Bytes);
+        }
         return tile;
     }
     public TileKey[] Visible(WorldDimension dim, int slice, double x, double z, double scale, double w, double h, bool oblique, double pitch)

@@ -53,6 +53,8 @@ internal static class LauncherEntryPoint {
 
     [STAThread]
     public static int Main(string[] args) {
+        if (args is [PCLLF.Wpf.Glass.WallpaperReaderWorker.Command])
+            return PCLLF.Wpf.Glass.WallpaperReaderWorker.Run();
         if (args is [LocalSkinServiceProcess.Command]) {
             using var input = Console.OpenStandardInput();
             using var output = Console.OpenStandardOutput();

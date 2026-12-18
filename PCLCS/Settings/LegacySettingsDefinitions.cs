@@ -5,6 +5,13 @@ namespace PCLCS;
 
 /// <summary>The complete LF entry schema; original order, defaults, types, scope and callbacks.</summary>
 public static class LegacySettingsDefinitions {
+    public static string LaunchExperimentWarning(string key) => key switch {
+        "LaunchFastPrepare" => "启动流程加速会并行执行部分准备任务，可能增加瞬时磁盘负载，部分实例可能启动失败。如遇异常，请关闭后重试。",
+        "LaunchGameSleep" => "游戏运行且启动器失去焦点时将暂停部分界面刷新和动态壁纸。返回启动器时，画面可能需要短暂恢复。",
+        "LaunchTiming" => "启动性能分析会在日志中增加各阶段耗时，可能产生少量额外开销。导出日志时也会包含这些记录。",
+        _ => throw new ArgumentOutOfRangeException(nameof(key))
+    };
+
     public static Dictionary<string, TEntry> Create<TEntry>(
         Func<string, object?, LegacySettingSource, bool, Action<object>?, TEntry> create,
         Func<string, object> hostDefault, IDictionary<string, Action<object>> onChanged) {
@@ -137,6 +144,9 @@ public static class LegacySettingsDefinitions {
         Add("LaunchModDependencyCheck", true);
         Add("LaunchModDependencyAutoFill", true);
         Add("LaunchShowLog", false);
+        Add("LaunchFastPrepare", false);
+        Add("LaunchGameSleep", false);
+        Add("LaunchTiming", false);
         Add("LaunchLogWrap", false);
         Add("LaunchLogAutoScroll", true);
         Add("LaunchAdvanceJvm", "-XX:-OmitStackTraceInFastThrow -Djdk.lang.Process.allowAmbiguousCommands=True -Dfml.ignoreInvalidMinecraftCertificates=True -Dfml.ignorePatchDiscrepancies=True");

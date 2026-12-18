@@ -218,6 +218,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is [PCLLF.Wpf.Glass.WallpaperReaderWorker.Command])
+            return PCLLF.Wpf.Glass.WallpaperReaderWorker.Run();
         bool exitWithNativeDownloadManagers = false;
         int exitCode = 1;
         try
@@ -334,7 +336,10 @@ internal static class Program
                 Environment.GetEnvironmentVariable("PCLLF_GLASS_INTERACTIVE") == "1";
             bool measureMmc = args.SequenceEqual(new[] { "--groups", "mmc-launch-replay" }, StringComparer.Ordinal) &&
                 Environment.GetEnvironmentVariable("PCLLF_MMC_REPLAY_ASSETS") == "1";
-            int budget = interactiveGlass ? 600000 : args.Any(arg=>arg.Split(',').Contains("world-worker")) ? 220000 :
+            bool videoProbe = args.Contains("glass-window") &&
+                (Environment.GetEnvironmentVariable("PCLLF_VIDEO_WALLPAPER_SAMPLE") is { Length: > 0 } ||
+                 Environment.GetEnvironmentVariable("PCLLF_VIDEO_OPENING") is { Length: > 0 });
+            int budget = interactiveGlass ? 600000 : videoProbe ? 120000 : Environment.GetEnvironmentVariable("PCLLF_PAGE_MEMORY") == "1" ? 180000 : args.Any(arg=>arg.Split(',').Contains("world-worker")) ? 220000 :
                 Environment.GetEnvironmentVariable("PCLLF_MAP_BENCHMARK") is not null ? 140000 : measureMmc ? 125000 : 60000;
             int Remaining() => Math.Max(0, budget - checked((int)run.ElapsedMilliseconds));
             stdout = process.StandardOutput.ReadToEndAsync(); ObserveFault(stdout);

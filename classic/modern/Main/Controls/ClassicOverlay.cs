@@ -165,7 +165,18 @@ internal sealed class ClassicOverlay
     private sealed class DisposingHost : Decorator, IDisposable
     {
         private readonly IDisposable? _owned;
-        internal DisposingHost(UIElement child, IDisposable? owned) { Child = child; _owned = owned; }
-        public void Dispose() => _owned?.Dispose();
+        internal DisposingHost(UIElement child, IDisposable? owned) {
+            Child = child;
+            _owned = owned;
+            Unloaded += (_, _) => Dispose();
+        }
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _owned?.Dispose();
+            Child = null;
+        }
     }
 }

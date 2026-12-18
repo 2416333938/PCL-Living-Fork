@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Diagnostics;
 using System.Threading;
 using MeloongCore;
 using MeloongCore.Extensions;
@@ -83,7 +84,31 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
         }
     }
 
+    private void MeasureLaunchSteps(List<LegacyLaunchStep> steps, bool managed, long started) {
+        string prefix = managed ? "[启动性能][MMC]" : "[启动性能][普通]";
+        McLaunchLog($"{prefix} 预检和任务准备 {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
+        Action<LegacyLaunchTask<TIn, TOut>> Measure<TIn, TOut>(string name, Action<LegacyLaunchTask<TIn, TOut>> work) =>
+            task => {
+                long begin = Stopwatch.GetTimestamp();
+                bool completed = false;
+                try { work(task); completed = true; }
+                finally {
+                    var end = Stopwatch.GetTimestamp();
+                    McLaunchLog($"{prefix} {name}{(completed ? "" : "（未完成）")} {Stopwatch.GetElapsedTime(begin, end).TotalMilliseconds:F0} ms，累计 {Stopwatch.GetElapsedTime(started, end).TotalMilliseconds:F0} ms");
+                }
+            };
+        foreach (var step in steps) {
+            switch (step) {
+                case LegacyLaunchIntStep i: i.Work = Measure(i.Name, i.Work); break;
+                case LegacyLaunchStringStep s: s.Work = Measure(s.Name, s.Work); break;
+                case LegacyLaunchProcessStep p: p.Work = Measure(p.Name, p.Work); break;
+                case LegacyLaunchWaitStep w: w.Work = Measure(w.Name, w.Work); break;
+            }
+        }
+    }
+
     private bool RunLaunch() {
+        long started = Stopwatch.GetTimestamp();
         bool managed;
         try { managed = PrecheckLaunch(); McLaunchLog("预检测已通过"); }
         catch (Exception ex) { if (!ex.IsCanceled()) Hint(ex.Message, LegacyLaunchHint.Red); throw; }
@@ -124,10 +149,22 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
                 if (!managed) loaders[2].Block = false;
                 loaders.Insert(managed ? 1 : 3, new LegacyLaunchIntStep { Name = "内存优化", Work = McLaunchMemoryOptimize, ProgressWeight = 30 });
             }
+            bool fast = !isSavingBatch && Setting<bool>("LaunchFastPrepare");
+            if (fast && clientFix != null) {
+                // Save recovery touches only saves. The next blocking step joins Java,
+                // login, client repair and recovery before checking dependencies.
+                clientFix.Block = false;
+            }
+            if (!isSavingBatch && Setting<bool>("LaunchTiming"))
+                MeasureLaunchSteps(loaders, managed, started);
             LegacyLaunchOperation launch = host.CreateCombo("Minecraft 启动", loaders);
             if (McLoginLoader.State == LegacyLaunchState.Finished) McLoginLoader.State = LegacyLaunchState.Waiting;
             host.StoreLaunchOperation(launch); CanceledHint = null!; launch.Start(); host.AddTaskbar(launch);
-            while (launch.State == LegacyLaunchState.Loading) { host.RefreshLaunching(); Thread.Sleep(100); }
+            while (launch.State == LegacyLaunchState.Loading) {
+                host.RefreshLaunching();
+                if (fast && launch.WaitForProgressTick is { } wait) wait(100);
+                else Thread.Sleep(100);
+            }
             host.RefreshLaunching();
             switch (launch.State) {
                 case LegacyLaunchState.Finished: Hint(McInstanceSelected.Name + " 启动成功！", LegacyLaunchHint.Green); return true;

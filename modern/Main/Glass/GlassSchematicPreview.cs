@@ -50,6 +50,9 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
     private readonly List<(Grid Host, Border Tint, GlassSceneFrost Frost)> _sceneOverlays;
     private SpringMotion? _statisticsMotion;
     private SchematicSession? _session;
+    private SchematicViewer3D? _viewer;
+    private Action? _detachStatistics;
+    private readonly List<ListBox> _statisticsLists = new();
     private bool _started, _disposed;
     // Corner radii of the panels (strip, stage, statistics) and of the smaller plates on them. The workbench keeps its
     // own values; a host with its own shape language (the classic window) passes its card and control radii.
@@ -178,6 +181,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
     {
         var token = _cancel.Token;
         SchematicSession? staged = null;
+        SchematicViewer3D? pendingViewer = null;
         _loading.IsActive = true;
         try {
             staged = await load(token);
@@ -185,7 +189,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
             if (staged.Metadata.EnclosingSize is { } size) _chips.Children.Add(Chip(size));
             if (staged.Textures is { } textures) {
                 _status.Text = "正在生成 3D 预览……";
-                var viewer = new SchematicViewer3D(textures, MotionPreferences.AllowsAnimation) {
+                var viewer = pendingViewer = new SchematicViewer3D(textures, MotionPreferences.AllowsAnimation) {
                     FrameRenderer = D3D11VoxelRenderer.Auto(_stage.ForceCpu)
                 };
                 _stage.Bind(viewer.Surface);
@@ -207,6 +211,8 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
                     _details.IsEnabled = true;
                     return;
                 }
+                _viewer = viewer;
+                pendingViewer = null;
                 _viewport.Children.Add(viewer);
                 AddViewControls(viewer);
                 AddLayerControls(viewer);
@@ -225,6 +231,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
                 Logger.Warn(error, "读取投影预览失败");
             }
         } finally {
+            pendingViewer?.Dispose();
             staged?.Dispose();
             _loading.IsActive = false;
             _loading.Visibility = Visibility.Collapsed;
@@ -348,17 +355,27 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         toggle.Margin = new Thickness(3, 0, 0, 0);
         toggle.VerticalAlignment = VerticalAlignment.Center;
         AddStageCommand(toggle);
-        _body.SizeChanged += (_, _) => UpdateStatisticsLayout();
-        _stage.SizeChanged += (_, _) => FitFlyout();
-        _stage.PreviewMouseDown += (_, _) => {
+        _body.SizeChanged += ResizeStats;
+        _stage.SizeChanged += ResizeFlyout;
+        _stage.PreviewMouseDown += DismissOutside;
+        PreviewKeyDown += DismissByKey;
+        _detachStatistics = () => {
+            _body.SizeChanged -= ResizeStats;
+            _stage.SizeChanged -= ResizeFlyout;
+            _stage.PreviewMouseDown -= DismissOutside;
+            PreviewKeyDown -= DismissByKey;
+        };
+        void ResizeStats(object sender, SizeChangedEventArgs e) => UpdateStatisticsLayout();
+        void ResizeFlyout(object sender, SizeChangedEventArgs e) => FitFlyout();
+        void DismissOutside(object sender, MouseButtonEventArgs e) {
             if (flyoutOpen && flyout is { IsMouseOver: false } && !toggle.IsMouseOver)
                 SetFlyoutOpen(false);
-        };
-        PreviewKeyDown += (_, args) => {
+        }
+        void DismissByKey(object sender, KeyEventArgs args) {
             if (args.Key != Key.Escape || !flyoutOpen) return;
             CloseFlyout();
             args.Handled = true;
-        };
+        }
         UpdateStatisticsLayout();
 
         void UpdateStatisticsLayout()
@@ -431,6 +448,7 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
             Style = _resources.Style("GlassPresentationPickerList"),
             ItemContainerStyle = _resources.Style("GlassInstallVersionListItem"),
             ItemTemplate = (DataTemplate)FindResource(compact ? "GlassSchematicBlockPair" : "GlassSchematicBlockRow") };
+        _statisticsLists.Add(rows);
         AutomationProperties.SetName(rows, "方块统计");
         VirtualizingPanel.SetVirtualizationMode(rows, VirtualizationMode.Recycling);
         VirtualizingPanel.SetScrollUnit(rows, ScrollUnit.Pixel);
@@ -532,7 +550,18 @@ internal sealed class GlassSchematicPreview : Grid, IDisposable
         _disposed = true;
         if (!_started) _cancel.Dispose();
         else if (_session is null && _loading.IsActive) _cancel.Cancel();
+        _overlays.BeginAnimation(OpacityProperty, null);
+        _detachStatistics?.Invoke();
+        _detachStatistics = null;
+        foreach (var rows in _statisticsLists) rows.ItemsSource = null;
+        _statisticsLists.Clear();
         _statisticsMotion?.Dispose();
+        _statisticsMotion = null;
+        _viewer?.Dispose();
+        _session?.ReleaseBlockPositions();
+        _viewer = null;
+        _commands.Children.Clear();
+        _body.Children.Clear();
         _stage.Dispose();
         _overlays.Children.Clear();
         _viewport.Children.Clear();

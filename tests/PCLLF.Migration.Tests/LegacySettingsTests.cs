@@ -28,7 +28,7 @@ internal static class LegacySettingsTests {
         // Notes use a version dismissal. Project favorites own their global JSON store;
         // the obsolete per-file favorite key is deliberately absent from active settings.
         // Base entries and the workbench's own copies of the personalisation settings.
-        Equal(252 + ShellScopedSettings.Keys.Count, fixture.Entries.Count);
+        Equal(255 + ShellScopedSettings.Keys.Count, fixture.Entries.Count);
         Equal(false, fixture.Entries["UiMusicRepeatOne"].DefaultValue);
         Equal(false, fixture.Entries["UiSkipWindowAnimations"].DefaultValue);
         Equal(false, ShellScopedSettings.IsScoped("UiSkipWindowAnimations"));
@@ -36,6 +36,9 @@ internal static class LegacySettingsTests {
         Equal(false, fixture.Entries.ContainsKey("GlassUiLauncherLogo"));
         Equal(false, fixture.Entries["UiHiddenFunctionHidden"].DefaultValue);
         Equal(false, fixture.Entries["LaunchShowLog"].DefaultValue);
+        Equal(false, fixture.Entries["LaunchFastPrepare"].DefaultValue);
+        Equal(false, fixture.Entries["LaunchGameSleep"].DefaultValue);
+        Equal(false, fixture.Entries["LaunchTiming"].DefaultValue);
         Equal(false, fixture.Entries["LaunchLogWrap"].DefaultValue);
         Equal(true, fixture.Entries["LaunchLogAutoScroll"].DefaultValue);
         foreach (string key in ShellScopedSettings.Keys) {

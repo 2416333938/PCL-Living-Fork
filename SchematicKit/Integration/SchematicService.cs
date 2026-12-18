@@ -8,12 +8,22 @@ namespace SchematicKit;
 public sealed class SchematicBlockCount(string blockId, string name, int count, TextureAtlas atlas)
 {
     private BitmapSource? _icon;
+    private TextureAtlas? _atlas = atlas;
 
     public string BlockId { get; } = blockId;
     public string Name { get; } = name;
     public int Count { get; } = count;
-    internal BlockModel? Model { get; init; }
-    public BitmapSource Icon => _icon ??= atlas.GetBlockStatisticsIcon(BlockId, Model);
+    internal BlockModel? Model { get; set; }
+    public BitmapSource Icon => _icon ??= (_atlas ?? throw new ObjectDisposedException(nameof(SchematicSession))).GetBlockStatisticsIcon(BlockId, Model);
+
+    // WPF collection views can outlive the page. A single lingering statistics
+    // row must not keep the whole atlas and block model cache alive.
+    internal void ReleaseResources()
+    {
+        _atlas = null;
+        _icon = null;
+        Model = null;
+    }
     /// <summary>该方块没有可用资源，3D 预览里不显示它。</summary>
     public bool IsMissing { get; } = atlas.IsMissing(blockId);
     /// <summary>缺资源是因为实例没装它的模组（而不是模组本身没给它模型，如伪装方块）。</summary>
@@ -28,14 +38,21 @@ public sealed class SchematicSession(SchematicData data, SchematicMetadata metad
 {
     public SchematicData Data { get; } = data;
     public SchematicMetadata Metadata { get; } = metadata;
-    public TextureAtlas? Textures { get; } = textures;
+    public TextureAtlas? Textures { get; private set; } = textures;
     public string Info { get; } = info;
     public IReadOnlyList<SchematicBlockCount> BlockCounts { get; } = blockCounts;
 
     /// <summary>查看器完成独立空间索引后，释放解析时的逐块坐标，保留尺寸、详情和方块统计。</summary>
     public void ReleaseBlockPositions() => Data.ReleaseBlockPositions();
 
-    public void Dispose() => Textures?.Dispose();
+    public void Dispose()
+    {
+        var textures = Textures;
+        if (textures is null) return;
+        Textures = null;
+        foreach (var row in BlockCounts) row.ReleaseResources();
+        textures.Dispose();
+    }
 }
 
 /// <summary>Read a selected local file once and prepare the data shared by metadata and 3D preview.</summary>
@@ -52,7 +69,7 @@ public static class SchematicService
             if (format == SchematicFormat.Unknown) throw new InvalidDataException("不支持的投影文件格式。");
             var root = SchematicNbt.Read(path, format, token);
             var metadata = SchematicMetadata.Read(root, format);
-            var data = SchematicParser.Read(root, format, token);
+            var data = SchematicParser.Read(root, format, token, metadata.TotalBlocks);
             TextureAtlas? textures = null;
             try {
                 SchematicBlockCount[] counts = [];

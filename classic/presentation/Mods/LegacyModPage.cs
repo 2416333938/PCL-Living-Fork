@@ -49,6 +49,14 @@ public sealed partial class LegacyModPage<TMod,TProject,TVersion,TItem,TInstance
     }
     public void Initialize()=>host.InitializeLoader();
     public void LoadClick(){if(host.LoaderState()==3)host.LoaderRun(1);}
+    // Keep navigation state, but release the visual rows and their icon/data references.
+    public void ReleaseRows() {
+        view.List()?.Children.Clear();
+        host.Items().Clear();
+        searchResult = null;
+        duplicateFiles.Clear();
+    }
+
     public void LoadUI() => LoadOutput(preserveView: false);
     public void RefreshFromOutput() => LoadOutput(preserveView: true);
     private void LoadOutput(bool preserveView){

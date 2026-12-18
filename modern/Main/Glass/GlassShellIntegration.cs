@@ -33,7 +33,8 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     private readonly Canvas _resizeLayer = new();
     private readonly FrameworkElement[] _resizeParts = new FrameworkElement[8];
     private readonly DispatcherTimer _refreshTimer;
-    private (string Path, Task<BitmapSource> Decode, long RetryAfter)? _wallpaperImage;
+    private (string Path, Task<BitmapSource> Decode, long RetryAfter, int MaxSide)? _wallpaperImage;
+    private int WallpaperDecodeLimit => _performance ? 1280 : 1920;
     private readonly GlassSidebarPalette _sidebarPalette = new();
     private int _wallpaperChoice;
     private GlassSystemWallpaper? _systemWallpaper;
@@ -352,7 +353,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         UpdateVideoWallpaperActivity();
         Refresh();
         if (_startupPreload && !View.IsSplashing && !View.HoldsBackdrop) OnStartupInterfaceShown();
-        if (CanRenderWindow) _refreshTimer.Start();
+        if (CanRenderWindow && !_owner.GameSleeping) _refreshTimer.Start();
     }
 
     private void OnStartupInterfaceShown() {
@@ -818,10 +819,11 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         try {
             if (GlassVideoWallpaper.IsVideo(path)) _ = ReadWallpaper(path);
             else {
-                var decode = Task.Run(() => DecodeWallpaperImage(path));
+                int limit = WallpaperDecodeLimit;
+                var decode = Task.Run(() => DecodeWallpaperImage(path, limit));
                 await decode;
                 if (_disposed || choice != _wallpaperChoice) return;
-                _wallpaperImage = (path, decode, long.MaxValue);
+                _wallpaperImage = (path, decode, long.MaxValue, limit);
             }
             SetWallpaperSelection(path);
         } catch (Exception error) {
@@ -832,18 +834,19 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         if (GlassVideoWallpaper.IsVideo(path))
             return GlassVideoWallpaper.Create(path, useSynchronizedFrames: true, viewportPixels: VideoViewportPixels()).ImageSource;
         bool retry = false;
-        if (_wallpaperImage is { } cached && string.Equals(cached.Path, path, StringComparison.OrdinalIgnoreCase)) {
+        int limit = WallpaperDecodeLimit;
+        if (_wallpaperImage is { } cached && cached.MaxSide == limit && string.Equals(cached.Path, path, StringComparison.OrdinalIgnoreCase)) {
             if (cached.Decode.IsCompletedSuccessfully) return cached.Decode.Result;
             if (Environment.TickCount64 < cached.RetryAfter) return null;
             retry = true;
         }
-        var decode = Task.Run(() => DecodeWallpaperImage(path));
-        _wallpaperImage = (path, decode, long.MaxValue);
+        var decode = Task.Run(() => DecodeWallpaperImage(path, limit));
+        _wallpaperImage = (path, decode, long.MaxValue, limit);
         _ = RefreshAfterWallpaperDecode(decode, retry);
         return null;
     }
-    private static BitmapSource DecodeWallpaperImage(string path) =>
-        WallpaperImageDecoder.TryDecode(path, 1920) ?? WallpaperImageDecoder.DecodeFallback(path, 1920);
+    private static BitmapSource DecodeWallpaperImage(string path, int limit) =>
+        WallpaperImageDecoder.TryDecode(path, limit) ?? WallpaperImageDecoder.DecodeFallback(path, limit);
 
     private async Task RefreshAfterWallpaperDecode(Task<BitmapSource> decode, bool retry) {
         Exception? failure = null;
@@ -854,7 +857,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             if (_disposed || _wallpaperImage is not { } cached || cached.Decode != decode) return;
             if (failure is not null) {
                 // Let a temporarily locked or incomplete image recover without continuously decoding a broken file.
-                _wallpaperImage = (cached.Path, decode, Environment.TickCount64 + (retry ? 10000 : 2000));
+                _wallpaperImage = (cached.Path, decode, Environment.TickCount64 + (retry ? 10000 : 2000), cached.MaxSide);
                 if (!retry) Logger.Warn(failure, "读取启动器壁纸失败，将自动重试");
                 return;
             }
@@ -1039,8 +1042,19 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         if (!View.IsClosing) UpdateToastPlacement();
     }
 
+    internal void UpdateGameActivity() {
+        if (_disposed) return;
+        UpdateVideoWallpaperActivity();
+        RefreshAudioVisualization();
+        if (_owner.GameSleeping) _refreshTimer.Stop();
+        else if (CanRenderWindow && _owner.IsLoaded) {
+            _refreshTimer.Start();
+            Refresh();
+        }
+    }
+
     private void UpdateVideoWallpaperActivity() {
-        GlassVideoWallpaper.SetPaused(!CanRenderWindow);
+        GlassVideoWallpaper.SetPaused(!CanRenderWindow || _owner.GameSleeping);
     }
 
     private void RefreshAudioVisualization() {
@@ -1052,7 +1066,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             ? GlassAudioVisualizer.SpectrumStyle.Line : GlassAudioVisualizer.SpectrumStyle.Bars;
         bool playing = CanRenderWindow && !GlassModalEffects.IsCrashReport(_lastActiveModal) &&
             _music.IsReady && _music.OnHome && ModMusic.MusicState == ModMusic.MusicStates.Play;
-        _visualizer.Update(enabled && CanRenderWindow, playing, style);
+        _visualizer.Update(enabled && CanRenderWindow && !_owner.GameSleeping, playing && !_owner.GameSleeping, style);
     }
 
     private PCLLF.Wpf.Motion.SpringMotion? _backdropPresence;
@@ -1072,6 +1086,8 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         bool first = !_performanceApplied;
         _performanceApplied = true;
         _performance = enabled;
+        _nextWallpaperRefresh = 0;
+        if (enabled && !first) PCLCS.PageMemoryScope.ScheduleTrim();
         PCLLF.Wpf.Motion.MotionPreferences.Suppressed = enabled;
         GlassPerformance.Enabled = enabled;
         View.SetPerformanceMode(enabled);
@@ -1169,7 +1185,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             return;
         }
         QueueWorkAreaCheck();
-        if (_owner.IsLoaded && !_refreshTimer.IsEnabled) { Refresh(); _refreshTimer.Start(); }
+        if (!_owner.GameSleeping && _owner.IsLoaded && !_refreshTimer.IsEnabled) { Refresh(); _refreshTimer.Start(); }
         if (!View.HoldsBackdrop) RevealBackdrop();
     }
 
@@ -1552,6 +1568,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         _disposed = true;
         _onboarding?.Dispose();
         _wallpaperImage = null;
+        _wallpaperSource = null;
         _systemWallpaper = null;
         ClearSystemWallpaper();
         GlassCommandChrome.SetToolTipScrollTracking(_root, false);

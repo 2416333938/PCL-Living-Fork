@@ -18,10 +18,19 @@ public sealed class ResourceSearchEngine<TProject, TResult>
 
     public void Run(ResourceSearchRequestData<TProject, TResult> request, ResourceSearchTask task,
         Action<IReadOnlyList<TProject>>? showAvailable = null) {
-        TResult storage = request.Storage; // Capture the original storage even if another thread replaces request.Storage.
+        // A canceled worker can finish after another query starts. Only publish cursors
+        // with the results they represent, never from a provider thread or a preview.
+        TResult destination = request.Storage;
+        var storage = new ResourceSearchResultData<TProject> { Results = destination.Results };
+        storage.CopyCursorsFrom(destination);
+        var staged = new ResourceSearchRequestData<TProject, ResourceSearchResultData<TProject>>(
+            request.Type, storage, request.TargetResultCount) {
+            SearchText = request.SearchText, GameVersion = request.GameVersion, Tag = request.Tag,
+            Sources = request.Sources, ModLoaders = request.ModLoaders, PresentationPageSize = request.PresentationPageSize
+        };
         if (storage.Results.Count >= request.TargetResultCount) {
             host.Info($"已有 {storage.Results.Count} 个结果，多于所需的 {request.TargetResultCount} 个结果，结束处理"); return;
-        } else if (!request.CanContinue) {
+        } else if (!staged.CanContinue) {
             if (!storage.Results.Any()) throw new Exception("没有符合条件的结果");
             host.Info($"已有 {storage.Results.Count} 个结果，少于所需的 {request.TargetResultCount} 个结果，但无法继续获取，结束处理"); return;
         }
@@ -92,7 +101,12 @@ public sealed class ResourceSearchEngine<TProject, TResult>
             int[] sources = new[] { searchCurseForge, searchModrinth, getModrinth }
                 .Select((active, index) => active ? index : -1).Where(index => index >= 0).ToArray();
             if (sources.Length == 0) break;
-            int count = Math.Min(15, request.TargetResultCount - storage.Results.Count - realResults.Count);
+            // Fill large pages in parallel instead of waiting for both sites every 15 rows.
+            // After deduplication, fetch a small batch even for a one-row gap. Any surplus
+            // stays in Storage with the committed offsets for the next page.
+            int remaining = request.TargetResultCount - storage.Results.Count - realResults.Count;
+            int count = Math.Min(40 * sources.Length, realResults.Count > 0 || storage.Results.Count > pageStart
+                ? Math.Max(remaining, 8) : remaining);
             int[] budgets = new int[3];
             for (int index = 0; index < count; index++) {
                 budgets[sources[nextSource % sources.Length]]++;
@@ -115,8 +129,8 @@ public sealed class ResourceSearchEngine<TProject, TResult>
                             .Distinct((a, b) => a.IsLike(b));
                         var page = storage.Results.Concat(Rank(candidates, request.Type, rawSearchText, isChineseSearch))
                             .Skip(pageStart).Take(pageSize).ToArray();
-                        // A full page is published by completion, after its results and cursors are committed.
-                        if (page.Length <= previewCount || page.Length == pageSize || task.IsCanceled()) return;
+                        // Preview can fill the page before the second site returns. Only completion commits cursors.
+                        if (page.Length <= previewCount || task.IsCanceled()) return;
                         previewCount = page.Length;
                         showAvailable(page);
                     }
@@ -126,7 +140,7 @@ public sealed class ResourceSearchEngine<TProject, TResult>
                 if (budgets[0] > 0) {
                     workThreads.Add(host.StartThread(() => {
                         try {
-                            string url = request.GetCurseForgeAddress(curseForgeAltSearchText ?? rawSearchText, ignoreModLoaderFilter, budgets[0]);
+                            string url = staged.GetCurseForgeAddress(curseForgeAltSearchText ?? rawSearchText, ignoreModLoaderFilter, budgets[0]);
                             host.Info($"开始 CurseForge 搜索：{url}");
                             JObject result = (JObject)host.Request(url);
                             List<TProject> projects = new();
@@ -149,7 +163,7 @@ public sealed class ResourceSearchEngine<TProject, TResult>
                 if (budgets[1] > 0) {
                     workThreads.Add(host.StartThread(() => {
                         try {
-                            string url = request.GetModrinthAddress(modrinthAltSearchText ?? rawSearchText, ignoreModLoaderFilter, budgets[1]);
+                            string url = staged.GetModrinthAddress(modrinthAltSearchText ?? rawSearchText, ignoreModLoaderFilter, budgets[1]);
                             host.Info($"开始 Modrinth 搜索：{url}");
                             JObject result = (JObject)host.Request(url);
                             List<TProject> projects = new();
@@ -225,7 +239,9 @@ public sealed class ResourceSearchEngine<TProject, TResult>
             : "Modrinth 搜索未完成，当前页可能只包含部分结果。";
         TProject[] ranked = Rank(realResults, request.Type, rawSearchText, isChineseSearch).ToArray();
         if (task.IsCanceled()) throw new OperationCanceledException();
-        storage.Results.AddRange(ranked);
+        destination.Results.AddRange(ranked);
+        destination.ErrorMessage = storage.ErrorMessage;
+        destination.CopyCursorsFrom(storage);
     }
 
     private static IEnumerable<TProject> Rank(IEnumerable<TProject> projects, ResourceTypes type, string query, bool isChineseSearch) {

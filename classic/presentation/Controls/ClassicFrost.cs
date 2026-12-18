@@ -12,6 +12,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
+using PCLLF.Wpf.Glass;
 
 namespace PCLLF.Presentation.Controls;
 
@@ -25,9 +27,64 @@ public sealed class ClassicFrost : Canvas
 {
     private const double CardBlurRadius = 24, SidebarBlurRadius = 36;
     private const double CardTintOpacity = .80, SidebarTintOpacity = .72;
-    private static readonly DependencyPropertyDescriptor BackgroundDescriptor =
-        DependencyPropertyDescriptor.FromProperty(Panel.BackgroundProperty, typeof(Panel));
-    private static readonly ConditionalWeakTable<Panel, HashSet<ClassicFrost>> Samples = new();
+    private static readonly ConditionalWeakTable<Panel, Group> Samples = new();
+
+    // One subscription and one outstanding raster request per wallpaper, including
+    // when a ScrollViewer reveals a whole page of cards during a single layout.
+    private sealed class Group : HashSet<ClassicFrost>
+    {
+        private static readonly DependencyPropertyDescriptor[] Properties = {
+            DependencyPropertyDescriptor.FromProperty(Panel.BackgroundProperty, typeof(Panel)),
+            DependencyPropertyDescriptor.FromProperty(OpacityProperty, typeof(Panel)),
+            DependencyPropertyDescriptor.FromProperty(EffectProperty, typeof(Panel))
+        };
+        private DispatcherOperation? _pending;
+        private Window? _owner;
+
+        public void Join(Panel host, ClassicFrost frost)
+        {
+            if (Count == 0) {
+                foreach (var property in Properties) property.AddValueChanged(host, Changed);
+                _owner = Window.GetWindow(host);
+                if (_owner != null) _owner.Closed += OwnerClosed;
+            }
+            Add(frost);
+        }
+
+        public void Leave(Panel host, ClassicFrost frost)
+        {
+            Remove(frost);
+            if (Count != 0) return;
+            if (_owner != null) _owner.Closed -= OwnerClosed;
+            _owner = null;
+            foreach (var property in Properties) property.RemoveValueChanged(host, Changed);
+            _pending?.Abort();
+            _pending = null;
+            Samples.Remove(host);
+        }
+
+        private void OwnerClosed(object? sender, EventArgs args)
+        {
+            foreach (var frost in new List<ClassicFrost>(this)) frost.Attach(false);
+        }
+
+        private void Changed(object? sender, EventArgs args)
+        {
+            foreach (var frost in this) frost.Sync();
+        }
+
+        public void Schedule(Panel host)
+        {
+            if (_pending != null) return;
+            _pending = host.Dispatcher.InvokeAsync(() => {
+                try {
+                    // A cache miss can render a detached visual and re-enter layout.
+                    foreach (var frost in new List<ClassicFrost>(this))
+                        if (ReferenceEquals(frost._backdrop, host)) frost.Sync(build: true);
+                } finally { _pending = null; }
+            }, DispatcherPriority.Background);
+        }
+    }
 
     public static readonly DependencyProperty BackdropProperty = DependencyProperty.RegisterAttached("Backdrop",
         typeof(Panel), typeof(ClassicFrost), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits,
@@ -51,6 +108,9 @@ public sealed class ClassicFrost : Canvas
         RenderingBias = RenderingBias.Performance };
     private readonly VisualBrush _brush = new() { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
         AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
+    private ImageBrush? _shared;
+    private double _padding;
+    private readonly BitmapCache _cache = new() { RenderAtScale = .5, EnableClearType = false };
     private readonly RectangleGeometry _clip = new();
     private CornerRadius _radius;
     private Panel? _backdrop;
@@ -64,7 +124,7 @@ public sealed class ClassicFrost : Canvas
         _slice = new Border {
             Background = _brush, Visibility = Visibility.Collapsed,
             Effect = _blur,
-            CacheMode = new BitmapCache { RenderAtScale = .5, EnableClearType = false }
+            CacheMode = _cache
         };
         Children.Add(_slice);
         Loaded += (_, _) => Attach(true);
@@ -99,20 +159,17 @@ public sealed class ClassicFrost : Canvas
         Panel? backdrop = _attached ? GetBackdrop(this) : null;
         if (!ReferenceEquals(_backdrop, backdrop)) {
             if (_backdrop is not null) {
-                BackgroundDescriptor.RemoveValueChanged(_backdrop, OnBackgroundChanged);
-                if (Samples.TryGetValue(_backdrop, out var previous)) previous.Remove(this);
+                if (Samples.TryGetValue(_backdrop, out var previous)) previous.Leave(_backdrop, this);
             }
             _backdrop = backdrop;
             if (_backdrop is not null) {
-                BackgroundDescriptor.AddValueChanged(_backdrop, OnBackgroundChanged);
-                Samples.GetOrCreateValue(_backdrop).Add(this);
+                Samples.GetValue(_backdrop, static _ => new Group()).Join(_backdrop, this);
             }
         }
         Sync();
     }
 
     private void OnLayoutUpdated(object? sender, EventArgs args) => Sync();
-    private void OnBackgroundChanged(object? sender, EventArgs args) => Sync();
 
     /// <summary>Keep visible samples aligned when a render transform moves them without running layout.</summary>
     public static void SyncTransforms(Panel backdrop)
@@ -120,7 +177,7 @@ public sealed class ClassicFrost : Canvas
         if (!Samples.TryGetValue(backdrop, out var samples)) return;
         Visual space = VisualTreeHelper.GetParent(backdrop) as Visual ?? backdrop;
         foreach (var frost in samples) {
-            if (!frost._slice.IsVisible || !ReferenceEquals(frost._brush.Visual, backdrop)) continue;
+            if (!frost._slice.IsVisible) continue;
             frost.UpdateViewbox(space, frost.SampleBounds());
         }
     }
@@ -137,7 +194,15 @@ public sealed class ClassicFrost : Canvas
     {
         // An absolute VisualBrush viewbox includes the wallpaper canvas's offset within its parent.
         Rect viewbox;
-        try { viewbox = TransformToVisual(space).TransformBounds(crop); }
+        try {
+            if (_shared?.ImageSource != null && _backdrop != null) {
+                viewbox = TransformToVisual(_backdrop).TransformBounds(crop);
+                viewbox.Offset(_padding, _padding);
+                if (_shared.Viewbox != viewbox) _shared.Viewbox = viewbox;
+                return true;
+            }
+            viewbox = TransformToVisual(space).TransformBounds(crop);
+        }
         catch (InvalidOperationException) { Hide(); return false; } // Detaching during a page change.
         if (_brush.Viewbox != viewbox) _brush.Viewbox = viewbox;
         return true;
@@ -150,7 +215,7 @@ public sealed class ClassicFrost : Canvas
     }
 
     // Samples the part of the background behind this surface, with a margin so the blur has no faded edge.
-    private void Sync()
+    private void Sync(bool build = false)
     {
         if (!_attached || !IsVisible || SystemParameters.HighContrast || ActualWidth <= 0 || ActualHeight <= 0 ||
             _backdrop is not { IsLoaded: true, IsVisible: true, Background: not null } backdrop)
@@ -171,13 +236,33 @@ public sealed class ClassicFrost : Canvas
             }
         }
         catch (InvalidOperationException) { Hide(); return; } // not in the same window (yet)
+        if (GlassBackdropSampling.TryWallpaper(backdrop, _blur.Radius, build, out var image, out _padding, out bool pending)) {
+            _shared ??= new ImageBrush { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
+            if (!ReferenceEquals(_shared.ImageSource, image)) _shared.ImageSource = image;
+            double opacity = backdrop.Opacity * backdrop.Background.Opacity;
+            if (_shared.Opacity != opacity) _shared.Opacity = opacity;
+            if (!ReferenceEquals(_slice.Background, _shared)) {
+                _brush.Visual = null;
+                _slice.Effect = null;
+                _slice.CacheMode = null;
+                _slice.Background = _shared;
+            }
+        } else {
+            if (pending && Samples.TryGetValue(backdrop, out var group)) group.Schedule(backdrop);
+            if (_shared?.ImageSource != null) _shared.ImageSource = null;
+            if (!ReferenceEquals(_slice.Background, _brush)) {
+                _slice.Background = _brush;
+                _slice.Effect = _blur;
+                _slice.CacheMode = _cache;
+            }
+            if (!ReferenceEquals(_brush.Visual, backdrop)) _brush.Visual = backdrop;
+        }
         Rect crop = SampleBounds();
         if (!UpdateViewbox(VisualTreeHelper.GetParent(backdrop) as Visual ?? backdrop, crop)) return;
         if (GetLeft(_slice) != crop.Left) SetLeft(_slice, crop.Left);
         if (GetTop(_slice) != crop.Top) SetTop(_slice, crop.Top);
         if (_slice.Width != crop.Width) _slice.Width = crop.Width;
         if (_slice.Height != crop.Height) _slice.Height = crop.Height;
-        if (!ReferenceEquals(_brush.Visual, backdrop)) _brush.Visual = backdrop;
         if (_slice.Visibility != Visibility.Visible) {
             // The wallpaper sample can have alpha. Composite it over the opaque theme base so the sharp
             // wallpaper behind this surface cannot contribute through that alpha a second time.
@@ -189,6 +274,7 @@ public sealed class ClassicFrost : Canvas
 
     private void Hide()
     {
+        if (_shared?.ImageSource != null) _shared.ImageSource = null;
         if (_brush.Visual is not null) _brush.Visual = null;
         if (_slice.Visibility != Visibility.Collapsed) {
             _slice.Visibility = Visibility.Collapsed;

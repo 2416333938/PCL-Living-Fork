@@ -48,6 +48,8 @@ public sealed class GlassSurface : Border {
     private Effect? _watchedEffect;
     private ImageSource? _watchedImage;
     private bool _layoutSubscribed;
+    private bool _observingPreferences;
+    private Window? _ownerWindow;
     private bool _trackWallpaperLayout = true;
     private readonly Dictionary<UIElement, TransformWatch> _transformWatches = new();
     private readonly List<DependencyObject> _surfacePath = new(), _hostPath = new();
@@ -165,12 +167,23 @@ public sealed class GlassSurface : Border {
     }
 
     private void OnLoaded(object sender, RoutedEventArgs args) {
+        if (_observingPreferences) return;
+        _observingPreferences = true;
+        _ownerWindow = Window.GetWindow(this);
+        if (_ownerWindow != null) _ownerWindow.Closed += OnOwnerClosed;
         SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         InvalidateMaterial();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs args) {
+    private void OnUnloaded(object sender, RoutedEventArgs args) => Detach();
+    private void OnOwnerClosed(object? sender, EventArgs args) => Detach();
+
+    // Closing a presentation source can skip Unloaded on descendants.
+    private void Detach() {
+        if (_ownerWindow != null) _ownerWindow.Closed -= OnOwnerClosed;
+        _ownerWindow = null;
+        _observingPreferences = false;
         SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         SetLayoutSubscription(false);

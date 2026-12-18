@@ -330,7 +330,7 @@ namespace PCL
 
         private static ImageBrush LoadBoundedBackgroundBrush(string path)
         {
-            if (global::PCL.GlassVideoWallpaper.IsVideo(path)) return global::PCL.GlassVideoWallpaper.Create(path);
+            if (global::PCL.GlassVideoWallpaper.IsVideo(path)) return global::PCL.GlassVideoWallpaper.Create(path, useSynchronizedFrames: true);
             global::PCL.GlassVideoWallpaper.Stop();
             if (TryLoadBoundedBitmap(path, 1920) is { } fastImage)
             {

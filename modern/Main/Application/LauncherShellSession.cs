@@ -80,6 +80,7 @@ internal static class LauncherShellSession
         bool sourceHidden = false;
         bool pinnedResources = false;
         bool committed = false;
+        var memory = new PCLCS.PageMemoryScope();
         PCLCS.ShellMusicSnapshot music = null;
         try {
             if (previous is null || wasClassic == useClassic) return;
@@ -96,6 +97,7 @@ internal static class LauncherShellSession
                 : new Rect(previous.Left, previous.Top, previous.ActualWidth, previous.ActualHeight);
             try { music = wasClassic ? Classic.CaptureShellAudio() : ModMusic.CaptureShellAudio(); }
             catch (Exception error) { Logger.Warn(error, "记录切换前的音乐播放状态失败"); }
+            memory.Enter(preview: true);
             sourcePaused = true;
             previous.IsHitTestVisible = false;
             // The other interface is built and loaded first, hidden in depth, so the hand-over has no blank pause. The
@@ -169,7 +171,10 @@ internal static class LauncherShellSession
             else ModMain.Hint("切换界面失败，请查看启动器日志。", ModMain.HintType.Red);
         } finally {
             try { if (!committed && previous is not null) RefreshSwitcher(previous); }
-            finally { _switching = false; }
+            finally {
+                _switching = false;
+                memory.Leave(shellChange: true);
+            }
         }
     }
 

@@ -276,7 +276,7 @@ internal sealed class GlassShellIntegration : IDisposable {
         UpdateVideoWallpaperActivity();
         Refresh();
         if (_startupPreload && !View.IsSplashing && !View.HoldsBackdrop) OnStartupInterfaceShown();
-        if (CanRenderWindow) _refreshTimer.Start();
+        if (CanRenderWindow && !_owner.GameSleeping) _refreshTimer.Start();
     }
 
     private void OnStartupInterfaceShown() {
@@ -685,7 +685,7 @@ internal sealed class GlassShellIntegration : IDisposable {
     private ImageSource ReadWallpaper(string path) {
         if (GlassVideoWallpaper.IsVideo(path)) return GlassVideoWallpaper.Create(path, useSynchronizedFrames: true).ImageSource;
         if (_wallpaperCache.TryGetValue(path, out ImageSource? cached)) return cached;
-        ImageSource? image = SetupPageRuntime.TryLoadBoundedBitmap(path, 1920) ?? InstanceResourceStore.LoadImage(path, 1920);
+        ImageSource? image = SetupPageRuntime.TryLoadBoundedBitmap(path, 1920) ?? PCLLF.Wpf.Glass.WallpaperImageDecoder.DecodeFallback(path, 1920);
         if (image is null) throw new IOException("图片内容无法读取。");
         _wallpaperCache.Clear(); _wallpaperCache[path] = image;
         return image;
@@ -786,8 +786,19 @@ internal sealed class GlassShellIntegration : IDisposable {
         UpdateToastPlacement();
     }
 
+    internal void UpdateGameActivity() {
+        if (_disposed) return;
+        UpdateVideoWallpaperActivity();
+        RefreshAudioVisualization();
+        if (_owner.GameSleeping) _refreshTimer.Stop();
+        else if (CanRenderWindow && _owner.IsLoaded) {
+            _refreshTimer.Start();
+            Refresh();
+        }
+    }
+
     private void UpdateVideoWallpaperActivity() {
-        GlassVideoWallpaper.SetPaused(!CanRenderWindow);
+        GlassVideoWallpaper.SetPaused(!CanRenderWindow || _owner.GameSleeping);
     }
 
     private void RefreshAudioVisualization() {
@@ -797,7 +808,7 @@ internal sealed class GlassShellIntegration : IDisposable {
             ? GlassAudioVisualizer.SpectrumStyle.Line : GlassAudioVisualizer.SpectrumStyle.Bars;
         bool playing = CanRenderWindow && !GlassModalEffects.IsCrashReport(_lastActiveModal) &&
             _music.IsReady && _music.OnHome && ModMusic.MusicState == ModMusic.MusicStates.Play;
-        _visualizer.Update(enabled && CanRenderWindow, playing, style);
+        _visualizer.Update(enabled && CanRenderWindow && !_owner.GameSleeping, playing && !_owner.GameSleeping, style);
     }
 
     private PCLLF.Wpf.Motion.SpringMotion? _backdropPresence;
@@ -871,7 +882,7 @@ internal sealed class GlassShellIntegration : IDisposable {
             return;
         }
         QueueWorkAreaCheck();
-        if (_owner.IsLoaded && !_refreshTimer.IsEnabled) { Refresh(); _refreshTimer.Start(); }
+        if (!_owner.GameSleeping && _owner.IsLoaded && !_refreshTimer.IsEnabled) { Refresh(); _refreshTimer.Start(); }
         if (!View.HoldsBackdrop) RevealBackdrop();
     }
 

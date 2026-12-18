@@ -265,7 +265,8 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
         _resources.ApplyPalette();
         if (_logCard != null) _logCard.Visibility = ModBase.ModeDebug ? Visibility.Visible : Visibility.Collapsed;
         if (_showingAi) _agentChatView?.RefreshAppearance();
-        UpdateModeButtonStyles(animate: false);
+        // The tab brushes are dynamic resources. Only a mode change needs to
+        // replace their bindings or retarget the indicator animation.
     }
 
     internal void RefreshAgentAvailability()

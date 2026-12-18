@@ -665,7 +665,7 @@ namespace PCL
         }
         private static global::PCLCS.LegacyLaunchOperation OperationPort<TInput>(global::PCL.ModLoader.LoaderCombo<TInput> Raw)
         {
-            var Port = new global::PCLCS.LegacyLaunchOperation() { Start = new Action(() => Raw.Start()) };
+            var Port = new global::PCLCS.LegacyLaunchOperation() { Start = new Action(() => Raw.Start()), WaitForProgressTick = Raw.WaitForProgressTick };
             global::PCL.ModLaunch.FillPort(Port, Raw);
             return Port;
         }

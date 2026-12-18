@@ -423,3 +423,7 @@ classic/modern/Main/ClassicAgent.cs
 modern/Main/Application/Agent/ClassicAgentSession.cs
 classic/modern/Main/ClassicWorldPreview.cs
 PCLCS/Foundation/LauncherUpdateCleanup.cs
+PCLCS/Foundation/PageMemoryScope.cs
+PCLLF.WPF.Core/Glass/GlassBackdropSampling.cs
+PCLLF.WPF.Core/Glass/WallpaperReaderWorker.cs
+tests/PCLLF.Native.Facade.Tests/RenderingMapChecks.cs

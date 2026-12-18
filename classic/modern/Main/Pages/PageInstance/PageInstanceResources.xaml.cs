@@ -287,6 +287,7 @@ namespace PCL
         private void PageUnloaded()
         {
             this.Controller.PageUnloaded();
+            ResourceLoader.Output = null;
         }
 
         private void ClearSelection()
