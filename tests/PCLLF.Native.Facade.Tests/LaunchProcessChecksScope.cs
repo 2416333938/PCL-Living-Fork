@@ -253,6 +253,7 @@ internal sealed partial class LaunchProcessChecksScope : IDisposable
         List<LegacyLaunchStep> steps = [new LegacyLaunchProcessStep { Name = "启动进程", Work = service.McLaunchRun, ProgressWeight = 2 },
             new LegacyLaunchWaitStep { Name = "等待游戏窗口出现", Work = service.McLaunchWait },
             new LegacyLaunchIntStep { Name = "结束处理", Work = _ => service.McLaunchEnd() }];
+        Native.Call(service.GetType(), "MeasureLaunchSteps", service, steps, false, Stopwatch.GetTimestamp());
         LegacyLaunchOperation operation = (LegacyLaunchOperation)Native.Static("PCL.ModLaunch", "CreateLaunchCombo", "Owned process/watcher contract", steps)!;
         Plan = (ModLoader.LoaderCombo<object>)operation.Source;
         Native.Check(Plan.GetType().Assembly == Native.Main && Plan.Loaders.Count == 3 && Plan.Loaders[0] is ModLoader.LoaderTask<int, Process> &&

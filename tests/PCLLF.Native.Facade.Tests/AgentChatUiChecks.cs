@@ -284,6 +284,10 @@ internal static class AgentChatUiChecks
             window.Show();
             home.SetActiveMode(true);
             var view = (GlassAgentChatView)Native.Get(home, "_agentChatView")!;
+            var iconHost = (ContentPresenter)Native.Get(view, "_modelIconHost")!;
+            object? idleIcon = iconHost.Content;
+            for (int i = 0; i < 100; i++) home.RefreshAppearance();
+            Native.Check(idleIcon != null && ReferenceEquals(iconHost.Content, idleIcon), "Idle refresh rebuilt the Agent icon.");
             VisualAssetChecks.Pump(() => view.IsHistoryReady, "load isolated assistant history");
             Capture("empty");
             void CheckSwitcherCorners() {

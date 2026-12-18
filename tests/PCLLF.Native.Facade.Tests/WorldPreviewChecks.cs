@@ -74,11 +74,13 @@ internal static class WorldPreviewChecks
         if (!string.IsNullOrEmpty(real))
         {
             var regions = Path.Combine(real, "dimensions", "minecraft", "overworld", "region");
-            foreach (int x in new[] { -4, -3, -2 }) foreach (int z in new[] { -4, -3, -2 })
+            if (ModFavoriteChecks.HeavyPreview && !Directory.Exists(regions)) regions = Path.Combine(real, "region");
+            int[] coords = ModFavoriteChecks.HeavyPreview ? [-1, 0] : [-4, -3, -2];
+            foreach (int x in coords) foreach (int z in coords)
             {
                 string filename = $"r.{x}.{z}.mca";
                 string sample = Path.Combine(regions, filename);
-                if (File.Exists(sample)) File.Copy(sample, Path.Combine(folder, "region", filename));
+                if (File.Exists(sample)) File.Copy(sample, Path.Combine(folder, "region", filename), true);
             }
             if (Environment.GetEnvironmentVariable("PCLLF_MAP_CLIENT") is string jar)
                 File.Copy(jar, Path.Combine(version, "fixture.jar"));
@@ -106,6 +108,45 @@ internal static class WorldPreviewChecks
         }
         try
         {
+            if (Environment.GetEnvironmentVariable("PCLLF_PAGE_MEMORY") == "1") {
+                LauncherEntryPoint.ConfigureClassic();
+                ModFavoriteChecks.SamplePreview("initial");
+                foreach (bool classicStyle in new[] { true, false }) {
+                    var refs = new List<WeakReference>();
+                    var pages = new List<WeakReference>();
+                    var viewers = new List<WeakReference>();
+                    for (int round = 1; round <= (ModFavoriteChecks.HeavyPreview ? 3 : 10); round++) {
+                        CycleMap(classicStyle, refs, pages, viewers);
+                        ModFavoriteChecks.ReportRetention(classicStyle ? "classic map" : "modern map", round, refs);
+                    }
+                    Console.WriteLine($"MEM map surviving pages={pages.Count(r => r.IsAlive)}, viewers={viewers.Count(r => r.IsAlive)}");
+                    Native.Check(!refs.Any(reference => reference.IsAlive), "Detached world volume retained");
+                }
+                return;
+            }
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            void CycleMap(bool classicStyle, List<WeakReference> refs, List<WeakReference> pages, List<WeakReference> viewers) {
+                using var page = classicStyle
+                    ? (GlassWorldExplorerPage)classic::PCLLF.Classic.ClassicFrontend.WorldFactory!(new(instance.Name, instance.PathVersion, instance.PathIndie, () => null, entry, () => { }))
+                    : new GlassWorldExplorerPage(instance, entry, () => { });
+                window.RootVisual = page;
+                VisualAssetChecks.Pump(() => Status(page) == "存档实景", "map load", 10000);
+                var viewport = (HybridMapViewport)Native.Get(page, "map")!;
+                viewport.Animations = false;
+                viewport.Navigate(0, ModFavoriteChecks.HeavyPreview ? 32 : 400, ModFavoriteChecks.HeavyPreview ? -80 : 120, 319, .23);
+                VisualAssetChecks.Pump(() => viewport.Sharp && viewport.ExactColumns > 80, "map 3D", 24000);
+                if (ModFavoriteChecks.HeavyPreview) {
+                    VisualAssetChecks.Pump(() => !viewport.IsLoading && viewport.Sharp, "map settled", 30000);
+                    Console.WriteLine($"MAP {viewport.ExactColumns} exact columns, {viewport.PresentedCount} frames, {viewport.Frame!.Image.GetType().Name}");
+                    ModFavoriteChecks.SamplePreview("map active");
+                }
+                pages.Add(new WeakReference(page));
+                viewers.Add(new WeakReference(viewport));
+                refs.Add(new WeakReference(viewport.Frame!.View.Volume));
+                window.RootVisual = null;
+                page.Dispose();
+                Native.Check(viewport.TileBytes == 0 && viewport.ChunkBytes == 0 && !viewport.HasFrame, "Scene retained after closing");
+            }
             window.RootVisual = preview;
             string Status(GlassWorldExplorerPage page) => ((TextBlock)Native.Get(page, "status")!).Text;
             VisualAssetChecks.Pump(() => Status(preview) == "存档实景", "read save in WPF", timeout: 15000);

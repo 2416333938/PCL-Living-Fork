@@ -55,7 +55,7 @@ internal sealed class MapInstallResourceScope : IDisposable
         => ((HashSet<ModLoader.LoaderBase>)Native.Get(tasks, "createdRoots")!).Add(loader);
     internal void ObservePage(object page)
     {
-        pages.Add(page); Track((ModLoader.LoaderBase)Native.Get(page,"ResourceLoader")!); object controller = Native.Get(page, "Controller")!, host = Native.Get(controller, "Host")!;
+        pages.Add(page); Track((ModLoader.LoaderBase)Native.Get(page,"_load")!); object controller = Native.Get(page, "_controller")!, host = Native.Get(controller, "Host")!;
         Thread uiThread = Thread.CurrentThread;
         var dispatch = (Action<Action>)Native.Get(host, "Dispatch")!;
         Replace(host, "Dispatch", new Action<Action>(work => {
@@ -108,7 +108,7 @@ internal sealed class MapInstallResourceScope : IDisposable
     }
     private void ReleaseNeverStartedPageRegistrations()
     {
-        // These original pages deliberately use PageLoaderInit(AutoRun:false).
+        // The real workspace page opens with loadData:false in this fixture.
         // LF LoaderTask.Cancel is a no-op in Waiting; an unstarted page loader
         // cannot satisfy FileTaskScope's real started-root terminal barrier.
         // Remove only this known registration after page/unload/UI quiescence,
@@ -116,7 +116,7 @@ internal sealed class MapInstallResourceScope : IDisposable
         var roots = (HashSet<ModLoader.LoaderBase>)Native.Get(tasks, "createdRoots")!;
         foreach (object page in pages)
         {
-            ModLoader.LoaderBase loader = (ModLoader.LoaderBase)Native.Get(page, "ResourceLoader")!;
+            ModLoader.LoaderBase loader = (ModLoader.LoaderBase)Native.Get(page, "_load")!;
             Thread? thread = (Thread?)Native.Field(loader.GetType(), "LastRunningThread").GetValue(loader);
             if (loader.State != ModBase.LoadState.Waiting || thread is not null) continue;
             Native.Check(page is FrameworkElement view && !view.IsLoaded,
@@ -129,8 +129,14 @@ internal sealed class MapInstallResourceScope : IDisposable
     public void Dispose()
     {
         try {
-            foreach(object page in pages) { Native.Call(page.GetType(),"PageUnloaded",page); }
-            WaitUntil(()=>pages.All(page=>{object controller=Native.Get(page,"Controller")!;return !(bool)Native.Get(controller,"Busy")!&&!(bool)Native.Get(controller,"Checking")!&&Native.Get(controller,"Operation") is null&&Native.Get(controller,"OnlineCancellation") is null;}));
+            foreach (GlassLocalResourcesPage page in pages) {
+                var controller = Native.Get(page, "_controller")!;
+                Native.Call(controller.GetType(), "PageUnloaded", controller);
+                page.Dispose();
+                Native.Check(((IList)Native.Get(controller, "Entries")!).Count == 0 &&
+                    ((IDictionary)Native.Get(controller, "Rows")!).Count == 0, "Closed resource page retained its rows.");
+            }
+            WaitUntil(()=>pages.All(page=>{object controller=Native.Get(page,"_controller")!;return !(bool)Native.Get(controller,"Busy")!&&!(bool)Native.Get(controller,"Checking")!&&Native.Get(controller,"Operation") is null&&Native.Get(controller,"OnlineCancellation") is null;}));
             ReleaseNeverStartedPageRegistrations();
             tasks.FinishActualTasks(); Native.Check(Volatile.Read(ref forbiddenOnline)==0,"Resource guard observed an unintended online lookup, even if Main caught its error."); fixture.AssertNoForbiddenIo();
             while(restore.Count>0)restore.Pop()();tasks.Dispose();

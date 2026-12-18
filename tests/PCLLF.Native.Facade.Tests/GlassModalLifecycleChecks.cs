@@ -16,6 +16,11 @@ namespace PCLLF.Native.Facade.Tests;
 internal static class GlassModalLifecycleChecks {
     internal static void Run(FixtureEnvironment environment) {
         using var scope = new VisualAssetChecks.Scope(environment, "modal-lifecycle");
+        if (Environment.GetEnvironmentVariable("PCLLF_RENDER_BENCH") is { Length: > 0 } mode) {
+            RenderingMapChecks.Run(mode);
+            environment.AssertNoForbiddenIo();
+            return;
+        }
         StateOnly();
         DialogTextRendering();
         DismissalDoesNotChooseAnAction();
@@ -159,9 +164,10 @@ internal static class GlassModalLifecycleChecks {
             Native.Check(first is { IsFrozen: true } && dialog.Effect is null && background.Effect is BlurEffect bodyBlur &&
                 companionBlur == bodyBlur.Radius && companionBlur > 0,
                 "Modal source did not use a frozen app-only snapshot with sharp foreground.");
-            DpiScale initialDpi = VisualTreeHelper.GetDpi(background);
+            Native.Check(Math.Abs(first!.Width - background.ActualWidth) < .01 &&
+                Math.Abs(first.Height - background.ActualHeight) < .01, "Reduced snapshot changed its logical size.");
             var sample = new byte[4];
-            first!.CopyPixels(new Int32Rect((int)(54 * initialDpi.DpiScaleX), (int)(46 * initialDpi.DpiScaleY), 1, 1), sample, 4, 0);
+            first!.CopyPixels(new Int32Rect((int)(54 * first.DpiX / 96), (int)(46 * first.DpiY / 96), 1, 1), sample, 4, 0);
             Native.Check(sample.SequenceEqual(new byte[] { 0, 255, 0, 255 }), "A visual overflowing the body shifted the modal snapshot origin.");
             projectedInput.Text = "edited-in-modal";
             Native.Check(input.Text == "edited-in-modal", "Projected modal text did not update its actual source.");
@@ -223,7 +229,7 @@ internal static class GlassModalLifecycleChecks {
             Native.Call(type, "SetWindowResizing", effects, false);
             VisualAssetChecks.Pump(() => crashSnapshot.Source is BitmapSource next && !ReferenceEquals(next, still), "static crash report finishes resizing");
             var resizedStill = (BitmapSource)crashSnapshot.Source;
-            resizedStill.CopyPixels(new Int32Rect((int)(54 * dpi.DpiScaleX), (int)(46 * dpi.DpiScaleY), 1, 1), sample, 4, 0);
+            resizedStill.CopyPixels(new Int32Rect((int)(54 * resizedStill.DpiX / 96), (int)(46 * resizedStill.DpiY / 96), 1, 1), sample, 4, 0);
             Native.Check(sample.SequenceEqual(new byte[] { 255, 0, 0, 255 }) && background.Opacity == 0,
                 "Resizing captured a transparent or stale body behind the crash report.");
             Native.Call(type, "SetMessage", effects, new object?[] { null });

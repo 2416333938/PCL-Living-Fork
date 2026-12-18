@@ -118,8 +118,11 @@ internal sealed class WorldChunkStream : IDisposable
             if (data == null) return;
             var sprites = await library.WaitAsync(token).ConfigureAwait(false);
             var slot = new ChunkSlot(data, sprites, token, Band(key));
-            token.ThrowIfCancellationRequested();
-            chunks.Publish(slot);
+            lock (gate)
+            {
+                token.ThrowIfCancellationRequested();
+                chunks.Publish(slot);
+            }
             Interlocked.Exchange(ref changed, 1);
         }).ConfigureAwait(false);
         if (!enter || source is not SeedWorldSource || createWorker == null) return;
@@ -141,8 +144,11 @@ internal sealed class WorldChunkStream : IDisposable
         {
             if (data.Fidelity != ChunkFidelity.FullBlocks || data.Key.Dimension != center.Dimension) continue;
             var slot = new ChunkSlot(data, assets, ct, Band(data.Key));
-            ct.ThrowIfCancellationRequested();
-            chunks.Publish(slot);
+            lock (gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                chunks.Publish(slot);
+            }
             SetStatus($"真实区块 {++received} / {missing.Length}");
         }
         SetStatus(received == missing.Length ? null : generator.Status);
@@ -178,7 +184,9 @@ internal sealed class WorldChunkStream : IDisposable
         {
             lifetime.Cancel();
             if (worker != null) _ = DisposeWorker(worker);
+            worker = null;
             if (materials != null) _ = DisposeMaterials(materials);
+            materials = null;
         }
         chunks.Clear();
         lifetime.Dispose();

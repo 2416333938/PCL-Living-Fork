@@ -8,6 +8,23 @@ namespace PCLLF.Wpf.Glass;
 
 public static class WallpaperImageDecoder
 {
+    // Bound both axes. A longest-edge-only cap still permits a 1920 x 1920 frame.
+    internal static double OutputScale(int width, int height, int maxSide = 1920)
+    {
+        int longest = Math.Clamp(maxSide, 1, 1920);
+        int shortest = Math.Max(1, longest * 9 / 16);
+        return Math.Min(1d, Math.Min((double)longest / Math.Max(width, height),
+            (double)shortest / Math.Min(width, height)));
+    }
+
+    public static void ApplyDecodeBounds(BitmapImage bitmap, int width, int height, int maxSide = 1920)
+    {
+        double scale = OutputScale(width, height, maxSide);
+        if (scale >= 1) return;
+        if (width >= height) bitmap.DecodePixelWidth = Math.Max(1, (int)Math.Round(width * scale));
+        else bitmap.DecodePixelHeight = Math.Max(1, (int)Math.Round(height * scale));
+    }
+
     public static BitmapSource? TryDecode(string path, int maxSide)
     {
         try {
@@ -25,8 +42,7 @@ public static class WallpaperImageDecoder
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            if (width >= height && width > maxSide) bitmap.DecodePixelWidth = maxSide;
-            else if (height > width && height > maxSide) bitmap.DecodePixelHeight = maxSide;
+            ApplyDecodeBounds(bitmap, width, height, maxSide);
             bitmap.StreamSource = stream;
             bitmap.EndInit();
             bitmap.Freeze();
@@ -42,9 +58,8 @@ public static class WallpaperImageDecoder
 
     public static BitmapSource LimitLongestSide(BitmapSource source, int maxSide)
     {
-        int size = Math.Max(source.PixelWidth, source.PixelHeight);
-        if (size <= maxSide) return source;
-        double scale = (double)maxSide / size;
+        double scale = OutputScale(source.PixelWidth, source.PixelHeight, maxSide);
+        if (scale >= 1) return source;
         var result = new WriteableBitmap(new TransformedBitmap(source, new ScaleTransform(scale, scale)));
         result.Freeze();
         return result;

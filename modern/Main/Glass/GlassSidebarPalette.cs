@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Linq;
 using System.Windows;
 using System.Windows.Media;
@@ -69,7 +70,18 @@ internal sealed class GlassSidebarPalette
 
     internal static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
+    private static readonly ConditionalWeakTable<BitmapSource, IReadOnlyList<Color>> Swatches = new();
+
     internal static IReadOnlyList<Color> Sample(ImageSource source)
+    {
+        // Mutable video frames and drawings can change without changing identity.
+        if (source is BitmapSource { IsFrozen: true } bitmap &&
+            !(AppContext.TryGetSwitch("PCLLF.Rendering.DisablePaletteCache", out bool disabled) && disabled))
+            return Swatches.GetValue(bitmap, static image => Extract(image));
+        return Extract(source);
+    }
+
+    private static IReadOnlyList<Color> Extract(ImageSource source)
     {
         try
         {

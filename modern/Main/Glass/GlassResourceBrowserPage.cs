@@ -446,7 +446,8 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         SetWarning(snapshot.Warning);
         SetStatus(snapshot.Loading && snapshot.Results.Count < LauncherResourceBrowser.PageSize, snapshot.Error,
             snapshot.Request is not null && !snapshot.Loading && snapshot.Results.Count == 0 && snapshot.Error is null ? "没有符合条件的结果" : null,
-            snapshot.Results.Count == 0 ? "正在获取列表" : "正在补充本页", search.Progress);
+            snapshot.Results.Count == 0 ? "正在获取列表" : $"已显示 {snapshot.Results.Count} 项，正在补充…", search.Progress,
+            partial: snapshot.Results.Count > 0);
         UpdatePager(snapshot.Page, snapshot.CanPrevious, snapshot.CanNext, true);
         if (snapshot.Request is { } request)
             Present(new(request, snapshot.Page, snapshot.Results, request, request.GameVersion is null,
@@ -974,13 +975,13 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
 
     private void SelectPageSize() => _pager.SelectSize(LauncherResourceBrowser.PageSize);
 
-    private void SetStatus(bool loading, Exception? error, string? empty, string title, double? progress)
+    private void SetStatus(bool loading, Exception? error, string? empty, string title, double? progress, bool partial = false)
     {
-        _loading.IsActive = loading;
-        _loading.Visibility = VisibilityFor(loading);
+        _loading.IsActive = loading && !partial;
+        _loading.Visibility = VisibilityFor(loading && !partial);
         _failed.Visibility = VisibilityFor(error is not null);
         _empty.Visibility = VisibilityFor(empty is not null);
-        _progress.Visibility = VisibilityFor(loading && progress.HasValue);
+        _progress.Visibility = VisibilityFor(loading && !partial && progress.HasValue);
         if (progress is { } value && double.IsFinite(value)) _progress.Value = Math.Clamp(value, 0, 1);
         _status.Text = loading ? title : error?.Message ?? empty ?? "";
         _status.Visibility = VisibilityFor(_status.Text.Length > 0);

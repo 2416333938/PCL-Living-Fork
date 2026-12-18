@@ -45,6 +45,16 @@ namespace PCL
             KeyDown += FormMain_KeyDown;
             MouseDown += FormMain_MouseDown;
             Activated += (_, _) => FormMain_Activated();
+            Loaded += (_, _) => {
+                ModWatcher.GameActivityChanged -= QueueGameSleep;
+                ModWatcher.GameActivityChanged += QueueGameSleep;
+                UpdateGameSleep();
+            };
+            Activated += (_, _) => UpdateGameSleep();
+            Deactivated += (_, _) => UpdateGameSleep();
+            StateChanged += (_, _) => UpdateGameSleep();
+            IsVisibleChanged += (_, _) => UpdateGameSleep();
+            Closed += (_, _) => ModWatcher.GameActivityChanged -= QueueGameSleep;
             PreviewDrop += Controller.PreviewDrop;
             Drop += FrmMain_Drop;
             MouseMove += FormMain_MouseMove;
@@ -140,6 +150,25 @@ namespace PCL
         private void FormMain_KeyDown(object sender, KeyEventArgs e) => Controller.KeyDown(e);
         private void FormMain_MouseDown(object sender, MouseButtonEventArgs e) => Controller.MouseDown(e);
         private void TriggerPageBack() => Controller.TriggerPageBack();
+        internal bool GameSleeping { get; private set; }
+
+        private void QueueGameSleep()
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.InvokeAsync(UpdateGameSleep);
+        }
+
+        private void UpdateGameSleep()
+        {
+            if (!IsLoaded || !ReferenceEquals(ModMain.FrmMain, this)) return;
+            bool background = !IsVisible || WindowState == WindowState.Minimized || !IsActive;
+            bool next = background && ModWatcher.HasRunningMinecraft && Settings.Get<bool>("LaunchGameSleep");
+            if (next == GameSleeping) return;
+            GameSleeping = next;
+            if (glassShell != null) glassShell.UpdateGameActivity();
+            else GlassVideoWallpaper.SetPaused(next || !IsVisible || WindowState == WindowState.Minimized);
+            if (next) PCLCS.PageMemoryScope.ScheduleTrim();
+        }
+
         private void FormMain_Activated() => Controller.Activated();
 
         // The original uninitialized VB Static locals were per-window fields, without a

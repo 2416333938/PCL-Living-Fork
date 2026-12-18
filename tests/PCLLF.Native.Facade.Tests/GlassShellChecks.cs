@@ -408,6 +408,19 @@ internal static class GlassShellChecks
         Native.Check(choose(1080, 1920, new Size(350, 580)) == (350, 622),
             "Portrait video sizing must preserve its aspect ratio and cover the selected viewport.");
 
+        Native.Check(choose(2160, 3840, default) == (1080, 1920) &&
+            choose(2048, 2048, default) == (1080, 1080) && choose(3840, 1600, default) == (1920, 800),
+            "Video bounds must account for portrait, square and ultrawide frames.");
+        var squarePath = Path.Combine(folder, "square-wallpaper.png");
+        var square = new WriteableBitmap(1500, 1500, 96, 96, PixelFormats.Pbgra32, null);
+        var squarePng = new PngBitmapEncoder();
+        squarePng.Frames.Add(BitmapFrame.Create(square));
+        using (var file = File.Create(squarePath)) squarePng.Save(file);
+        Native.Check(WallpaperImageDecoder.TryDecode(squarePath, 1920) is { PixelWidth: 1080, PixelHeight: 1080 } &&
+            WallpaperImageDecoder.DecodeFallback(squarePath, 1920) is { PixelWidth: 1080, PixelHeight: 1080 } &&
+            WallpaperImageDecoder.LimitLongestSide(square, 1920) is { PixelWidth: 1080, PixelHeight: 1080 } &&
+            WallpaperImageDecoder.TryDecode(squarePath, 1280) is { PixelWidth: 720, PixelHeight: 720 },
+            "Square images must respect both output dimensions for every decode path.");
         const int width = 96, height = 3072;
         string path = Path.Combine(folder, "portrait-wallpaper.png");
         var pixels = Enumerable.Repeat((byte)128, width * height * 4).ToArray();

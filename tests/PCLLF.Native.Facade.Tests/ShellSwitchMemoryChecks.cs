@@ -15,12 +15,32 @@ using ClassicHost = classicPresentation::PCLLF.Presentation.Windowing.LegacyMain
 namespace PCLLF.Native.Facade.Tests;
 
 internal static class ShellSwitchMemoryChecks {
+    private static bool Measure => Environment.GetEnvironmentVariable("PCLLF_SHELL_MEMORY") == "1";
+    private static void Sample(string stage) {
+        if (!Measure) return;
+        using var p = System.Diagnostics.Process.GetCurrentProcess();
+        Console.WriteLine($"SHELL {stage} WS={p.WorkingSet64/1048576d:F1} private={p.PrivateMemorySize64/1048576d:F1} heap={GC.GetTotalMemory(false)/1048576d:F1} peak={p.PeakWorkingSet64/1048576d:F1} MiB");
+    }
+    private static System.Windows.Media.Imaging.BitmapSource Wallpaper() {
+        var image = new System.Windows.Media.Imaging.WriteableBitmap(2560, 1440, 96, 96, PixelFormats.Pbgra32, null);
+        image.Freeze();
+        return image;
+    }
+
     internal static void Run(FixtureEnvironment environment) {
         const int cycles = 8;
         var retired = new List<WeakReference>(cycles * 2);
+        Sample("initial");
         for (int pass = 0; pass < cycles; pass++) {
             retired.Add(CheckModernMotion());
-            retired.Add(CheckClassicRelease(checkFarewell: pass == 0));
+            retired.Add(CheckClassicRelease(checkFarewell: !Measure && pass == 0));
+            if (Measure) PCLCS.PageMemoryScope.ScheduleTrim();
+            Sample($"round {pass + 1}");
+            if (Measure) VisualAssetChecks.Observe(300);
+        }
+        if (Measure) {
+            VisualAssetChecks.Observe(6000);
+            Sample("idle");
         }
         VisualAssetChecks.Drain();
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
@@ -37,7 +57,18 @@ internal static class ShellSwitchMemoryChecks {
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference CheckModernMotion() {
         var view = new GlassLauncherView();
+        Window? host = null;
         try {
+            if (Measure) {
+                host = new Window { Content = view, Width = 1200, Height = 800, Top = -30000, Left = -30000,
+                    ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual };
+                view.SetWallpaper(Wallpaper());
+                host.Show();
+                VisualAssetChecks.Observe(130);
+                var rail = (GlassSurface)view.FindName("NavigationSurface");
+                rail.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                Sample("modern");
+            }
             var body = (FrameworkElement)view.FindName("BodyFrame");
             var root = (Grid)view.FindName("ShellRoot");
             var surface = (Border)view.FindName("MainSurface");
@@ -60,7 +91,7 @@ internal static class ShellSwitchMemoryChecks {
             Native.Check(ReferenceEquals(body.RenderTransform, original) && surface.Opacity == 1 && body.Opacity == 1,
                 "Resetting switch motion did not restore the original transform and opacity.");
             return new WeakReference(view);
-        } finally { view.Dispose(); }
+        } finally { host?.Close(); view.Dispose(); }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -103,6 +134,18 @@ internal static class ShellSwitchMemoryChecks {
                 Transform scale = frame.RenderTransform;
                 Classic.PrepareSwitchEnter(window);
                 Native.Check(ReferenceEquals(frame.RenderTransform, scale), "The classic switch replaced its frame transform.");
+                if (Measure) {
+                    ((Border)window.FindName("PanMainLeft")).Child = null;
+                    ((Border)window.FindName("PanMainRight")).Child = null;
+                    window.ShowActivated = window.ShowInTaskbar = false;
+                    window.Width = 1200; window.Height = 800;
+                    window.Left = window.Top = -30000;
+                    background.Background = new ImageBrush(Wallpaper());
+                    window.Show();
+                    VisualAssetChecks.Observe(130);
+                    CheckClassicFrostMotion(window);
+                    Sample("classic");
+                }
                 if (checkFarewell && SystemParameters.ClientAreaAnimation) CheckClassicFarewell(window, background);
             } finally { Classic.CloseForSwitch(window); }
             Native.Check(video.GetValue(null) is null && background.Background is null,
@@ -459,8 +502,10 @@ internal static class ShellSwitchMemoryChecks {
             window.UpdateLayout();
             VisualAssetChecks.Drain();
             var slice = (Border)frost.Children[0];
-            var brush = (VisualBrush)slice.Background;
-            Native.Check(brush.Visual == window.FindName("ImgBack") && slice.IsVisible && slice.ActualWidth > 0,
+            var brush = (TileBrush)slice.Background;
+            var backdrop = (Panel)window.FindName("ImgBack");
+            Native.Check((brush is VisualBrush live && live.Visual == backdrop ||
+                brush is ImageBrush { ImageSource: not null }) && slice.IsVisible && slice.ActualWidth > 0,
                 "The switch fixture did not paint a classic wallpaper sample.");
             var type = typeof(ClassicWindow).Assembly.GetType("PCL.ClassicShellFade", true)!;
             var transition = Native.Call(type, "For", null, window)!;
@@ -470,7 +515,9 @@ internal static class ShellSwitchMemoryChecks {
                 Array.Fill(depth, progress);
                 Native.Call(type, "Apply", transition);
                 // Render transforms advance without a layout pass between consecutive frames.
-                Rect placed = slice.TransformToVisual(space).TransformBounds(new Rect(slice.RenderSize));
+                Rect placed = slice.TransformToVisual(brush is ImageBrush ? backdrop : space).TransformBounds(new Rect(slice.RenderSize));
+                if (brush is ImageBrush shared) placed.Offset((shared.ImageSource.Width - backdrop.ActualWidth) / 2,
+                    (shared.ImageSource.Height - backdrop.ActualHeight) / 2);
                 drift = Math.Max(drift, Math.Max((placed.TopLeft - brush.Viewbox.TopLeft).Length,
                     (placed.BottomRight - brush.Viewbox.BottomRight).Length));
             }

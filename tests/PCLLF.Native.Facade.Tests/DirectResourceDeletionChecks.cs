@@ -44,15 +44,18 @@ internal static class DirectResourceDeletionChecks {
         object kind = Native.Enum("PCL.InstanceResourceKind", "Schematics")!;
         string root = Path.Combine(scope.Root, "direct-resource-page"), path = Path.Combine(root, "selected.schem"), trash = Path.Combine(scope.Root, "unused-recycle");
         Directory.CreateDirectory(root); File.WriteAllText(path, "schematic-fixture");
-        FrameworkElement page = (FrameworkElement)Activator.CreateInstance(Native.Type("PCL.PageInstanceResources"), Native.Flags, null, new[] { kind }, null)!;
+        var instance = scope.Instance();
+        var page = new GlassLocalResourcesPage(null!, (InstanceResourceKind)kind, () => instance);
+        page.Open(loadData: false);
         scope.ObservePage(page);
-        Native.Property(page.GetType(), "Owner").SetValue(page, scope.Instance());
-        IList entries = (IList)Native.Static("PCL.InstanceResourceStore", "Scan", root, root, kind, CancellationToken.None)!;
-        Native.Call(page.GetType(), "ShowResources", page, root, root, entries);
-        object controller = Native.Get(page, "Controller")!, host = Native.Get(controller, "Host")!;
+        var controller = (ResourcePageController<ModMinecraft.McInstance, InstanceResourceEntry, InstanceResourceOnlineInfo>)Native.Get(page, "_controller")!;
+        var host = Native.Get(controller, "Host")!;
+        controller.Owner = instance;
+        var entries = InstanceResourceStore.Scan(root, root, (InstanceResourceKind)kind, CancellationToken.None);
+        controller.ShowResources(root, root, entries);
         Native.Check(page.FindName("BtnRestore") is null && page.FindName("BtnRecycleBack") is null && page.GetType().GetMethod("RestoreDeleted", Native.Flags) is null,
             "The retired recycle entry can still be opened.");
-        Native.Call(page.GetType(), "ChangeAllSelected", page, true);
+        controller.ChangeAllSelected(true);
         object? message = Native.Get(host, "Message"); int answer = 2, prompts = 0;
         Native.Set(host, "Message", new Func<string, string, string, string, bool, int>((text, title, first, second, warning) => {
             Native.Check(warning && text.Contains("永久删除", StringComparison.Ordinal) && text.Contains("无法从启动器恢复", StringComparison.Ordinal) && first == "删除", "Direct deletion confirmation lost its permanent-delete wording.");
@@ -67,7 +70,7 @@ internal static class DirectResourceDeletionChecks {
             object hints = Native.Field(typeof(ModMain), "HintWaiting").GetValue(null)!;
             Array values = (Array)Native.Call(hints.GetType(), "ToArray", hints)!;
             Native.Check(values.Cast<object>().Any(value => (string)Native.Get(value, "Text")! == "已永久删除所选资源") &&
-                ((FrameworkElement)page.FindName("LabOperation")).Visibility == Visibility.Collapsed, "Successful deletion did not use the native completion toast.");
+                ((FrameworkElement)Native.Get(Native.Get(controller, "View")!, "LabOperation")!).Visibility == Visibility.Collapsed, "Successful deletion did not use the native completion toast.");
         } finally { scope.WaitUntil(() => !(bool)Native.Get(controller, "Busy")!); Native.Set(host, "Message", message); }
     }
 }

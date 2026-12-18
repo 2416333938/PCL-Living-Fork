@@ -411,6 +411,13 @@ namespace PCL
             this.Controller.VisibilitySelectionChanged(e);
         }
 
+        private void ConfirmLaunchExperiment(object sender, ModBase.RouteEventArgs e)
+        {
+            string key = SettingService.GetKey((MyCheckBox)sender);
+            e.Handled = ModMain.MyMsgBox(PCLCS.LegacySettingsDefinitions.LaunchExperimentWarning(key),
+                "启用实验性功能？", "启用", "取消", IsWarn: true) != 1;
+        }
+
         private void CheckArgumentRam_Change()
         {
             this.Controller.MemoryOptimizationChanged();

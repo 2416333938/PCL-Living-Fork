@@ -12,7 +12,7 @@ namespace SchematicKit;
 ///     默认使用和世界预览共用的体素渲染器，按需保留 WPF 网格路径。
 ///     楼梯、台阶、栅栏、门等非完整方块优先按客户端 JAR 里的模型还原，缺模型时用内置近似形状。
 /// </summary>
-public sealed partial class SchematicViewer3D : UserControl
+public sealed partial class SchematicViewer3D : UserControl, IDisposable
 {
     // 每个面需要四个顶点、四个 UV 和六个索引，预算同时限制内存和 WPF 提交的几何量。
     private const int MaxMeshQuads = 65_536;
@@ -26,7 +26,8 @@ public sealed partial class SchematicViewer3D : UserControl
     private readonly AxisAngleRotation3D _pitch = new(new Vector3D(1d, 0d, 0d), InitialPitch);
     private readonly HashSet<Key> _pressedKeys = [];
     private readonly DispatcherTimer _spinTimer;
-    private readonly TextureAtlas _textures;
+    private TextureAtlas _textures;
+    private bool _disposed;
     private readonly Viewport3D _viewport = new();
     private readonly Dictionary<long, int> _voxels = [];
     private readonly List<Voxel?> _palette = [null];
@@ -90,8 +91,9 @@ public sealed partial class SchematicViewer3D : UserControl
 
         Loaded += (_, _) =>
         {
+            if (_disposed) return;
             if (animate && !IsLargePreview && PreferMesh) _spinTimer.Start();
-            Focus();
+            if (Window.GetWindow(this)?.IsActive == true) Focus();
             RequestVoxelFrame();
         };
         Unloaded += (_, _) =>
@@ -290,6 +292,42 @@ public sealed partial class SchematicViewer3D : UserControl
         if (_useVoxelView) RequestVoxelFrame();
     }
 
+    // An unloaded viewer may be reattached during a transition. Only the
+    // preview owner can permanently retire the scene and its texture atlas.
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+        var focusScope = FocusManager.GetFocusScope(this);
+        if (ReferenceEquals(FocusManager.GetFocusedElement(focusScope), this))
+            FocusManager.SetFocusedElement(focusScope, null);
+        _moveTimer.Stop();
+        _spinTimer.Stop();
+        _useVoxelView = false;
+        FinishIntro();
+        _layerWork?.Cancel();
+        EndDrag();
+        _voxelImage.Dispose();
+        _viewport.Children.Clear();
+        _geometryModel = null;
+        _fullMesh = null;
+        _voxelScene = null;
+        _requestedView = null;
+        if (_layerWork is null) ReleaseIndex();
+    }
+
+    private void ReleaseIndex()
+    {
+        _source = null;
+        _dense = null;
+        _voxels.Clear();
+        _voxels.TrimExcess();
+        _palette.Clear();
+        _palette.TrimExcess();
+        _textures = null!;
+    }
+
     private async void ScheduleRebuild(bool cameraOnly = false)
     {
         if (_fullMesh is null && _voxelScene is null) return;
@@ -326,7 +364,12 @@ public sealed partial class SchematicViewer3D : UserControl
             RequestVoxelFrame();
         } catch (OperationCanceledException) when (work.IsCancellationRequested) { }
         catch (Exception error) { SchematicOptions.Log(error, "构建投影分层预览失败"); }
-        finally { if (ReferenceEquals(_layerWork, work)) _layerWork = null; }
+        finally {
+            if (ReferenceEquals(_layerWork, work)) {
+                _layerWork = null;
+                if (_disposed) ReleaseIndex();
+            }
+        }
     }
 
     private void IndexDetailedBlocks(List<SchematicBlock> blocks, bool denseIndex, CancellationToken cancellationToken)

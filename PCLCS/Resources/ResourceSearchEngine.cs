@@ -92,7 +92,12 @@ public sealed class ResourceSearchEngine<TProject, TResult>
             int[] sources = new[] { searchCurseForge, searchModrinth, getModrinth }
                 .Select((active, index) => active ? index : -1).Where(index => index >= 0).ToArray();
             if (sources.Length == 0) break;
-            int count = Math.Min(15, request.TargetResultCount - storage.Results.Count - realResults.Count);
+            // Fill large pages in parallel instead of waiting for both sites every 15 rows.
+            // After deduplication, fetch a small batch even for a one-row gap. Any surplus
+            // stays in Storage with the committed offsets for the next page.
+            int remaining = request.TargetResultCount - storage.Results.Count - realResults.Count;
+            int count = Math.Min(40 * sources.Length, realResults.Count > 0 || storage.Results.Count > pageStart
+                ? Math.Max(remaining, 8) : remaining);
             int[] budgets = new int[3];
             for (int index = 0; index < count; index++) {
                 budgets[sources[nextSource % sources.Length]]++;
@@ -115,8 +120,8 @@ public sealed class ResourceSearchEngine<TProject, TResult>
                             .Distinct((a, b) => a.IsLike(b));
                         var page = storage.Results.Concat(Rank(candidates, request.Type, rawSearchText, isChineseSearch))
                             .Skip(pageStart).Take(pageSize).ToArray();
-                        // A full page is published by completion, after its results and cursors are committed.
-                        if (page.Length <= previewCount || page.Length == pageSize || task.IsCanceled()) return;
+                        // Preview can fill the page before the second site returns. Only completion commits cursors.
+                        if (page.Length <= previewCount || task.IsCanceled()) return;
                         previewCount = page.Length;
                         showAvailable(page);
                     }

@@ -127,6 +127,7 @@
     <Compile Include="../../PCLLF.WPF.Core/Glass/TrackDragSlider.cs">
       <Link>Glass/TrackDragSlider.cs</Link>
     </Compile>
+    <Compile Include="../../PCLLF.WPF.Core/Glass/WallpaperReaderWorker.cs" Link="Glass/WallpaperReaderWorker.cs" />
     <Compile Include="../../PCLLF.WPF.Core/Glass/VideoWallpaperPlayback.cs">
       <Link>Glass/VideoWallpaperPlayback.cs</Link>
     </Compile>
@@ -136,6 +137,7 @@
     <Compile Include="../../PCLLF.WPF.Core/Glass/VideoWallpaperSampler.cs">
       <Link>Glass/VideoWallpaperSampler.cs</Link>
     </Compile>
+    <Compile Include="../../PCLLF.WPF.Core/Glass/GlassBackdropSampling.cs" Link="Glass/GlassBackdropSampling.cs" />
     <Compile Include="../../PCLLF.WPF.Core/Glass/WallpaperBlurCache.cs">
       <Link>Glass/WallpaperBlurCache.cs</Link>
     </Compile>

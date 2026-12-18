@@ -22,7 +22,8 @@ internal static class GlassVideoWallpaper
     private static MediaPlayer? _player;
     private static VideoWallpaperPlayback? _synchronized;
     private static LiveVideoFrost? _mediaFrost;
-    private static bool _requestedSynchronized;
+    private static bool _requestedSynchronized, _still;
+    private static Size _viewportPixels;
     private static DispatcherTimer? _firstFrameWatch;
     private static string? _path;
     // Effective pause: held while the window cannot render (_held), or frozen by performance mode once a frame shows.
@@ -47,6 +48,7 @@ internal static class GlassVideoWallpaper
         _path = path;
         if (useSynchronizedFrames) {
             _requestedSynchronized = true;
+            _viewportPixels = viewportPixels;
             _synchronized = new VideoWallpaperPlayback(path, Application.Current.Dispatcher, _paused,
                 OnSynchronizedPlaybackFailed, viewportPixels);
             _synchronized.FirstFramePresented += OnFirstFramePresented;
@@ -67,6 +69,11 @@ internal static class GlassVideoWallpaper
         if (sender is not VideoWallpaperPlayback playback || !ReferenceEquals(playback, _synchronized) || Brush is null) return;
         playback.FirstFramePresented -= OnFirstFramePresented;
         StopFirstFrameWatch();
+        if (_still) {
+            _still = false;
+            Brush.ImageSource = playback.Source;
+            ModMain.FrmMain?.RefreshGlassShell();
+        }
         if (_player is { } temporary) {
             _player = null;
             _mediaFrost = null;
@@ -87,6 +94,7 @@ internal static class GlassVideoWallpaper
         Logger.Info(error, "视频壁纸改用兼容播放器");
         if (_player is not null) return;
         try {
+            _still = false;
             Brush.ImageSource = StartMediaPlayer(path);
             ModMain.FrmMain?.RefreshGlassShell();
         } catch (Exception fallbackError) { Logger.Warn(fallbackError, "播放视频背景失败"); }
@@ -121,8 +129,11 @@ internal static class GlassVideoWallpaper
         var drawing = new VideoDrawing { Player = player, Rect = new Rect(0, 0, 1920, 1080) };
         player.MediaOpened += (_, _) =>
         {
-            if (player.NaturalVideoWidth > 0 && player.NaturalVideoHeight > 0)
-                drawing.Rect = new Rect(0, 0, player.NaturalVideoWidth, player.NaturalVideoHeight);
+            if (player.NaturalVideoWidth > 0 && player.NaturalVideoHeight > 0) {
+                int w = player.NaturalVideoWidth, h = player.NaturalVideoHeight;
+                double scale = Math.Min(1d, Math.Min(1920d / Math.Max(w, h), 1080d / Math.Min(w, h)));
+                drawing.Rect = new Rect(0, 0, w * scale, h * scale);
+            }
             if (_frozen) WatchFreeze();
         };
         player.MediaEnded += (_, _) => { if (ReferenceEquals(player, _player)) { player.Position = TimeSpan.Zero; if (!_paused) player.Play(); } };
@@ -138,6 +149,7 @@ internal static class GlassVideoWallpaper
     /// <summary>Stops and releases the background video.</summary>
     internal static void Stop()
     {
+        bool hadVideo = Brush != null || _synchronized != null || _player != null;
         StopFirstFrameWatch();
         StopFreezeWatch();
         // The next video has no frame yet: unless the window is held, it plays until it shows one (even when frozen).
@@ -148,9 +160,12 @@ internal static class GlassVideoWallpaper
         _player?.Close();
         _player = null;
         _mediaFrost = null;
-        _requestedSynchronized = false;
+        _requestedSynchronized = _still = false;
         _path = null;
         Brush = null;
+        // Stop is also called by every static-wallpaper refresh. Reclaim once,
+        // only when an actual video was removed and its visual has been replaced.
+        if (hadVideo) PCLCS.PageMemoryScope.ScheduleTrim();
     }
 
     /// <summary>Holds the displayed video frame or resumes playback.</summary>
@@ -169,6 +184,11 @@ internal static class GlassVideoWallpaper
         if (_frozen == frozen) return;
         _frozen = frozen;
         if (frozen) WatchFreeze(); else StopFreezeWatch();
+        if (!frozen && _still && _path is { } path) {
+            _requestedSynchronized = false;
+            _paused = _held;
+            Create(path, useSynchronizedFrames: true, viewportPixels: _viewportPixels);
+        }
         ApplyPause();
     }
 
@@ -199,7 +219,18 @@ internal static class GlassVideoWallpaper
 
     private static void ApplyPause()
     {
-        bool paused = _held || _frozen && HasFrame;
+        // Keep only the displayed bitmap in performance mode. Pausing alone holds the
+        // Media Foundation reader, its native decoder and all queued video frames.
+        if (_frozen && _synchronized is { Source: DrawingImage { Drawing: ImageDrawing { ImageSource: { } frame } } } playback &&
+            _player is null && Brush != null) {
+            _synchronized = null;
+            _still = true;
+            Brush.ImageSource = frame;
+            playback.FirstFramePresented -= OnFirstFramePresented;
+            playback.Dispose();
+            ModMain.FrmMain?.RefreshGlassShell();
+        }
+        bool paused = _held || _frozen && (_still || HasFrame);
         if (_paused == paused) return;
         _paused = paused;
         _synchronized?.SetPaused(paused);

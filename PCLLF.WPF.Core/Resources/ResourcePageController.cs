@@ -62,7 +62,11 @@ public sealed partial class ResourcePageController<TInstance, TEntry, TOnline>
     private void ValidateEntry(string root, TEntry entry) =>
         InstanceResourceEntryValidator.ValidateEntry(root, entry, (parent, file) => EnsureWithin(parent, file));
 
+    private bool detached;
+    private readonly PageMemoryScope memory = new();
     public void PageLoaded() {
+        memory.Enter();
+        detached = false;
         Host.BindExternalEvents(true, RefreshChangedResources, MainKeyDown);
         ClearSelection(); View.ScrollHome(); Refresh();
     }
@@ -73,11 +77,26 @@ public sealed partial class ResourcePageController<TInstance, TEntry, TOnline>
         Rendering = false; SelectResource(null);
     }
     public void PageUnloaded() {
+        memory.Leave();
+        detached = true;
         CancelWorldRefresh();
         Host.BindExternalEvents(false, RefreshChangedResources, MainKeyDown);
         Host.CancelLoader();
         foreach (var tile in ScreenshotRows.Values) tile.ReleaseThumbnail();
         Operation?.Cancel(); CancelOnline(); View.StopSelectionBar();
+        // Retain the folder and filter, never the previous snapshot or its visual tree.
+        hasWorldSnapshot = false;
+        Selected = null;
+        SelectedPaths.Clear();
+        Entries = new();
+        Online.Clear();
+        WorldBackupPoints = new();
+        ResetWorldGroups();
+        ScreenshotRows.Clear();
+        VisibleScreenshots = new();
+        View.PanScreenshots.Children.Clear();
+        View.PanList.Children.Clear();
+        Host.ClearScanCache?.Invoke();
         BottomBarShownCount = 0; View.CardSelect.Visibility = Visibility.Collapsed;
         View.CardSelect.Opacity = 0; View.TransSelect.Y = -10;
     }
@@ -108,7 +127,7 @@ public sealed partial class ResourcePageController<TInstance, TEntry, TOnline>
         return result;
     }
     public void Apply(Result? result) {
-        if (result is null || !ReferenceEquals(Owner, result.Request.Instance) || !ReferenceEquals(Host.CurrentInstance(), Owner) ||
+        if (detached || result is null || !ReferenceEquals(Owner, result.Request.Instance) || !ReferenceEquals(Host.CurrentInstance(), Owner) ||
             !SamePath(CurrentFolder, result.Request.Folder)) return;
         if (Kind == 0 && !SamePath(Host.GameFolder(Owner!), result.Request.GameFolder)) return;
         WorldBackupPoints = result.Backups ?? new List<JObject>();

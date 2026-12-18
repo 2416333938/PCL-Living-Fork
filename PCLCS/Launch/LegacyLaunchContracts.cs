@@ -147,6 +147,7 @@ public sealed class LegacyLaunchTask<TInput, TOutput> : LegacyLaunchTaskPort {
                             CancellationToken c = default, ProgressProvider? p = null) => Wait(input, progressSource, isForceRestart, c, p);
 }
 public sealed class LegacyLaunchOperation : LegacyLaunchTaskPort {
+    public Action<int>? WaitForProgressTick;
     public Action Start = null!;
 }
 public abstract class LegacyLaunchStep {

@@ -19,6 +19,8 @@ internal sealed class GpuScene
     MapHorizon? horizon;
     int[] directory = [], biomes = [];
     readonly List<int> cells = [];
+    // Draw is serialized by the renderer. Each cached column owns only its exact-sized copy.
+    readonly List<int> columnScratch = [];
     int uploadedMaterialCount = -1, gridX, gridZ, tintWidth, lightOffset;
     sealed record PackedColumn(int[] Bricks, int[] Cells, int Bottom, int[]? Lights);
     static readonly int[] Zero = [0];
@@ -80,7 +82,8 @@ internal sealed class GpuScene
         int first = data.MinY >> 4, count = (data.MaxY >> 4) - first + 1;
         int[] bricks = new int[count * 8];
         int[]? lights = slot.HasLight ? new int[count] : null;
-        var packed = new List<int>();
+        var packed = columnScratch;
+        packed.Clear();
         Span<ushort> values = stackalloc ushort[512];
         foreach (var section in data.Sections.Values)
         {
@@ -121,6 +124,18 @@ internal sealed class GpuScene
         int width = b.MaxX - b.MinX + 1, length = b.MaxZ - b.MinZ + 1;
         tintWidth = width >> 2;
         int size = 3 * tintWidth * (length >> 2);
+        const int maxWords = 32 * 1024 * 1024;
+        // Pack first, then reserve one contiguous upload buffer. Avoid retaining a chain
+        // of doubled large arrays as the first view streams in.
+        int words = 0;
+        foreach (var slot in volume.Slots)
+        {
+            if (slot == null) continue;
+            ct.ThrowIfCancellationRequested();
+            words += columns.GetValue(slot, CompileColumn).Cells.Length;
+            if (words > maxWords) throw new NotSupportedException("场景超过显存上限。");
+        }
+        if (cells.Capacity < words) cells.Capacity = Math.Min(maxWords, words + words / 8);
         if (biomes.Length != size) biomes = new int[size];
         foreach (var slot in volume.Slots)
         {
@@ -130,7 +145,6 @@ internal sealed class GpuScene
             int oz = (slot.Key.ChunkZ << 4) - volume.OriginZ - b.MinZ;
             var col = columns.GetValue(slot, CompileColumn);
             int first = cells.Count;
-            if (first + col.Cells.Length > 32 * 1024 * 1024) throw new NotSupportedException("场景超过显存上限。");
             cells.AddRange(col.Cells);
             if (col.Lights != null)
             {

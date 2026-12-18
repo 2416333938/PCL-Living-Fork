@@ -43,6 +43,8 @@ internal static class LaunchOptionsResetChecks
         const string range = "[17, 22)";
         Settings.Set("LaunchArgumentTitle", "Global fixture title");
         Settings.Set("LaunchShowLog", true);
+        string[] performance = ["LaunchFastPrepare", "LaunchGameSleep", "LaunchTiming"];
+        foreach (string setting in performance) Settings.Set(setting, true);
         Settings.Set("LaunchArgumentIndieV2", 0);
         Settings.Set("VersionArgumentTitle", "Instance fixture title", instance);
         Settings.Set("VersionArgumentIndieV2", true, instance);
@@ -67,7 +69,9 @@ internal static class LaunchOptionsResetChecks
             CheckJavaBinding("instance");
             Native.Check(Settings.Get<bool>("LaunchShowLog"), "The instance reset changed the global log switch.");
 
+            Native.Check(performance.All(key => Settings.Get<bool>(key)), "Instance reset changed global launch performance settings.");
             ResetGlobalLaunchOptions(main);
+            Native.Check(performance.All(key => !Settings.Get<bool>(key)), "Global reset missed launch performance switches.");
             Native.Check(!Settings.Get<bool>("LaunchShowLog"), "The global launch page did not reset its log switch.");
             Native.Check(Settings.Get<string>("LaunchArgumentTitle") == "" && !Settings.HasSaved("LaunchArgumentTitle"),
                 "Resetting the global page kept its launch options.");

@@ -51,6 +51,11 @@ internal sealed class GlassModalEffects : IDisposable {
     private static readonly Color NeutralScrim = Color.FromRgb(0, 0, 0), WarningScrim = Color.FromRgb(120, 8, 10);
     private readonly SolidColorBrush _scrimBrush = new(NeutralScrim);
     private DispatcherOperation? _snapshotRefresh;
+    private (Size Size, double X, double Y)? _capturedLayout;
+    private (Size Size, double X, double Y) CaptureLayout() {
+        var dpi = VisualTreeHelper.GetDpi(_blurTarget);
+        return (_blurTarget.RenderSize, dpi.DpiScaleX, dpi.DpiScaleY);
+    }
     internal double Progress => _motion.Value;
     /// <summary>Called with the veil's progress (0–1) on every step, for surfaces outside the body that go under it too.</summary>
     internal Action<double, double>? Companion { get; set; }
@@ -160,6 +165,7 @@ internal sealed class GlassModalEffects : IDisposable {
         } else {
             // Show the dialog and block background input before rasterizing its frost source.
             ReleaseOwnedSnapshot();
+            _capturedLayout = null;
             UseLiveBodyBackdrop();
             GlassMaterial.SetWallpaperStretch(_dialog, Stretch.Fill);
             GlassMaterial.SetWallpaperSource(_dialog, null);
@@ -172,6 +178,7 @@ internal sealed class GlassModalEffects : IDisposable {
 
     private void UpdateStaticBackdrop() {
         ImageSource? snapshot = Snapshot();
+        _capturedLayout = snapshot is null ? null : CaptureLayout();
         ReleaseOwnedSnapshot();
         FrameworkElement host = _blurTarget;
         GlassMaterial.SetWallpaperStretch(_dialog, Stretch.Fill);
@@ -246,6 +253,7 @@ internal sealed class GlassModalEffects : IDisposable {
 
     private void ClearBackdrop() {
         _backdropActive = false;
+        _capturedLayout = null;
         ReleaseOwnedSnapshot();
         RestoreBodyEffect();
         ReleaseCrashSnapshot();
@@ -304,7 +312,7 @@ internal sealed class GlassModalEffects : IDisposable {
         var priority = IsCrashReport(_message) ? DispatcherPriority.Render : DispatcherPriority.Background;
         _snapshotRefresh = _owner.Dispatcher.BeginInvoke(priority, new Action(() => {
             _snapshotRefresh = null;
-            if (_disposed || _resizing || _message is null || _videoWallpaper is not null) return;
+            if (_disposed || _resizing || _message is null || _videoWallpaper is not null || _capturedLayout == CaptureLayout()) return;
             UpdateStaticBackdrop();
         }));
     }
@@ -323,19 +331,9 @@ internal sealed class GlassModalEffects : IDisposable {
             if (bodyHidden) _blurTarget.SetCurrentValue(UIElement.OpacityProperty, _bodyOpacity);
             _blurTarget.Effect = _originalEffect;
             _blurTarget.CacheMode = _originalCacheMode;
-            DpiScale dpi = VisualTreeHelper.GetDpi(_blurTarget);
-            var image = new RenderTargetBitmap((int)Math.Ceiling(_blurTarget.ActualWidth * dpi.DpiScaleX), (int)Math.Ceiling(_blurTarget.ActualHeight * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
-            var visual = new DrawingVisual();
-            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.LowQuality);
-            var bounds = new Rect(_blurTarget.RenderSize);
-            // An absolute VisualBrush viewbox uses the visual's parent coordinates. The output bitmap starts at
-            // (0, 0) even when layout centres the source or a descendant paints outside the body's bounds.
-            Rect viewbox = VisualTreeHelper.GetParent(_blurTarget) is Visual parent
-                ? _blurTarget.TransformToVisual(parent).TransformBounds(bounds) : bounds;
-            using (DrawingContext context = visual.RenderOpen())
-                context.DrawRectangle(new VisualBrush(_blurTarget) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = viewbox }, null, bounds);
-            image.Render(visual); image.Freeze(); return image;
-        } catch (InvalidOperationException) { return null; }
+            return GlassBackdropSampling.Capture(_blurTarget);
+        } catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException or
+            System.Runtime.InteropServices.COMException or OutOfMemoryException) { return null; }
         finally {
             if (bodyHidden) _blurTarget.SetCurrentValue(UIElement.OpacityProperty, 0d);
             _blurTarget.CacheMode = cacheMode;

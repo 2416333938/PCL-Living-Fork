@@ -82,6 +82,10 @@ internal static partial class ModFavoriteChecks {
 
     internal static void Run(FixtureEnvironment environment) {
         using Scope scope = new(environment);
+        if (Environment.GetEnvironmentVariable("PCLLF_PAGE_MEMORY") == "1") {
+            MeasureModRows(scope);
+            return;
+        }
         LocalRows(scope);
         ResourceRows(scope);
         environment.AssertNoForbiddenIo();
@@ -422,6 +426,83 @@ internal static partial class ModFavoriteChecks {
         Press("_clearFavoriteSelection");
         Native.Check(selected.Count == 0 && !Action("_downloadFavorites").IsEnabled && !Action("_removeFavorites").IsEnabled,
             "Clearing the selection left a batch action enabled.");
+    }
+
+    private static void MeasureModRows(Scope scope) {
+        LauncherEntryPoint.ConfigureClassic();
+        var mods = Enumerable.Range(0, 40).Select(i => scope.Mod("mod-" + i + ".jar")).ToList();
+        var oldMods = mods.Select(m => new classic::PCL.LocalResourceFile(m.File.FullName) { Display = m.Display }).ToList();
+        var modern = new PageInstanceMod();
+        var classicPage = new classic::PCL.PageInstanceMod();
+        void Bind<T, TInstance>(object page, List<T> entries) where TInstance : class {
+            var controller = Native.Get(page, "Native")!;
+            var host = Native.Get(controller, "host")!;
+            Native.Set(host, "Output", new Func<List<T>>(() => entries));
+            Native.Set(host, "Instance", new Func<TInstance?>(() => null));
+        }
+        Bind<LocalResourceFile, ModMinecraft.McInstance>(modern, mods);
+        Bind<classic::PCL.LocalResourceFile, classic::PCL.ModMinecraft.McInstance>(classicPage, oldMods);
+        foreach (bool legacy in new[] { true, false }) {
+            var refs = new List<WeakReference>();
+            var page = legacy ? (FrameworkElement)classicPage : modern;
+            for (int round = 1; round <= 10; round++) {
+                Cycle(page, legacy, refs);
+                if (round is 1 or 5 or 10) ReportRetention(legacy ? "classic mods" : "modern mods", round, refs);
+            }
+            Native.Check(!refs.Any(reference => reference.IsAlive), "Detached Mod rows retained by a cached page or file");
+            GC.KeepAlive(page);
+        }
+        GC.KeepAlive(mods);
+        GC.KeepAlive(oldMods);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Cycle(FrameworkElement page, bool legacy, List<WeakReference> refs) {
+            var controller = Native.Get(page, "Native")!;
+            Native.Call(controller.GetType(), "LoadUI", controller);
+            FrameworkElement[] rows = legacy ? ((classic::PCL.PageInstanceMod)page).ModItems.Values.Cast<FrameworkElement>().ToArray()
+                : ((PageInstanceMod)page).ModItems.Values.Cast<FrameworkElement>().ToArray();
+            Native.Check(rows.Length > 0, "No mod rows realized");
+            foreach (var row in rows) {
+                row.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                refs.Add(new WeakReference(row));
+                row.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+            }
+            page.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        }
+    }
+
+    internal static bool HeavyPreview => Environment.GetEnvironmentVariable("PCLLF_HEAVY_PREVIEW") == "1";
+    internal static void SamplePreview(string phase) {
+        if (!HeavyPreview) return;
+        using var proc = Process.GetCurrentProcess();
+        var gc = GC.GetGCMemoryInfo();
+        Console.WriteLine($"SAMPLE {phase} private={proc.PrivateMemorySize64/1048576d:F1} WS={proc.WorkingSet64/1048576d:F1} heap={GC.GetTotalMemory(false)/1048576d:F1} commit={gc.TotalCommittedBytes/1048576d:F1} gen2={GC.CollectionCount(2)} peakWS={proc.PeakWorkingSet64/1048576d:F1} MiB");
+    }
+
+    internal static void ReportRetention(string scenario, int round, List<WeakReference> refs) {
+        if (HeavyPreview) {
+            var pause = GC.GetTotalPauseDuration();
+            SamplePreview($"{scenario} {round} close");
+            VisualAssetChecks.Observe(6000);
+            SamplePreview($"{scenario} {round} idle");
+            Console.WriteLine($"IDLE GC pause {(GC.GetTotalPauseDuration() - pause).TotalMilliseconds:F1} ms");
+            if (round < 3) return;
+            // Give the render thread and drivers time to retire buffers before diagnostic GC.
+            VisualAssetChecks.Observe(9000);
+            SamplePreview($"{scenario} {round} idle15");
+            Console.WriteLine($"NATURAL {scenario} retained={refs.Count(r => r.IsAlive)}/{refs.Count}");
+        }
+        VisualAssetChecks.Observe(180);
+        Drain();
+        using var proc = Process.GetCurrentProcess();
+        if (!HeavyPreview && Environment.GetEnvironmentVariable("PCLLF_NATURAL_MEMORY") == "1") {
+            Console.WriteLine($"NATURAL {scenario} round={round} heap={GC.GetTotalMemory(false)/1048576d:F1} private={proc.PrivateMemorySize64/1048576d:F1} WS={proc.WorkingSet64/1048576d:F1} MiB");
+            if (round < 10) return;
+        }
+        GC.Collect(); GC.WaitForPendingFinalizers(); Drain(); GC.Collect();
+        proc.Refresh();
+        Console.WriteLine($"MEM {scenario} round={round} retained={refs.Count(r => r.IsAlive)}/{refs.Count} " +
+            $"heap={GC.GetTotalMemory(false)/1048576d:F1} private={proc.PrivateMemorySize64/1048576d:F1} WS={proc.WorkingSet64/1048576d:F1} MiB");
     }
 
     private static void LocalRows(Scope s) {

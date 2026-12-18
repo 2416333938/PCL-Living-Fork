@@ -344,6 +344,10 @@ internal partial class GlassWorldExplorerPage : Grid, IDisposable
         stage.Dispose();
         drawerMotion?.Dispose();
         map?.Dispose(); map = null;
+        forecast = null;
+        composite = null;
+        metadata = null;
+        found.Clear();
         scene.Children.Clear();
     }
 }

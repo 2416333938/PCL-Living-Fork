@@ -34,6 +34,11 @@ internal static class GlassWindowIntegrationChecks {
     internal static void Run(FixtureEnvironment environment, bool onboardingOnly = false, bool sidebarRefreshOnly = false) {
         VisualAssetChecks.VerifyChild(environment);
         using var scope = new VisualAssetChecks.Scope(environment, "glass-window");
+        if (Environment.GetEnvironmentVariable("PCLLF_VIDEO_OPENING") is { Length: > 0 } opening) {
+            CheckFirstFrameRecovery(opening);
+            environment.AssertNoForbiddenIo();
+            return;
+        }
         var small = ((Size MinSize, double RailAllowance))Native.Static("PCL.GlassShellIntegration", "FitWorkArea",
             new Size(980, 560), new Size(911, 486))!;
         var wide = ((Size MinSize, double RailAllowance))Native.Static("PCL.GlassShellIntegration", "FitWorkArea",
@@ -285,6 +290,13 @@ internal static class GlassWindowIntegrationChecks {
                     CheckSidebarPaletteSettings(window, view, value => previewPage = value,
                         darkInk => { previewDarkText = darkInk; Refresh(window); });
                 } finally { previewDarkText = originalInk; Refresh(window); }
+                // Toggling performance mode switches the decode bounds. Compare refresh
+                // identity only after the original resolution has been restored.
+                var restored = Part<Image>(view, "WallpaperImage");
+                VisualAssetChecks.Pump(() => Native.Get(integration, "_wallpaperImage") is ITuple cache &&
+                    Equals(cache[0], wallpaper) && cache[1] is Task<BitmapSource> { IsCompletedSuccessfully: true } decode &&
+                    ReferenceEquals(decode.Result, restored.Source), "restore selected image after performance mode");
+                source = restored.Source;
             }
             if (!interactive && Environment.GetEnvironmentVariable("PCLLF_VIDEO_WALLPAPER_SAMPLE") is { Length: > 0 } video)
             {
@@ -326,6 +338,22 @@ internal static class GlassWindowIntegrationChecks {
             VisualAssetChecks.Pump(() => IsIconic(mainHandle) && window.WindowState == WindowState.Minimized,
                 "actual FormMain native minimize completion", 5000);
             Native.Check(!refreshTimer.IsEnabled, "The minimized workspace kept polling its UI state.");
+            bool wasRunning = ModWatcher.HasRunningMinecraft;
+            bool wasSleepEnabled = Settings.Get<bool>("LaunchGameSleep");
+            try {
+                Native.Cache("LaunchGameSleep", true);
+                ModWatcher.HasRunningMinecraft = true;
+                Native.Call(typeof(FormMain), "UpdateGameSleep", window);
+                Native.Check(window.GameSleeping && !refreshTimer.IsEnabled,
+                    $"Game sleep: sleep={window.GameSleeping}, timer={refreshTimer.IsEnabled}, active={window.IsActive}, current={ReferenceEquals(window, ModMain.FrmMain)}, enabled={Settings.Get<bool>("LaunchGameSleep")}.");
+                Native.Cache("LaunchGameSleep", false);
+                Native.Call(typeof(FormMain), "UpdateGameSleep", window);
+                Native.Check(!window.GameSleeping, "Disabling game sleep did not restore the launcher.");
+            } finally {
+                ModWatcher.HasRunningMinecraft = wasRunning;
+                Native.Cache("LaunchGameSleep", wasSleepEnabled);
+                Native.Call(typeof(FormMain), "UpdateGameSleep", window);
+            }
             window.WindowState = WindowState.Normal; window.UpdateLayout();
             long? restoredSince = null;
             try {
@@ -1535,6 +1563,124 @@ internal static class GlassWindowIntegrationChecks {
         Console.WriteLine("PASS sidebar palette: image swatches, visual and exact color inputs, draft preview, persisted strength, automatic mode, and restrained panel tint.");
     }
 
+    // Keep the slow-fallback fixture separate. Use one decoder across at least one
+    // loop of the short test clip and report lifetime peaks separately from playback.
+    private static void CheckFirstFrameRecovery(string path)
+    {
+        AppContext.SetSwitch("PCLLF.Rendering.MeasureVideo", true);
+        using var release = new ManualResetEventSlim();
+        int attempts = 0, frames = 0, failures = 0;
+        VideoWallpaperPlayback Start(Action<bool> beforeRead) {
+            Action<VideoWallpaperPlayback, Exception> fail = (_, error) => {
+                failures++;
+                Console.WriteLine($"OPEN failure {error.GetType().Name}");
+            };
+            var video = (VideoWallpaperPlayback)Activator.CreateInstance(typeof(VideoWallpaperPlayback), Native.Flags, null,
+                [path, System.Windows.Threading.Dispatcher.CurrentDispatcher, false, fail, new Size(1728, 1024), beforeRead], null)!;
+            video.FirstFramePresented += (_, _) => frames++;
+            return video;
+        }
+        string Report(VideoWallpaperPlayback video) => (string)Native.Property(typeof(VideoWallpaperPlayback), "TimingReport").GetValue(video)!;
+        for (int i = 0; i < 3; ++i) {
+            frames = 0;
+            using var normal = Start(_ => {});
+            VisualAssetChecks.Pump(() => frames > 0 || failures > 0, "paired first frame", 7000);
+            Native.Check(frames == 1 && failures == 0 && normal.Source.Width > 0 && normal.FrostedSource.Width > 0,
+                "Normal first-frame startup failed.");
+            Console.WriteLine($"OPEN normal {i} {Report(normal)}");
+            normal.Dispose();
+            VisualAssetChecks.Observe(180);
+        }
+        frames = 0;
+        using (var slow = Start(software => {
+            Interlocked.Increment(ref attempts);
+            if (!software) release.Wait(10000);
+        })) {
+            try {
+                VisualAssetChecks.Pump(() => frames != 0 || failures != 0, "automatic first read recovery", 7000);
+                Native.Check(frames == 1 && attempts == 2 && failures == 0 && Report(slow).Contains("software=True") &&
+                    slow.FrostedSource.Width > 0, "A stalled preferred reader did not recover as a single paired player.");
+            } finally { release.Set(); }
+            VisualAssetChecks.Observe(600);
+            Native.Check(frames == 1 && failures == 0, "A late preferred reader replaced the winning frame.");
+            Console.WriteLine($"OPEN recovered {Report(slow)}");
+        }
+        frames = attempts = 0;
+        release.Reset();
+        using (var canceled = Start(_ => { Interlocked.Increment(ref attempts); release.Wait(6000); })) {
+            try {
+                VisualAssetChecks.Pump(() => Volatile.Read(ref attempts) > 0, "first read in flight", 3000);
+                canceled.Dispose();
+                VisualAssetChecks.Observe(1700);
+            } finally { release.Set(); }
+            VisualAssetChecks.Observe(150);
+            Native.Check(attempts == 1 && frames == 0 && failures == 0, "Stopping during startup retried or published a stale frame.");
+        }
+        attempts = 0;
+        release.Reset();
+        using var stalled = Start(_ => { Interlocked.Increment(ref attempts); release.Wait(9000); });
+        try {
+            VisualAssetChecks.Pump(() => failures != 0, "both first read attempts failed", 7000);
+            Native.Check(failures == 1 && attempts == 2 && frames == 0, "Expected one fallback after two bounded attempts.");
+        } finally { release.Set(); }
+        VisualAssetChecks.Observe(200);
+        Native.Check(failures == 1 && frames == 0, "A late read published after terminal failure.");
+        Console.WriteLine("PASS first frame, software recovery, cancellation and terminal timeout.");
+    }
+
+    private static void MeasureVideo(FormMain window, Image image, VideoWallpaperPlayback decoder)
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        int frames = 0, blurred = 0;
+        EventHandler picture = (_, _) => frames++;
+        EventHandler frost = (_, _) => blurred++;
+        void Sample(string stage)
+        {
+            process.Refresh();
+            Console.WriteLine($"PLAY {stage} WS={process.WorkingSet64/1048576d:F1} private={process.PrivateMemorySize64/1048576d:F1} " +
+                $"heap={GC.GetTotalMemory(false)/1048576d:F1} peak={process.PeakWorkingSet64/1048576d:F1} CPU={process.TotalProcessorTime.TotalSeconds:F2} frames={frames}/{blurred}");
+        }
+        Sample("enter");
+        try {
+            VisualAssetChecks.Pump(() => ReferenceEquals(image.Source, decoder.Source) && image.Source.Width > 0,
+                "ordinary video startup", 10000);
+        } catch {
+            Console.WriteLine($"Video startup state: disposed={Native.Get(decoder, "_disposed")} paused={Native.Get(decoder, "_paused")} " +
+                $"source={image.Source?.GetType().Name} size={decoder.Source.Width} " +
+                Native.Property(typeof(VideoWallpaperPlayback), "TimingReport").GetValue(decoder));
+            throw;
+        }
+        var frame = (BitmapSource)((ImageDrawing)((DrawingImage)decoder.Source).Drawing).ImageSource;
+        Console.WriteLine($"Output {frame.PixelWidth}x{frame.PixelHeight}");
+        decoder.Source.Changed += picture;
+        decoder.FrostedSource.Changed += frost;
+        try {
+            for (int i = 1; i <= 5; i++) {
+                VisualAssetChecks.Observe(2000);
+                Sample($"{2*i}s");
+            }
+            Native.Check(frames > 30 && frames == blurred && ReferenceEquals(image.Source, decoder.Source),
+                "The selected video did not keep both textures playing together.");
+            decoder.SetPaused(true);
+            Console.WriteLine($"VIDEO stages {Native.Property(typeof(VideoWallpaperPlayback), "TimingReport").GetValue(decoder)}");
+            int held = frames;
+            VisualAssetChecks.Observe(6200);
+            Sample("hidden");
+            Native.Check(frames == held && decoder.Source.Width > 0, "Hidden wallpaper advanced or went blank.");
+            decoder.SetPaused(false);
+            VisualAssetChecks.Pump(() => frames >= held + 10, "resume a retired wallpaper decoder", 6500);
+            Native.Check(frames == blurred && ReferenceEquals(image.Source, decoder.Source), "Restored video lost its frost layer.");
+            Sample("restored");
+        } finally {
+            decoder.Source.Changed -= picture;
+            decoder.FrostedSource.Changed -= frost;
+        }
+        Native.Cache("UiGlassWallpaperPath", "");
+        Refresh(window);
+        VisualAssetChecks.Observe(1200);
+        Sample("stop");
+    }
+
     private static void CheckSelectedVideoWallpaper(FormMain window, GlassLauncherView view, string path)
     {
         string previous = Settings.Get<string>("UiGlassWallpaperPath");
@@ -1543,10 +1689,32 @@ internal static class GlassWindowIntegrationChecks {
             Math.Max(color.R, Math.Max(color.G, color.B)) - Math.Min(color.R, Math.Min(color.G, color.B)) >= 14);
         try
         {
+            AppContext.SetSwitch("PCLLF.Rendering.MeasureVideo", Environment.GetEnvironmentVariable("PCLLF_VIDEO_STEADY") == "1");
             Native.Cache("UiGlassWallpaperPath", path);
             Refresh(window);
             var service = Native.Type("PCL.GlassVideoWallpaper");
             var decoder = (VideoWallpaperPlayback)Native.Field(service, "_synchronized").GetValue(null)!;
+            if (Environment.GetEnvironmentVariable("PCLLF_VIDEO_SWITCH") == "1") {
+                for (int cycle = 1; cycle <= 3; cycle++) {
+                    Native.Cache("UiGlassWallpaperPath", path);
+                    Refresh(window);
+                    VisualAssetChecks.Pump(() => image.Source is DrawingImage { Drawing: ImageDrawing { ImageSource: BitmapSource } },
+                        "switch to playing video", 7000);
+                    VisualAssetChecks.Observe(800);
+                    SampleMode($"active-{cycle}");
+                    Native.Cache("UiGlassWallpaperPath", previous);
+                    Refresh(window);
+                    VisualAssetChecks.Pump(() => image.Source is BitmapSource && Native.Field(service, "_synchronized").GetValue(null) == null &&
+                        Native.Field(service, "_player").GetValue(null) == null, "stop both players on static replacement");
+                    VisualAssetChecks.Observe(4500);
+                    SampleMode($"static-{cycle}");
+                }
+                return;
+            }
+            if (Environment.GetEnvironmentVariable("PCLLF_VIDEO_STEADY") == "1") {
+                MeasureVideo(window, image, decoder);
+                return;
+            }
             // Delay only the first paired frame; the shell remains visible and its startup timeout still runs.
             decoder.SetPaused(true);
             VisualAssetChecks.Pump(() => image.Source is DrawingImage { Drawing: VideoDrawing { Player.HasVideo: true } },
@@ -1568,6 +1736,10 @@ internal static class GlassWindowIntegrationChecks {
                 "the paired decoder did not reclaim both layers after a slow start", 10000);
             VisualAssetChecks.Pump(() => HasColoredPalette() && !ReferenceEquals(view.WallpaperColors, compatiblePalette),
                 "extract a first-frame palette from paired video playback");
+            var output = (BitmapSource)((ImageDrawing)((DrawingImage)decoder.Source).Drawing).ImageSource;
+            Native.Check(Math.Max(output.PixelWidth, output.PixelHeight) <= 1920 &&
+                Math.Min(output.PixelWidth, output.PixelHeight) <= 1080, "Video exceeded the Full HD wallpaper limit.");
+            Console.WriteLine($"WALLPAPER actual synchronized output {output.PixelWidth}x{output.PixelHeight}");
             var videoPalette = view.WallpaperColors;
             bool sharp = false, frost = false;
             int paired = 0, mismatched = 0;
@@ -1590,6 +1762,29 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(paired >= 5 && mismatched == 0, $"Wallpaper and glass updated out of step: {paired} paired, {mismatched} unmatched.");
             Native.Check(ReferenceEquals(view.WallpaperColors, videoPalette), "Playing video continually rebuilt the sidebar palette.");
             Console.WriteLine($"PASS slow video startup handed back to paired playback: {paired} paired render ticks in 2s, {mismatched} unmatched.");
+            void SampleMode(string label) {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                Console.WriteLine($"VIDEO {label} WS={proc.WorkingSet64/1048576d:F1} private={proc.PrivateMemorySize64/1048576d:F1} heap={GC.GetTotalMemory(false)/1048576d:F1} MiB");
+            }
+            SampleMode("playing");
+            var priorMode = Settings.Get<bool>("UiPerformanceMode");
+            try {
+                Native.Cache("UiPerformanceMode", true);
+                Refresh(window);
+                VisualAssetChecks.Pump(() => image.Source is BitmapSource { PixelWidth: > 0 } &&
+                    Native.Field(service, "_synchronized").GetValue(null) == null, "still video frame and no decoder");
+                VisualAssetChecks.Observe(3800);
+                SampleMode("performance");
+                Native.Check(decoder.Source.Width == 0 || decoder.Source is DrawingImage { Drawing: ImageDrawing { ImageSource: null } },
+                    "The outgoing video decoder held its image.");
+            } finally {
+                Native.Cache("UiPerformanceMode", priorMode);
+                Refresh(window);
+            }
+            VisualAssetChecks.Pump(() => Native.Field(service, "_synchronized").GetValue(null) is VideoWallpaperPlayback resumed &&
+                ReferenceEquals(image.Source, resumed.Source) && image.Source.Width > 0, "resume video after performance mode", 10000);
+            decoder = (VideoWallpaperPlayback)Native.Field(service, "_synchronized").GetValue(null)!;
+            SampleMode("resumed");
             Native.Cache("UiGlassWallpaperPath", Path.Combine(ModBase.PathTemp, "unavailable-wallpaper-fixture.png"));
             Refresh(window);
             Native.Check(ReferenceEquals(image.Source, decoder.Source) &&

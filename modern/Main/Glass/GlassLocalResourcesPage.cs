@@ -375,6 +375,7 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
         if (!_opened) return;
         _opened = false;
         _controller.PageUnloaded();
+        _load.Output = null;
     }
 
     private void OnLoadedResources(ModLoader.LoaderBase _, ModBase.LoadState state, ModBase.LoadState former)

@@ -23,9 +23,9 @@ public static class InstanceResourceImages {
         BitmapSource frame = decoder.Frames[0];
         if (frame.Format != PixelFormats.Bgra32 && frame.Format != PixelFormats.Pbgra32)
             frame = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
-        int size = longestSide ? Math.Max(frame.PixelWidth, frame.PixelHeight) : frame.PixelWidth;
-        if (limit > 0 && size > limit) {
-            double scale = (double)limit / size;
+        double scale = longestSide ? PCLLF.Wpf.Glass.WallpaperImageDecoder.OutputScale(frame.PixelWidth, frame.PixelHeight, limit)
+            : (double)limit / frame.PixelWidth;
+        if (limit > 0 && scale < 1) {
             frame = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
         }
         // Materialise the result so the decoder and its stream are not kept alive.

@@ -17,6 +17,7 @@ internal static class LaunchProcessChecks
 {
     internal static void Run(FixtureEnvironment environment)
     {
+        CheckLaunchWakeup();
         RunExit(environment, 0);
         RunExit(environment, 23);
         RunCancel(environment);
@@ -24,6 +25,23 @@ internal static class LaunchProcessChecks
         RunQuietExit(environment);
         RunClosingNotice(environment);
         environment.AssertNoForbiddenIo();
+    }
+
+    private static void CheckLaunchWakeup()
+    {
+        var loader = new ModLoader.LoaderTask<int, int>("Launch wait fixture", _ => { });
+        loader.State = ModBase.LoadState.Loading;
+        var signal = new Thread(() => {
+            Thread.Sleep(25);
+            loader.State = ModBase.LoadState.Finished;
+        }) { IsBackground = true };
+        signal.Start();
+        var elapsed = Stopwatch.StartNew();
+        loader.WaitForProgressTick(2000);
+        elapsed.Stop();
+        Native.Check(signal.Join(2000) && elapsed.ElapsedMilliseconds < 1500 &&
+            loader.State == ModBase.LoadState.Finished, "Launch completion failed to wake the waiting worker.");
+        Console.WriteLine($"PASS launch worker woke after {elapsed.ElapsedMilliseconds} ms with 25 ms of simulated work.");
     }
 
     private static void RunForcedExit(FixtureEnvironment environment)
@@ -122,6 +140,8 @@ internal static class LaunchProcessChecks
                 ModLaunch.McLaunchWatcher.LatestLog.Contains(scope.OutputMarker) && ModLaunch.McLaunchWatcher.LatestLog.Contains(scope.ErrorMarker),
                 "real log-progress Running state and launch completion");
             string streamed = scope.LiveLog.ReadBatch();
+            Native.Check(streamed.Contains("[启动性能][普通] 启动进程") && streamed.Contains("等待游戏窗口出现") &&
+                streamed.Contains("累计"), "Launch timing did not reach the ordinary live log.");
             Native.Check(streamed.Contains(scope.OutputMarker) && streamed.Contains(scope.ErrorMarker),
                 "The launch log did not receive both watcher pipes.");
             Native.Check(scope.LiveLog.ExitedGameDirectory is null, "Running game exposed an exit-only log directory.");

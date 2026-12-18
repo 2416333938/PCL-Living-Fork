@@ -33,13 +33,13 @@ public sealed class SaveWorldSource : IWorldTileSource, IVoxelChunkSource
     public bool SupportsYSlice2D => true;
     public ChunkFidelity Fidelity => ChunkFidelity.FullBlocks;
     public long ColumnBytes => columns.Bytes;
-    public void TrimColumns() => columns.Clear();
+    public void TrimColumns() { lock (columns) columns.Clear(); }
     public WorldHeight Height(WorldDimension dim) => heights.GetOrAdd(dim, d => WorldHeight.For(d, legacy));
 
     public void Refresh()
     {
         Interlocked.Increment(ref generation);
-        columns.Clear();
+        TrimColumns();
         locations.Clear();
         heights.Clear();
     }
@@ -93,10 +93,14 @@ public sealed class SaveWorldSource : IWorldTileSource, IVoxelChunkSource
         if (stamp == 0) return null;
         if (columns.TryGet(key, out var hit) && hit.Stamp == stamp) return hit.Column;
         var col = reader.Read(key, ct);
-        if (col != null && !disposed && revision == Volatile.Read(ref generation))
+        if (col != null)
         {
-            Observe(col);
-            columns.Put(key, (stamp, col), col.Bytes);
+            lock (columns)
+            {
+                if (disposed || ct.IsCancellationRequested || revision != Volatile.Read(ref generation)) return null;
+                Observe(col);
+                columns.Put(key, (stamp, col), col.Bytes);
+            }
         }
         return col;
     }

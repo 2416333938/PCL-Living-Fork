@@ -125,6 +125,8 @@ internal static partial class MmcLaunchChecks {
                 ["LaunchArgumentWindowType"]=1, ["LaunchArgumentWindowWidth"]="854", ["LaunchArgumentWindowHeight"]="480",
                 ["LaunchPersonalOptionsSync"]=false, ["LaunchPersonalOptionsKeys"]=false, ["LaunchRecentWorlds"]=false,
                 ["UiMusicStop"]=false, ["UiMusicStart"]=false, ["LaunchArgumentVisible"]=1 }) Native.Cache(pair.Key, pair.Value);
+            Native.Cache("LaunchFastPrepare", true);
+            Native.Cache("LaunchTiming", true);
             InstallWatcherBoundaries(); GuardOrdinaryLaunch();
             byte[] jar = CompileProbe();
             var objects = new Dictionary<string, object>();
@@ -206,6 +208,8 @@ internal static partial class MmcLaunchChecks {
             var options = new ModLaunch.McLaunchOptions { Instance=instance, ExtraGameArgs=expected };
             ModLaunch.CurrentLaunchOptions = options;
             var steps = MmcLaunch.CreateSteps(instance, options, java => ModLaunch.McLaunchJavaSelected=java);
+            var service = Native.Field(typeof(ModLaunch), "Service").GetValue(null)!;
+            Native.Call(service.GetType(), "MeasureLaunchSteps", service, steps, true, Stopwatch.GetTimestamp());
             var operation = (LegacyLaunchOperation)Native.Static("PCL.ModLaunch", "CreateLaunchCombo", "Owned MMC replay " + name, steps)!;
             int previouslyStopped = Volatile.Read(ref stoppedNotifications);
             plan = (ModLoader.LoaderCombo<object>)operation.Source; ModLaunch.McLaunchLoaderReal = plan; ModLoader.LoaderTaskbar.Add(plan);

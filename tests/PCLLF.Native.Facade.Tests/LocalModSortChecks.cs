@@ -86,6 +86,18 @@ internal static class LocalModSortChecks
             Native.Check(Math.Abs(pager.SizeChoice.ActualWidth - 106) < 1,
                 $"The mod layout expanded the page size selector to {pager.SizeChoice.ActualWidth:0.#} DIP.");
             var first = (GlassLocalModRow)list.Items[0];
+            // A fast swipe can skip MouseEnter on intermediate rows. Reversing direction
+            // keeps the visited range selected, and starting checked clears it.
+            page.BeginSelectionRange(first);
+            Native.Call(page.GetType(), "ExtendSelectionRange", page, 21);
+            Native.Call(page.GetType(), "ExtendSelectionRange", page, 4);
+            Native.Call(page.GetType(), "EndSelectionRange", page);
+            Native.Check(page.SelectedMods.Count == 22 && list.Items.Cast<GlassLocalModRow>().Take(22).All(row => row.Checked),
+                "Dragging across multiple mod rows skipped or inverted the selection.");
+            page.BeginSelectionRange((GlassLocalModRow)list.Items[21]);
+            Native.Call(page.GetType(), "ExtendSelectionRange", page, 0);
+            Native.Call(page.GetType(), "EndSelectionRange", page);
+            Native.Check(page.SelectedMods.Count == 0, "Swiping from a checked row did not clear the range.");
             string firstKey = first.Entry.StorageKey;
             first.Checked = true;
             next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, next));

@@ -16,11 +16,13 @@ internal sealed class GlassVoxelStage : Grid, IDisposable
     internal readonly Grid Scene = new();
     internal readonly List<(Grid Host, Border Tint, GlassSceneFrost Frost)> Overlays = [];
     readonly double overlayRadius;
+    readonly PCLCS.PageMemoryScope memory = new();
     bool disposed;
     VoxelPreviewSurface? active;
     internal bool ForceCpu { get; } = LauncherEntryPoint.ForceCpuPreview;
     internal GlassVoxelStage(double radius = 14, double overlayRadius = 12)
     {
+        memory.Enter(preview: true);
         this.overlayRadius = overlayRadius;
         var clip = new RectangleGeometry { RadiusX = radius, RadiusY = radius };
         Clip = clip;
@@ -84,5 +86,9 @@ internal sealed class GlassVoxelStage : Grid, IDisposable
         Detach();
         active?.Dispose();
         active = null;
+        Overlays.Clear();
+        Scene.Children.Clear();
+        Children.Clear();
+        memory.Leave();
     }
 }

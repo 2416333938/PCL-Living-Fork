@@ -60,6 +60,14 @@ public sealed class MinecraftDownloadSources {
                 default: urls.Add(Tuple.Create(url, url.Contains("modrinth") ? 20 : 10)); urls.Add(Tuple.Create(url, 30)); urls.Add(Tuple.Create(mcim, 30)); break;
             }
         } else { urls.Add(Tuple.Create(url, url.Contains("modrinth") ? 20 : 10)); urls.Add(Tuple.Create(url, 30)); }
+        // Interactive searches should try the alternate endpoint promptly. Leave
+        // file, version, fingerprint and dependency lookups on their normal retry policy.
+        if ((method == null || method == HttpMethod.Get) &&
+            (url.StartsWith("https://api.modrinth.com/v2/search?", StringComparison.OrdinalIgnoreCase) ||
+             url.StartsWith("https://api.curseforge.com/v1/mods/search?", StringComparison.OrdinalIgnoreCase))) {
+            urls = Enumerable.DistinctBy(urls, source => source.Item1)
+                .Select((source, index) => Tuple.Create(source.Item1, index == 0 ? 4 : 6)).ToList();
+        }
         List<Exception> errors = new();
         foreach (Tuple<string, int> source in urls) {
             try { return Host.Request(new MinecraftDownloadRequest { Url = source.Item1, Method = method, Content = content, ContentType = contentType, Timeout = checked(source.Item2 * 1000), Encoding = Encoding.UTF8, RequireJson = true }).DeserializeJson(); }

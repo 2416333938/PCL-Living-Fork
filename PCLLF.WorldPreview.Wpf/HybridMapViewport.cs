@@ -246,7 +246,12 @@ public sealed partial class HybridMapViewport : VoxelPreviewSurface
         if (changed) { needsRedraw = true; CameraChanged?.Invoke(); }
         if (Is3D && chunks != null && visible.Length > 0)
         {
-            if (cameraMoved || needsRedraw && (Stopwatch.GetElapsedTime(lastFrame).TotalMilliseconds > 115 || !IsLoading))
+            // A partial D3D scene re-uploads every visible column. Batch arrivals once the
+            // first area is visible. Camera input and the completed window still draw immediately.
+            bool batch = Renderer is D3D11VoxelRenderer { Presenting: true } && LoadedColumns > 80;
+            bool ready = !IsLoading || (!batch || !IsRendering) &&
+                Stopwatch.GetElapsedTime(lastFrame).TotalMilliseconds > (batch ? 320 : 115);
+            if (cameraMoved || needsRedraw && ready)
             {
                 lastFrame = Stopwatch.GetTimestamp();
                 needsRedraw = false;
@@ -364,6 +369,10 @@ public sealed partial class HybridMapViewport : VoxelPreviewSurface
         tiles?.Dispose(); tiles = null;
         base.Dispose(); chunks?.Dispose();
         layer.Clear(); source.Dispose();
-        pins = []; bookmarks = []; visible = [];
+        pins = []; bookmarks = []; visible = []; structures = [];
+        targets.Clear();
+        Status = Coordinates = null;
+        CameraChanged = SelectionChanged = null;
+        SliceRequested = null;
     }
 }

@@ -150,7 +150,19 @@ namespace PCL
         }
         private static void BindUpdate(global::PCL.LocalResourceFile Entry, global::PCL.MyLocalModItem Item)
         {
-            Entry.OnUpdate += _ => global::PCL.ModBase.RunInUi(Item.Refresh);
+            bool listening = false;
+            void OnUpdate(LocalResourceFile _) => ModBase.RunInUi(() => { if (listening) Item.Refresh(); });
+            Item.Loaded += (_, _) => {
+                if (listening) return;
+                listening = true;
+                Entry.OnUpdate += OnUpdate;
+                Item.Refresh();
+            };
+            Item.Unloaded += (_, _) => {
+                if (!listening) return;
+                listening = false;
+                Entry.OnUpdate -= OnUpdate;
+            };
         }
         private static global::PCL.MyIconButton CreateButton(global::System.Double Scale, global::System.String Icon, global::System.String Description, global::PCL.MyLocalModItem Item, global::System.Action<global::System.Object> Work)
         {

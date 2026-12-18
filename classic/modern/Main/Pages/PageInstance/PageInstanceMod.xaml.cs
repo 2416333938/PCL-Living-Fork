@@ -21,6 +21,8 @@ namespace PCL
         private readonly NativePage Native;
         private string _displayedModFolder;
         private double _refreshOffset;
+        private FormMain _keyOwner;
+        private bool _rowsReleased;
         public PageInstanceMod()
         {
             __LfAttachOwnHandles();
@@ -28,6 +30,13 @@ namespace PCL
             this.SelectedMods = new List<string>();
             Native = new NativePage(CreateView(), LocalModPageRuntime.CreateHost(this)) { SortOrder = LocalResourceSortOrder.AddedNewest };
             this.InitializeComponent();
+            Unloaded += (_, _) => {
+                if (_keyOwner is { } window) window.KeyDown -= FrmMain_KeyDown;
+                _keyOwner = null;
+                _rowsReleased = true;
+                Native.ReleaseRows();
+                _pageMemory.Leave();
+            };
             BtnHintRefresh.Click += (_, _) => RefreshModFiles();
             BtnFilterDuplicate.Check += (sender, user) => ChangeFilter((MyRadioButton)sender,user);
             LocalResourceUi.InitializeSortButton(BtnSort, PanSortHeader, PanFilter, lastPlayed: false, () => SortMode, mode =>
@@ -93,6 +102,8 @@ namespace PCL
             LocalResourceUi.RefreshSelectionBar(this.CardSelect, this.TransSelect, Count, ref Previous, "Mod Sidebar", Animate);
         }
 
+        protected override bool DetachSharedLoader => true;
+
         internal void InitializeNativeLoader()
         {
             LocalResourceUi.ApplySelectionIcons(this.BtnSelectUpdate, this.BtnSelectDelete, this.BtnSelectCancel);
@@ -101,7 +112,9 @@ namespace PCL
 
         internal void BindMainKey()
         {
-            global::PCL.ModMain.FrmMain.KeyDown += this.FrmMain_KeyDown;
+            if (_keyOwner != null || ModMain.FrmMain is not { } window) return;
+            _keyOwner = window;
+            window.KeyDown += FrmMain_KeyDown;
         }
 
         internal void AdjustFilterMargins()
@@ -132,9 +145,16 @@ namespace PCL
             Item.MouseRightButtonUp += this.Info_Click;
         }
 
+        private readonly PCLCS.PageMemoryScope _pageMemory = new();
         public void PageOther_Loaded()
         {
+            _pageMemory.Enter();
+            BindMainKey();
+            bool rebuild = _rowsReleased;
+            _rowsReleased = false;
             Native.Loaded();
+            if (rebuild && ModItems.Count == 0 && LocalResourceLoaders.LocalResourceLoader.State == ModBase.LoadState.Finished)
+                LoadUIFromLoaderOutput();
             foreach (MyLocalModItem item in ModItems.Values) item.Controller.RefreshFavorite();
             Native.RefreshUI();
         }
@@ -180,6 +200,7 @@ namespace PCL
 
         private void LoadUIFromLoaderOutput()
         {
+            if (_rowsReleased) return;
             var loader = LocalResourceLoaders.LocalResourceLoader;
             if (PageInstanceLeft.Instance is not { } instance ||
                 !PathUtils.IsSame(loader.Input, System.IO.Path.Combine(instance.PathIndie, "mods"))) return;

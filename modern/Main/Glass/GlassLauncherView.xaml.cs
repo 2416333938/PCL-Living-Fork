@@ -3147,6 +3147,12 @@ public partial class GlassLauncherView : UserControl, IDisposable
         _sidebarSwap?.Abort();
         _pendingSidebarRows = _pendingSidebarCustom = _pendingSidebarProgress = null;
         WindowControlsBodyBrush.Visual = null;
+        if (_systemWallpaper is { } system) GlassMaterial.ReleaseWallpaperCache(this, system);
+        _systemWallpaper = null;
+        SetWallpaperMaterialSource(null);
+        WallpaperImage.Source = null;
+        WallpaperImage.CacheMode = null;
+        WallpaperImage.Effect = null;
         _expansionMotion.Dispose();
         _railMotion.Dispose();
         _railExpandMotion.Dispose();
