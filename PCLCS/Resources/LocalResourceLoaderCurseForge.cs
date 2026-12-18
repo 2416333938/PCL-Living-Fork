@@ -14,7 +14,8 @@ namespace PCLCS;
 public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion>
     where TLocal : LocalResourceFileData<TProject, TVersion>
     where TProject : ResourceProjectModelData where TVersion : ResourceVersionModelData {
-    private void LoadCurseForge(List<TLocal> mods, string vanillaVersion, ModLoaders targetLoaders, LocalResourceOnlineTask<TLocal> task, Thread currentTaskThread) {
+    private void LoadCurseForge(List<TLocal> mods, string vanillaVersion, ModLoaders targetLoaders, LocalResourceOnlineTask<TLocal> task, Thread currentTaskThread,
+            Dictionary<TLocal, (TVersion File, string Log)> candidates) {
         List<uint> hashes = new();
         foreach (TLocal entry in mods) {
             hashes.Add(entry.CurseForgeHash);
@@ -96,13 +97,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
             host.Trace(() => $"本地文件 {current.FileName} 在 CurseForge 上的最新版为 {update.FileName}");
             if (current.ReleaseDate >= update.ReleaseDate || (current.Hash ?? "") == (update.Hash ?? "")) continue;
             string changelog = $"https://www.curseforge.com/minecraft/mc-mods/{slugs[ResourceVersionRules.CurseForgeFileId(update.Id!)]}/files/{update.Id}";
-            if (entry.UpdateFile is not null && (update.Hash ?? "") == (entry.UpdateFile.Hash ?? "")) {
-                entry.ChangelogUrls.Add(changelog);
-                entry.UpdateFile.DownloadUrls!.AddRange(update.DownloadUrls!);
-            } else if (entry.UpdateFile is null || update.ReleaseDate > entry.UpdateFile.ReleaseDate) {
-                entry.ChangelogUrls = new List<string> { changelog };
-                entry.UpdateFile = update;
-            }
+            candidates[entry] = (update, changelog);
         }
         host.Info("从 CurseForge 获取 Mod 更新信息结束");
     }

@@ -28,7 +28,9 @@ public partial class ResourceProjectModelData {
     public readonly ResourcePlatforms Platform;
     public readonly ResourceTypes Types;
     public readonly string? Slug, Id;
-    public readonly List<BigInteger>? CurseForgeFileIds;
+    // 兼容原有调用方，超出 Int32 范围的文件 ID 仅在完整列表中提供。
+    public readonly List<int>? CurseForgeFileIds;
+    [JsonIgnore] public IReadOnlyList<BigInteger>? AllCurseForgeFileIds { get; }
     public readonly string? RawName, Description, Website;
     public readonly DateTime LastUpdate;
     public readonly int DownloadCount;
@@ -66,7 +68,7 @@ public partial class ResourceProjectModelData {
             Platform = (ResourcePlatforms)data["Platform"]!.ToObject<int>();
             Types = (ResourceTypes)data["Types"]!.ToObject<int>();
             Slug = (string?)data["Slug"]; Id = (string?)data["Id"];
-            if (data.ContainsKey("CurseForgeFileIds")) CurseForgeFileIds = ((JArray)data["CurseForgeFileIds"]!).Select(value => ResourceVersionRules.CurseForgeFileId(value.ToString())).ToList();
+            if (data.ContainsKey("CurseForgeFileIds")) AllCurseForgeFileIds = ((JArray)data["CurseForgeFileIds"]!).Select(value => ResourceVersionRules.CurseForgeFileId(value.ToString())).ToList();
             RawName = (string?)data["RawName"]; Description = (string?)data["Description"]; Website = (string?)data["Website"];
             LastUpdate = (DateTime)data["LastUpdate"]!; DownloadCount = (int)data["DownloadCount"]!;
             if (TryReadValidLoaders(data["ModLoaders"], out ModLoaders cachedLoaders)) ModLoaders = cachedLoaders;
@@ -133,7 +135,7 @@ public partial class ResourceProjectModelData {
                         } else hasUnattributedVersion = true;
                     }
                 }
-                CurseForgeFileIds = files.Select(file => file.Key).Distinct().ToList();
+                AllCurseForgeFileIds = files.Select(file => file.Key).Distinct().ToList();
                 KnownGameVersions = ReadKnownGameVersions(new JArray(files.SelectMany(file => file.Value)), KnownVersionLoaders.Keys);
                 // CurseForge project payloads only expose latestFiles/latestFilesIndexes, which are not exhaustive
                 // and can omit older compatible files; only a full /files fetch in ProjectFilesCache is authoritative.
@@ -184,12 +186,13 @@ public partial class ResourceProjectModelData {
             if (!Tags.Any()) Tags.Add("其他");
             Tags.Sort();
         }
+        CurseForgeFileIds = AllCurseForgeFileIds?.Where(id => id <= int.MaxValue).Select(id => (int)id).ToList();
         services.StoreCache(this);
     }
 
     public JObject ToJson() {
         JObject json = new() { ["Platform"] = (int)Platform, ["Types"] = (int)Types, ["Slug"] = Slug, ["Id"] = Id };
-        if (CurseForgeFileIds is not null) json["CurseForgeFileIds"] = new JArray(CurseForgeFileIds);
+        if (AllCurseForgeFileIds is not null) json["CurseForgeFileIds"] = new JArray(AllCurseForgeFileIds);
         json["RawName"] = RawName; json["Description"] = Description; json["Website"] = Website; json["LastUpdate"] = LastUpdate; json["DownloadCount"] = DownloadCount;
         if (ModLoaders != ModLoaders.None) json["ModLoaders"] = (int)ModLoaders;
         json["Tags"] = new JArray(Tags);

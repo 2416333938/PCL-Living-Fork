@@ -7,7 +7,7 @@ namespace PCLLF.Native.Facade.Tests;
 
 internal static class LocalResourceUpdateDiscoveryChecks {
     internal static void Run(string fixtureRoot) {
-        foreach (string scenario in new[] { "mr-narrower", "mr-broader", "mr-wrong-loader", "mr-wrong-game", "mr-secondary-file", "cross-platform-dates", "cf-broader", "cf-wrong-loader", "cf-null-url", "cf-empty-url", "cf-missing-url", "cf-unavailable", "cf-cached-null-url", "cf-cached-unavailable" }) {
+        foreach (string scenario in new[] { "mr-narrower", "mr-broader", "mr-wrong-loader", "mr-wrong-game", "mr-secondary-file", "cross-platform-dates", "cf-broader", "cf-wrong-loader", "cf-null-url", "cf-empty-url", "cf-missing-url", "cf-unavailable", "cf-cached-null-url", "cf-cached-unavailable", "cf-cached-offline", "both-newest", "both-reversed", "both-identical", "cf-clear-cache", "cf-canceled-write" }) {
             string folder=Path.Combine(fixtureRoot,"mod-update-discovery",scenario); Directory.CreateDirectory(Path.Combine(folder,"Cache"));
             string file=Path.Combine(folder,"installed.jar"); File.WriteAllText(file,"owned update fixture");
             string installedHash=new('a',40), newHash=new('b',40);
@@ -24,6 +24,8 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             // The native cache API uses hashed keys, so pin the two computed content hashes only.
             Native.Set(entry,"_ModrinthHash",installedHash); Native.Set(entry,"_CurseForgeHash",(uint?)17);
             bool cfOnly=scenario.StartsWith("cf-",StringComparison.Ordinal);
+            bool both = scenario.StartsWith("both-", StringComparison.Ordinal);
+            bool offline = scenario == "cf-cached-offline";
             var oldLoaders=scenario=="mr-narrower"?new JArray("fabric","quilt"):new JArray("fabric");
             var newLoaders=scenario=="mr-broader"?new JArray("fabric","quilt"):scenario=="mr-wrong-loader"?new JArray("forge"):new JArray("fabric");
             JObject oldMr=Mr("old",oldLoaders,installedHash,"2026-10-01T00:00:00Z","1.20.1");
@@ -34,11 +36,15 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             JObject oldCf=Cf("100001",new JArray("1.20.1",cfOnly?"Forge":"Fabric"),installedHash,scenario=="cross-platform-dates"?"2026-10-03T00:00:00Z":"2026-10-01T00:00:00Z");
             string nextId = scenario == "cf-broader" ? "12345678901234567001" : "10406712";
             JObject nextCf=Cf(nextId,scenario=="cf-wrong-loader"?new JArray("1.20.1","NeoForge"):new JArray("1.20.1","Forge","NeoForge"),newHash,"2026-10-04T00:00:00Z");
+            if (both) {
+                nextCf["gameVersions"] = new JArray("1.20.1", "Fabric");
+                if (scenario != "both-identical") nextMr["files"]![0]!["hashes"]!["sha1"] = new string('d', 40);
+            }
             var cache = new JObject { ["version"] = Versions.LocalModCacheVersion };
             bool cachedUpdate = scenario.StartsWith("cf-cached-", StringComparison.Ordinal);
             if (cachedUpdate) {
                 entry.UpdateFile = ReadVersion(nextCf, ResourceTypes.Mod);
-                entry.ChangelogUrls.Add("https://example.invalid/old-changelog");
+                entry.ChangelogUrls.Add("https://www.curseforge.com/minecraft/mc-mods/fixture/files/10406712");
             }
             if (scenario is "cf-null-url" or "cf-cached-null-url") nextCf["downloadUrl"] = null;
             if (scenario == "cf-empty-url") nextCf["downloadUrl"] = "";
@@ -57,6 +63,11 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                 MeloongCore.FileUtils.Write(cachePath, new JObject { ["version"] = Versions.LocalModCacheVersion,
                     ["other-folder"] = new JObject { ["OnlineDataLoaded"] = true } }.ToString());
             }
+            bool canceled = false;
+            string GetTempPath() {
+                if (scenario == "cf-canceled-write") canceled = true;
+                return folder + Path.DirectorySeparatorChar;
+            }
             var warnings=new List<Exception>(); var queued=new List<Action>(); var requests=new List<(string Url,string? Body)>();
             JToken Request(string url,HttpMethod? method,string? body,string? contentType) {
                 requests.Add((url,body));
@@ -65,30 +76,53 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                     ["id"]="fixture-project",["slug"]="fixture",["title"]="Fixture",["description"]="Fixture",["updated"]="2026-10-02T00:00:00Z",["downloads"]=1,
                     ["icon_url"]="",["project_type"]="mod",["categories"]=new JArray(),["game_versions"]=new JArray("1.20.1") });
                 if(url=="https://api.modrinth.com/v2/version_files/update_individual")return new JObject { [installedHash]=nextMr };
-                if(url=="https://api.curseforge.com/v1/fingerprints/432")return new JObject { ["data"]=new JObject { ["exactMatches"]=cfOnly||scenario=="cross-platform-dates"?new JArray(new JObject { ["id"]=123,["file"]=oldCf }):new JArray() } };
+                if(url=="https://api.curseforge.com/v1/fingerprints/432")return new JObject { ["data"]=new JObject { ["exactMatches"]=cfOnly||both||scenario=="cross-platform-dates"?new JArray(new JObject { ["id"]=123,["file"]=oldCf }):new JArray() } };
                 if(url=="https://api.curseforge.com/v1/mods")return new JObject { ["data"]=new JArray(new JObject {
                     ["id"]=123,["slug"]="fixture",["name"]="Fixture",["summary"]="Fixture",["dateReleased"]="2026-10-03T00:00:00Z",["downloadCount"]=1,["logo"]=new JObject(),["categories"]=new JArray(),
                     ["links"]=new JObject { ["websiteUrl"]="https://www.curseforge.com/minecraft/mc-mods/fixture" },
-                    ["latestFilesIndexes"]=cfOnly?new JArray(new JObject { ["gameVersion"]="1.20.1",["modLoader"]=1,["fileId"]=JToken.Parse(nextId) }):new JArray() }) };
+                    ["latestFilesIndexes"]=cfOnly||both?new JArray(new JObject { ["gameVersion"]="1.20.1",["modLoader"]=both?4:1,["fileId"]=JToken.Parse(nextId) }):new JArray() }) };
+                if (scenario == "cf-clear-cache" && url == "https://api.curseforge.com/v1/mods/files") {
+                    MeloongCore.FileUtils.Write(cachePath, cache.ToString());
+                    LocalModCacheSync.Clear(cachePath);
+                }
+                if (offline && url == "https://api.curseforge.com/v1/mods/files") throw new IOException("Simulated outage");
                 if(url=="https://api.curseforge.com/v1/mods/files")return new JObject { ["data"]=new JArray(nextCf) };
                 throw new InvalidOperationException("Unexpected update request: "+url);
             }
             var host=new LocalResourceLoaderHost<Local,ResourceProjectModel,ResourceVersionModel> {
                 Request=Request,ProjectCache=()=>new(),CreateProject=raw=>new ResourceProjectModel(raw,projectServices),ReadVersion=ReadVersion,
-                StartThread=(action,_)=> { queued.Add(action); if(queued.Count==2) { if(scenario=="cross-platform-dates") { queued[1]();queued[0](); } else { queued[0]();queued[1](); } } return Thread.CurrentThread; },
-                TempPath=()=>folder+Path.DirectorySeparatorChar,DebugMode=()=>false,CacheVersion=()=>Versions.LocalModCacheVersion,
+                StartThread=(action,_)=> { queued.Add(action); if(queued.Count==2) { if(scenario is "cross-platform-dates" or "both-reversed") { queued[1]();queued[0](); } else { queued[0]();queued[1](); } } return Thread.CurrentThread; },
+                TempPath=GetTempPath,DebugMode=()=>false,CacheVersion=()=>Versions.LocalModCacheVersion,
                 Info=_=>{},Warning=_=>{},WarnQuiet=_=>{},Trace=_=>{},Warn=(error,_)=>warnings.Add(error),IsUpdateFilter=()=>false,RefreshBars=()=>{},RefreshUi=()=>{}
             };
             new LocalResourceLoaderEngine<Local,ResourceProjectModel,ResourceVersionModel>(host).LoadOnline(new LocalResourceOnlineTask<Local> {
-                Input=()=>(new List<Local> {entry},cache,target),IsCanceled=()=>false,IsCanceledWithThread=_=>false });
-            Native.Check(warnings.Count==0,"Update discovery failed for "+scenario+": "+string.Join(";",warnings.Select(error=>error.Message)));
-            bool expected=cfOnly ? scenario=="cf-broader" : scenario is not ("mr-wrong-loader" or "mr-wrong-game");
+                Input=()=>(new List<Local> {entry},cache,target),IsCanceled=()=>canceled,IsCanceledWithThread=_=>false });
+            Native.Check(warnings.Count==(offline ? 1 : 0),"Update discovery failed for "+scenario+": "+string.Join(";",warnings.Select(error=>error.Message)));
+            if (scenario is "cf-clear-cache" or "cf-canceled-write") {
+                Native.Check(!File.Exists(cachePath), "An obsolete request repopulated the cache for " + scenario);
+                continue;
+            }
+            bool expected=cfOnly ? offline || scenario=="cf-broader" : scenario is not ("mr-wrong-loader" or "mr-wrong-game");
             Native.Check(entry.HasUpdate==expected,"Update detection for "+scenario+" expected "+expected+" but found "+entry.HasUpdate);
-            if (cachedUpdate) {
+            if (both) {
+                int sources = scenario == "both-identical" ? 2 : 1;
+                Native.Check(entry.UpdateFile?.Id == nextId && entry.ChangelogUrls.Count == sources &&
+                    entry.UpdateFile.DownloadUrls!.Count == sources, "Incorrect platform selection for " + scenario);
+            }
+            if (offline) {
+                Native.Check(!entry.OnlineDataLoaded && entry.ChangelogUrls.Count == 1 &&
+                    (string?)cache[cacheKey]!["UpdateFile"]?["Id"] == nextId, "Lookup failure removed the cached update");
+            } else if (cachedUpdate) {
                 Native.Check(entry.ChangelogUrls.Count == 0 && cache[cacheKey]!["UpdateFile"] is null &&
                     cache[cacheKey]!["ChangelogUrls"] is JArray { Count: 0 }, "Stale update persisted for " + scenario);
             }
             if (scenario == "cf-broader") {
+                JObject project = entry.Project!.ToJson();
+                ((JArray)project["CurseForgeFileIds"]!).Add(10406712);
+                var roundTrip = new ResourceProjectModel(project, projectServices);
+                List<int>? legacy = roundTrip.CurseForgeFileIds;
+                Native.Check(legacy?.Single() == 10406712 && roundTrip.AllCurseForgeFileIds?.First().ToString() == nextId &&
+                    JToken.DeepEquals(project["CurseForgeFileIds"], roundTrip.ToJson()["CurseForgeFileIds"]), "File ID cache round trip lost precision or legacy compatibility");
                 JObject saved = JObject.Parse(MeloongCore.FileUtils.TryReadAsString(cachePath)!);
                 Native.Check(saved["other-folder"]?["OnlineDataLoaded"]?.ToObject<bool>() == true &&
                     (string?)saved[cacheKey]?["UpdateFile"]?["Id"] == nextId, "Concurrent cache entry or large file ID was lost");

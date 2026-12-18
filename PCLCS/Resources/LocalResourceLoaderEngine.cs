@@ -14,7 +14,17 @@ namespace PCLCS;
 // PCL 5ef81e490ae46b1100d61e33d0183094c7a80ca8, LF LICENCE. Fixed CE stable
 // 1a7653127d578efdb2a9388999a3fdc67d9e49d5 ModLocalComp.cs reviewed only:
 // retain LF's two worker threads, Loader thread-identity cancellation and cache schema.
-internal static class LocalModCacheSync { internal static readonly object Gate = new(); }
+public static class LocalModCacheSync {
+    internal static readonly object Gate = new();
+    internal sealed class Generation { }
+    internal static Generation Current { get; private set; } = new();
+    public static void Clear(string path) {
+        lock (Gate) {
+            FileUtils.Delete(path);
+            Current = new Generation();
+        }
+    }
+}
 
 public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion>
     where TLocal : LocalResourceFileData<TProject, TVersion>
@@ -33,6 +43,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
             }
         } catch (Exception ex) { host.Warn(ex, "读取本地 Mod 信息缓存失败，已重置"); cache = new JObject(); }
         cache["version"] = host.CacheVersion();
+        cache.AddAnnotation(LocalModCacheSync.Current);
         return cache;
     }
     public void LoadFiles(LocalResourceFileTask<TLocal> task) {
@@ -97,6 +108,8 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
     public void LoadOnline(LocalResourceOnlineTask<TLocal> task) {
         List<TLocal> mods = new();
         JObject cache = task.Input().Cache;
+        LocalModCacheSync.Generation generation;
+        lock (LocalModCacheSync.Gate) generation = cache.Annotation<LocalModCacheSync.Generation>() ?? LocalModCacheSync.Current;
         ModLoaders loaders = task.Input().Target.ModLoaders;
         foreach (TLocal entry in task.Input().ModList) {
             if (task.IsCanceled()) return;
@@ -110,9 +123,6 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
                 entry.FromJson((JObject)cached);
                 if (entry.OnlineDataLoaded && DateTime.Now - cached["Project"]!["CacheTime"]!.ToObject<DateTime>() < new TimeSpan(6, 0, 0)) continue;
             }
-            // 两个平台只合并本轮查询的候选，避免已失效的更新被再次写入缓存。
-            entry.ChangelogUrls.Clear();
-            if (entry.UpdateFile is not null) entry.UpdateFile = null;
             mods.Add(entry);
         }
         host.Info($"有 {mods.Count(m => m.Project is null)} 个 Mod 需要联网获取信息，{mods.Count(m => m.Project is not null)} 个 Mod 需要更新信息");
@@ -121,27 +131,48 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
         string vanillaVersion = target.VanillaName;
         host.Info($"正在检查 Mod 信息的版本：{vanillaVersion}，加载器 {loaders}");
         int endedThreadCount = 0;
-        bool failed = false;
+        // 每个工作线程独立收集候选，两个查询结束后再一次性发布更新。
+        Dictionary<TLocal, (TVersion File, string Log)> modrinth = new(), curseForge = new();
+        bool modrinthFailed = false, curseForgeFailed = false;
         Thread currentTaskThread = Thread.CurrentThread;
         host.StartThread(() => {
-            try { LoadModrinth(mods, vanillaVersion, loaders, task, currentTaskThread); }
-            catch (Exception ex) { host.Warn(ex, "从 Modrinth 获取本地 Mod 信息失败"); failed = true; }
-            finally { endedThreadCount += 1; }
+            try { LoadModrinth(mods, vanillaVersion, loaders, task, currentTaskThread, modrinth); }
+            catch (Exception ex) { host.Warn(ex, "从 Modrinth 获取本地 Mod 信息失败"); modrinthFailed = true; }
+            finally { Interlocked.Increment(ref endedThreadCount); }
         }, "Mod List Detail Loader Modrinth");
         host.StartThread(() => {
-            try { LoadCurseForge(mods, vanillaVersion, loaders, task, currentTaskThread); }
-            catch (Exception ex) { host.Warn(ex, "从 CurseForge 获取本地 Mod 信息失败"); failed = true; }
-            finally { endedThreadCount += 1; }
+            try { LoadCurseForge(mods, vanillaVersion, loaders, task, currentTaskThread, curseForge); }
+            catch (Exception ex) { host.Warn(ex, "从 CurseForge 获取本地 Mod 信息失败"); curseForgeFailed = true; }
+            finally { Interlocked.Increment(ref endedThreadCount); }
         }, "Mod List Detail Loader CurseForge");
-        // Preserve LF's counter/update publication and return-with-workers cancellation behavior.
-        while (endedThreadCount != 2) { Thread.Sleep(10); if (task.IsCanceled()) return; }
+        // 取消时不等待网络线程返回。
+        while (Volatile.Read(ref endedThreadCount) != 2) { Thread.Sleep(10); if (task.IsCanceled()) return; }
         mods = mods.Where(m => m.Project is not null).ToList();
         host.Info($"联网获取本地 Mod 信息完成，为 {mods.Count} 个 Mod 更新缓存");
         if (!mods.Any()) return;
         if (task.IsCanceled()) return;
         HashSet<string> changedKeys = new(StringComparer.Ordinal);
         foreach (TLocal entry in mods) {
-            entry.OnlineDataLoaded = !failed;
+            entry.OnlineDataLoaded = !modrinthFailed && !curseForgeFailed;
+            modrinth.TryGetValue(entry, out var mr);
+            curseForge.TryGetValue(entry, out var cf);
+            var best = mr.File is null || (cf.File is not null && cf.File.ReleaseDate > mr.File.ReleaseDate) ? cf : mr;
+            // 查询失败不能证明该来源的旧更新已撤回。另一平台成功时仍可提供更新的版本。
+            bool keepCached = !entry.OnlineDataLoaded && entry.UpdateFile is { } cached &&
+                (best.File is null || best.File.ReleaseDate < cached.ReleaseDate) &&
+                (entry.ChangelogUrls.Count == 0 ||
+                 (modrinthFailed && entry.ChangelogUrls.Any(url => url.StartsWith("https://modrinth.com/", StringComparison.OrdinalIgnoreCase))) ||
+                 (curseForgeFailed && entry.ChangelogUrls.Any(url => url.StartsWith("https://www.curseforge.com/", StringComparison.OrdinalIgnoreCase))));
+            if (!keepCached) {
+                if (mr.File is not null && cf.File is not null && !string.IsNullOrEmpty(mr.File.Hash) &&
+                    string.Equals(mr.File.Hash, cf.File.Hash, StringComparison.OrdinalIgnoreCase)) {
+                    best.File!.DownloadUrls = mr.File.DownloadUrls!.Concat(cf.File.DownloadUrls!).Distinct().ToList();
+                    entry.ChangelogUrls = new List<string> { mr.Log, cf.Log };
+                } else {
+                    entry.ChangelogUrls = best.File is null ? new() : new() { best.Log };
+                }
+                if (entry.UpdateFile != best.File) entry.UpdateFile = best.File;
+            }
             string key = entry.ModrinthHash + vanillaVersion + ((int)loaders).ToString(CultureInfo.InvariantCulture);
             cache[key] = entry.ToJson();
             changedKeys.Add(key);
@@ -149,6 +180,8 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
         string path = host.TempPath() + @"Cache\LocalMod.json";
         // 只覆盖本轮刷新的条目，保留其他文件夹在联网期间写入的缓存。
         lock (LocalModCacheSync.Gate) {
+            // 等待写锁时，任务可能已被新任务取代，或者用户已主动清空缓存。
+            if (task.IsCanceled() || generation != LocalModCacheSync.Current) return;
             JObject latest = ReadCache(path);
             foreach (string key in changedKeys) latest[key] = cache[key];
             FileUtils.Write(path, latest.ToString(host.DebugMode() ? Formatting.Indented : Formatting.None));

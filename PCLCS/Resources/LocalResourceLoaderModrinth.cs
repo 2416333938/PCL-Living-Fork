@@ -11,7 +11,8 @@ namespace PCLCS;
 public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion>
     where TLocal : LocalResourceFileData<TProject, TVersion>
     where TProject : ResourceProjectModelData where TVersion : ResourceVersionModelData {
-    private void LoadModrinth(List<TLocal> mods, string vanillaVersion, ModLoaders targetLoaders, LocalResourceOnlineTask<TLocal> task, Thread currentTaskThread) {
+    private void LoadModrinth(List<TLocal> mods, string vanillaVersion, ModLoaders targetLoaders, LocalResourceOnlineTask<TLocal> task, Thread currentTaskThread,
+            Dictionary<TLocal, (TVersion File, string Log)> candidates) {
         var hashes = mods.Select(m => m.ModrinthHash).ToList();
         JObject versions = (JObject)host.Request("https://api.modrinth.com/v2/version_files", HttpMethod.Post,
             "{\"hashes\": [\"" + string.Join("\",\"", hashes) + "\"], \"algorithm\": \"sha1\"}", "application/json");
@@ -62,14 +63,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
             host.Trace(() => $"本地文件 {current.FileName} 在 Modrinth 上的最新版为 {update.FileName}");
             if (current.ReleaseDate >= update.ReleaseDate || (current.Hash ?? "") == (update.Hash ?? "")) continue;
             string changelog = $"https://modrinth.com/mod/{updates[entry.ModrinthHash]!["project_id"]}/changelog?g={vanillaVersion}";
-            if (entry.UpdateFile is not null && (update.Hash ?? "") == (entry.UpdateFile.Hash ?? "")) {
-                entry.ChangelogUrls.Add(changelog);
-                update.DownloadUrls!.AddRange(entry.UpdateFile.DownloadUrls!);
-                entry.UpdateFile = update;
-            } else if (entry.UpdateFile is null || update.ReleaseDate >= entry.UpdateFile.ReleaseDate) {
-                entry.ChangelogUrls = new List<string> { changelog };
-                entry.UpdateFile = update;
-            }
+            candidates[entry] = (update, changelog);
         }
         host.Info("从 Modrinth 获取本地 Mod 信息结束");
     }
