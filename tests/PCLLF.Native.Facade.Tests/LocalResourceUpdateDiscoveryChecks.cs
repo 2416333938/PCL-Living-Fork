@@ -7,7 +7,7 @@ namespace PCLLF.Native.Facade.Tests;
 
 internal static class LocalResourceUpdateDiscoveryChecks {
     internal static void Run(string fixtureRoot) {
-        foreach (string scenario in new[] { "mr-narrower", "mr-broader", "mr-wrong-loader", "mr-wrong-game", "mr-secondary-file", "cross-platform-dates", "cf-broader", "cf-wrong-loader" }) {
+        foreach (string scenario in new[] { "mr-narrower", "mr-broader", "mr-wrong-loader", "mr-wrong-game", "mr-secondary-file", "cross-platform-dates", "cf-broader", "cf-wrong-loader", "cf-null-url", "cf-empty-url", "cf-missing-url", "cf-unavailable" }) {
             string folder=Path.Combine(fixtureRoot,"mod-update-discovery",scenario); Directory.CreateDirectory(Path.Combine(folder,"Cache"));
             string file=Path.Combine(folder,"installed.jar"); File.WriteAllText(file,"owned update fixture");
             string installedHash=new('a',40), newHash=new('b',40);
@@ -32,7 +32,11 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             }
             JObject nextMr=Mr("next",newLoaders,newHash,"2026-10-02T00:00:00Z",scenario=="mr-wrong-game"?"1.21.1":"1.20.1");
             JObject oldCf=Cf("100001",new JArray("1.20.1",cfOnly?"Forge":"Fabric"),installedHash,scenario=="cross-platform-dates"?"2026-10-03T00:00:00Z":"2026-10-01T00:00:00Z");
-            JObject nextCf=Cf("100002",scenario=="cf-broader"?new JArray("1.20.1","Forge","NeoForge"):new JArray("1.20.1","NeoForge"),newHash,"2026-10-04T00:00:00Z");
+            JObject nextCf=Cf("10406712",scenario=="cf-wrong-loader"?new JArray("1.20.1","NeoForge"):new JArray("1.20.1","Forge","NeoForge"),newHash,"2026-10-04T00:00:00Z");
+            if (scenario == "cf-null-url") nextCf["downloadUrl"] = null;
+            if (scenario == "cf-empty-url") nextCf["downloadUrl"] = "";
+            if (scenario == "cf-missing-url") nextCf.Remove("downloadUrl");
+            if (scenario == "cf-unavailable") nextCf["isAvailable"] = false;
             var target=new McVersion("1.20.1",true); target.ModLoaderVersions[cfOnly?ModLoaders.Forge:ModLoaders.Fabric]="fixture";
             var warnings=new List<Exception>(); var queued=new List<Action>(); var requests=new List<(string Url,string? Body)>();
             JToken Request(string url,HttpMethod? method,string? body,string? contentType) {
@@ -46,7 +50,7 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                 if(url=="https://api.curseforge.com/v1/mods")return new JObject { ["data"]=new JArray(new JObject {
                     ["id"]=123,["slug"]="fixture",["name"]="Fixture",["summary"]="Fixture",["dateReleased"]="2026-10-03T00:00:00Z",["downloadCount"]=1,["logo"]=new JObject(),["categories"]=new JArray(),
                     ["links"]=new JObject { ["websiteUrl"]="https://www.curseforge.com/minecraft/mc-mods/fixture" },
-                    ["latestFilesIndexes"]=cfOnly?new JArray(new JObject { ["gameVersion"]="1.20.1",["modLoader"]=1,["fileId"]=100002 }):new JArray() }) };
+                    ["latestFilesIndexes"]=cfOnly?new JArray(new JObject { ["gameVersion"]="1.20.1",["modLoader"]=1,["fileId"]=10406712 }):new JArray() }) };
                 if(url=="https://api.curseforge.com/v1/mods/files")return new JObject { ["data"]=new JArray(nextCf) };
                 throw new InvalidOperationException("Unexpected update request: "+url);
             }
@@ -59,7 +63,7 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             new LocalResourceLoaderEngine<Local,ResourceProjectModel,ResourceVersionModel>(host).LoadOnline(new LocalResourceOnlineTask<Local> {
                 Input=()=>(new List<Local> {entry},new JObject { ["version"]=Versions.LocalModCacheVersion },target),IsCanceled=()=>false,IsCanceledWithThread=_=>false });
             Native.Check(warnings.Count==0,"Update discovery failed for "+scenario+": "+string.Join(";",warnings.Select(error=>error.Message)));
-            bool expected=scenario is not ("mr-wrong-loader" or "mr-wrong-game" or "cf-wrong-loader");
+            bool expected=cfOnly ? scenario=="cf-broader" : scenario is not ("mr-wrong-loader" or "mr-wrong-game");
             Native.Check(entry.HasUpdate==expected,"Update detection for "+scenario+" expected "+expected+" but found "+entry.HasUpdate);
             if(expected)Native.Check(entry.UpdateFile?.Hash==newHash,"The update candidate is not the newer file for "+scenario);
             if(scenario=="mr-narrower")Native.Check(JObject.Parse(requests.Single(request=>request.Url.EndsWith("update_individual",StringComparison.Ordinal)).Body!)["hashes"]![0]!["loaders"]!.Values<string>().SequenceEqual(new[] {"fabric"}),"The update query uses the installed artifact's old loader set instead of the selected instance.");
