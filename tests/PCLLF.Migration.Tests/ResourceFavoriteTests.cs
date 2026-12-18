@@ -37,12 +37,20 @@ internal static class ResourceFavoriteTests {
             ("123456789", "  \t", "https://edge.forgecdn.net/files/123456/789/test.jar"),
             ("9999999999", "", "https://edge.forgecdn.net/files/9999999/999/test.jar"),
             ("12345678901234567001", "", "https://edge.forgecdn.net/files/12345678901234567/1/test.jar"),
+            (new string('9', 64), "", $"https://edge.forgecdn.net/files/{new string('9', 61)}/999/test.jar"),
             ("10406712", "https://example.invalid/test.jar", "https://example.invalid/test.jar")
         }) {
             file["id"] = JToken.Parse(id);
             file["downloadUrl"] = url;
             var version = ResourceVersionRules.FromPlatformJson(file, ResourceTypes.Mod, () => new ResourceVersionModel(services));
             Check(version.DownloadUrls!.Contains(expected), $"Expected {expected} for CurseForge file {id}");
+        }
+        file["downloadUrl"] = null;
+        foreach (string invalid in new[] { new string('9', 65), new string('0', 10000), "1234/567" }) {
+            file["id"] = invalid;
+            try { ResourceVersionRules.FromPlatformJson(file, ResourceTypes.Mod, () => new ResourceVersionModel(services)); }
+            catch (FormatException) { continue; }
+            throw new InvalidOperationException("Invalid CurseForge file ID accepted");
         }
     }
     private static void Identity() {

@@ -69,7 +69,8 @@ public partial class ResourceProjectModelData {
             Platform = (ResourcePlatforms)data["Platform"]!.ToObject<int>();
             Types = (ResourceTypes)data["Types"]!.ToObject<int>();
             Slug = (string?)data["Slug"]; Id = (string?)data["Id"];
-            if (data.ContainsKey("CurseForgeFileIds")) AllCurseForgeFileIds = ((JArray)data["CurseForgeFileIds"]!).Select(value => ResourceVersionRules.CurseForgeFileId(value.ToString())).ToList();
+            if ((data["CurseForgeFileIdsV2"] ?? data["CurseForgeFileIds"]) is JArray fileIds)
+                AllCurseForgeFileIds = fileIds.Select(value => ResourceVersionRules.CurseForgeFileId(value.ToString())).ToList();
             RawName = (string?)data["RawName"]; Description = (string?)data["Description"]; Website = (string?)data["Website"];
             LastUpdate = (DateTime)data["LastUpdate"]!; DownloadCount = (int)data["DownloadCount"]!;
             if (TryReadValidLoaders(data["ModLoaders"], out ModLoaders cachedLoaders)) ModLoaders = cachedLoaders;
@@ -193,7 +194,12 @@ public partial class ResourceProjectModelData {
 
     public JObject ToJson() {
         JObject json = new() { ["Platform"] = (int)Platform, ["Types"] = (int)Types, ["Slug"] = Slug, ["Id"] = Id };
-        if (AllCurseForgeFileIds is not null) json["CurseForgeFileIds"] = new JArray(AllCurseForgeFileIds);
+        // 旧版会把原字段逐项转成 Int32。只有超出范围时才额外保存按原顺序排列的完整列表。
+        if (CurseForgeFileIds is not null) {
+            json["CurseForgeFileIds"] = new JArray(CurseForgeFileIds);
+            if (AllCurseForgeFileIds!.Count != CurseForgeFileIds.Count)
+                json["CurseForgeFileIdsV2"] = new JArray(AllCurseForgeFileIds);
+        }
         json["RawName"] = RawName; json["Description"] = Description; json["Website"] = Website; json["LastUpdate"] = LastUpdate; json["DownloadCount"] = DownloadCount;
         if (ModLoaders != ModLoaders.None) json["ModLoaders"] = (int)ModLoaders;
         json["Tags"] = new JArray(Tags);

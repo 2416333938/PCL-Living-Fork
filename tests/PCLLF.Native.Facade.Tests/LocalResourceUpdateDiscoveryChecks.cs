@@ -131,14 +131,21 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                     "Update state differs after reloading " + scenario);
             }
             if (scenario == "cf-broader") {
+                // Simulate a cache from before the fields were split, then read it with both schemas.
                 JObject project = entry.Project!.ToJson();
-                ((JArray)project["CurseForgeFileIds"]!).Add(10406712);
-                var roundTrip = new ResourceProjectModel(project, projectServices);
+                project.Remove("CurseForgeFileIdsV2");
+                project["CurseForgeFileIds"] = new JArray(JToken.Parse(nextId), 10406712);
+                JObject migrated = new ResourceProjectModel(project, projectServices).ToJson();
+                List<int> oldReader = ((JArray)migrated["CurseForgeFileIds"]!).Select(id => id.ToObject<int>()).ToList();
+                var roundTrip = new ResourceProjectModel(migrated, projectServices);
                 List<int>? legacy = roundTrip.CurseForgeFileIds;
-                Native.Check(legacy?.Single() == 10406712 && roundTrip.AllCurseForgeFileIds?.First().ToString() == nextId &&
-                    JToken.DeepEquals(project["CurseForgeFileIds"], roundTrip.ToJson()["CurseForgeFileIds"]), "File ID cache round trip lost precision or legacy compatibility");
+                Native.Check(oldReader.Single() == 10406712 && legacy?.Single() == 10406712 &&
+                    roundTrip.AllCurseForgeFileIds!.Select(id => id.ToString()).SequenceEqual(new[] { nextId, "10406712" }),
+                    "File ID cache round trip lost precision or legacy compatibility");
                 JObject saved = JObject.Parse(MeloongCore.FileUtils.TryReadAsString(cachePath)!);
                 Native.Check(saved["other-folder"]?["OnlineDataLoaded"]?.ToObject<bool>() == true &&
+                    saved[cacheKey]?["Project"]?["CurseForgeFileIds"] is JArray { Count: 0 } &&
+                    saved[cacheKey]?["Project"]?["CurseForgeFileIdsV2"]?[0]?.ToString() == nextId &&
                     (string?)saved[cacheKey]?["UpdateFile"]?["Id"] == nextId, "Concurrent cache entry or large file ID was lost");
                 Native.Check(requests.Any(request => request.Url.EndsWith("/mods/files", StringComparison.Ordinal) &&
                     JObject.Parse(request.Body!)["fileIds"]![0]!.ToString() == nextId), "File ID changed in the batch request");

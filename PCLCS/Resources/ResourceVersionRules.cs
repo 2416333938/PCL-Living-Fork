@@ -12,8 +12,12 @@ namespace PCLCS;
 // Plain Craft Launcher 2/Modules/Minecraft/ModComp.cs (CompFile), CE Plain Craft Launcher 2/LICENCE; LF LICENCE.
 // LF ResourceVersion.vb and its historical Newtonsoft/JArray schema remain the behavior source.
 public static class ResourceVersionRules {
-    internal static BigInteger CurseForgeFileId(string id) =>
-        BigInteger.Parse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+    // 整合包清单可用字符串提供 ID。在大整数转换和构建批量请求前限制单个 ID 的长度。
+    internal static BigInteger CurseForgeFileId(string id) {
+        if (string.IsNullOrEmpty(id) || id.Length > 64 || id.Any(c => c < '0' || c > '9'))
+            throw new FormatException("CurseForge 文件 ID 必须由 1 到 64 位十进制数字组成。");
+        return BigInteger.Parse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     private static bool Same(string? left, string? right) => string.Equals(left ?? "", right ?? "", StringComparison.Ordinal);
 
