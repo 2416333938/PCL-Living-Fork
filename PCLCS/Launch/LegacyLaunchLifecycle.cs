@@ -107,6 +107,39 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
         }
     }
 
+    private List<LegacyLaunchStep> BuildClientLaunchSteps(LegacyLaunchStep repair, LegacyLaunchIntStep? memory) {
+        // CreateLaunchCombo normally leaves a wrapped loader untouched (e.g. login).
+        // For repair, both shells must instead copy this step's blocking flag to the loader.
+        if (repair is LegacyLaunchExistingStep existing) existing.PreserveMetadata = false;
+        repair.Block = true;
+        repair.ProgressWeight = 15;
+        repair.Show = false;
+        if (memory != null) memory.Block = false;
+        LegacyLaunchStep[] preparation = memory == null ? [repair] : [memory, repair];
+        // Resolve only after Java selection and file repair have finished. The
+        // classpath, agent detection and native extraction use this launch's list.
+        LegacyMinecraftLibrary[]? natives = null;
+        return [
+            new LegacyLaunchIntStep { Name = "获取 Java", Work = McLaunchJava, ProgressWeight = 4, Block = false },
+            new LegacyLaunchExistingStep { Task = McLoginLoader },
+            .. preparation,
+            new LegacyLaunchIntStep { Name = "恢复未完成的存档操作", Work = task => host.RecoverWorlds(McInstanceSelected.PathIndie, task.CreateCancellationToken()), ProgressWeight = 1 },
+            new LegacyLaunchIntStep { Name = "检查模组依赖", Work = McLaunchDependencyCheck, ProgressWeight = 1, InterruptOnCancel = false },
+            new LegacyLaunchStringStep { Name = "获取启动参数", Work = _ => {
+                var libraries = SelectedJavaLibraries(true).ToArray();
+                BuildLaunchArguments(libraries);
+                natives = libraries.Where(library => library.IsNatives).ToArray();
+            }, ProgressWeight = 2 },
+            new LegacyLaunchIntStep { Name = "解压文件", Work = task =>
+                ExtractNatives(task, natives ?? throw new InvalidOperationException("尚未生成启动参数。")), ProgressWeight = 2 },
+            new LegacyLaunchIntStep { Name = "预启动处理", Work = _ => McLaunchPrerun(), ProgressWeight = 1 },
+            new LegacyLaunchIntStep { Name = "执行自定义命令", Work = McLaunchCustom, ProgressWeight = 1 },
+            new LegacyLaunchProcessStep { Name = "启动进程", Work = McLaunchRun, ProgressWeight = 2 },
+            new LegacyLaunchWaitStep { Name = "等待游戏窗口出现", Work = McLaunchWait, ProgressWeight = 1 },
+            new LegacyLaunchIntStep { Name = "结束处理", Work = _ => McLaunchEnd(), ProgressWeight = 1 }
+        ];
+    }
+
     private bool RunLaunch() {
         long started = Stopwatch.GetTimestamp();
         bool managed;
@@ -115,46 +148,21 @@ public sealed partial class LegacyLaunchEngine<TInstance, TState, TCard, TOption
         bool isSavingBatch = CurrentLaunchOptions?.SaveBatch != null;
         try {
             LegacyLaunchStep? clientFix = managed ? null : host.ClientFix(McInstanceSelected);
-            if (clientFix is not null) { clientFix.ProgressWeight = 15; clientFix.Show = false; }
-            // Resolve only after Java selection and file repair have finished. The
-            // classpath, agent detection and native extraction use this launch's list.
-            LegacyMinecraftLibrary[]? natives = null;
-            List<LegacyLaunchStep> loaders = managed ? [new LegacyLaunchExistingStep { Task = McLoginLoader }] : [
-                new LegacyLaunchIntStep { Name = "获取 Java", Work = McLaunchJava, ProgressWeight = 4, Block = false },
-                new LegacyLaunchExistingStep { Task = McLoginLoader },
-                clientFix!,
-                new LegacyLaunchIntStep { Name = "恢复未完成的存档操作", Work = task => host.RecoverWorlds(McInstanceSelected.PathIndie, task.CreateCancellationToken()), ProgressWeight = 1 },
-                new LegacyLaunchIntStep { Name = "检查模组依赖", Work = McLaunchDependencyCheck, ProgressWeight = 1, InterruptOnCancel = false },
-                new LegacyLaunchStringStep { Name = "获取启动参数", Work = _ => {
-                    var libraries = SelectedJavaLibraries(true).ToArray();
-                    BuildLaunchArguments(libraries);
-                    natives = libraries.Where(library => library.IsNatives).ToArray();
-                }, ProgressWeight = 2 },
-                new LegacyLaunchIntStep { Name = "解压文件", Work = task =>
-                    ExtractNatives(task, natives ?? throw new InvalidOperationException("尚未生成启动参数。")), ProgressWeight = 2 },
-                new LegacyLaunchIntStep { Name = "预启动处理", Work = _ => McLaunchPrerun(), ProgressWeight = 1 },
-                new LegacyLaunchIntStep { Name = "执行自定义命令", Work = McLaunchCustom, ProgressWeight = 1 },
-                new LegacyLaunchProcessStep { Name = "启动进程", Work = McLaunchRun, ProgressWeight = 2 },
-                new LegacyLaunchWaitStep { Name = "等待游戏窗口出现", Work = McLaunchWait, ProgressWeight = 1 },
-                new LegacyLaunchIntStep { Name = "结束处理", Work = _ => McLaunchEnd(), ProgressWeight = 1 }
-            ];
+            int optimize = Setting<int>("VersionRamOptimize", McInstanceSelected);
+            LegacyLaunchIntStep? memory = (optimize == 0 && Setting<bool>("LaunchArgumentRam")) || optimize == 1
+                ? new LegacyLaunchIntStep { Name = "内存优化", Work = McLaunchMemoryOptimize, ProgressWeight = 30 }
+                : null;
+            List<LegacyLaunchStep> loaders = managed
+                ? [new LegacyLaunchExistingStep { Task = McLoginLoader }]
+                : BuildClientLaunchSteps(clientFix!, memory);
             if (managed) {
                 var steps = host.ManagedMmcSteps?.Invoke(McInstanceSelected, CurrentLaunchOptions ?? throw new IOException("MMC 启动选项尚未建立。"))
                     ?? throw new IOException("MMC 受管理实例缺少启动适配器，不能回退普通补全或启动流程。");
                 loaders.AddRange(steps);
                 loaders.Add(new LegacyLaunchIntStep { Name = "结束处理", Work = _ => McLaunchEnd() });
             }
-            int optimize = Setting<int>("VersionRamOptimize", McInstanceSelected);
-            if ((optimize == 0 && Setting<bool>("LaunchArgumentRam")) || optimize == 1) {
-                if (!managed) loaders[2].Block = false;
-                loaders.Insert(managed ? 1 : 3, new LegacyLaunchIntStep { Name = "内存优化", Work = McLaunchMemoryOptimize, ProgressWeight = 30 });
-            }
+            if (managed && memory != null) loaders.Insert(1, memory);
             bool fast = !isSavingBatch && Setting<bool>("LaunchFastPrepare");
-            if (fast && clientFix != null) {
-                // Save recovery touches only saves. The next blocking step joins Java,
-                // login, client repair and recovery before checking dependencies.
-                clientFix.Block = false;
-            }
             if (!isSavingBatch && Setting<bool>("LaunchTiming"))
                 MeasureLaunchSteps(loaders, managed, started);
             LegacyLaunchOperation launch = host.CreateCombo("Minecraft 启动", loaders);

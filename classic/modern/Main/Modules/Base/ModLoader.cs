@@ -30,7 +30,7 @@ namespace PCL
             RunInUi = new Action<Action>(Work => PCL.ModBase.RunInUi(Work)),
             RunInUiWait = new Action<Action>(Work => PCL.ModBase.RunInUiWait(Work)),
             RunInThread = new Action<Action>(Work => PCL.ModBase.RunInThread(Work)),
-            RefreshExtraDownload = new Action(() => PCL.ModMain.FrmMain.BtnExtraDownload.ShowRefresh()),
+            RefreshExtraDownload = new Action(() => PCL.ModMain.FrmMain?.BtnExtraDownload?.ShowRefresh()),
             Kind = NativeLoaderKind,
             IsDownloadInput = new Func<object, bool>(Input => Input is List<PCL.ModNet.NetFile>)
         };
