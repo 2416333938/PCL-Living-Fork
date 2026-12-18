@@ -18,6 +18,7 @@ internal static class LaunchProcessChecks
     internal static void Run(FixtureEnvironment environment)
     {
         CheckLaunchWakeup();
+        CheckRepairBarrier();
         RunExit(environment, 0);
         RunExit(environment, 23);
         RunCancel(environment);
@@ -25,6 +26,50 @@ internal static class LaunchProcessChecks
         RunQuietExit(environment);
         RunClosingNotice(environment);
         environment.AssertNoForbiddenIo();
+    }
+
+    private static void CheckRepairBarrier()
+    {
+        var service = Native.Field(typeof(ModLaunch), "Service").GetValue(null)!;
+        foreach (bool optimize in new[] { false, true })
+        foreach (var expected in new[] { LegacyLaunchState.Finished, LegacyLaunchState.Failed, LegacyLaunchState.Canceled }) {
+            using var started = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            int recovered = 0, inspected = 0, memoryRuns = 0;
+            var task = new ModLoader.LoaderTask<string, int>("Delayed client repair", _ => {
+                started.Set();
+                if (!release.Wait(5000)) throw new TimeoutException("Fixture did not release the repair.");
+                if (expected == LegacyLaunchState.Failed) throw new IOException("Simulated repair failure");
+            });
+            var combo = new ModLoader.LoaderCombo<string>("Client repair", new ModLoader.LoaderBase[] { task });
+            var repair = new LegacyLaunchExistingStep { Name = "Client repair", Block = false,
+                Task = new LegacyLaunchTaskPort { Source = combo }, PreserveMetadata = false };
+            var memory = optimize ? new LegacyLaunchIntStep { Name = "Memory", Work = _ => Interlocked.Increment(ref memoryRuns) } : null;
+            var prep = (LegacyLaunchStep[])Native.Call(service.GetType(), "ClientPreparation", null, repair, memory)!;
+            var steps = new List<LegacyLaunchStep>(prep) {
+                new LegacyLaunchIntStep { Name = "Recovery", Work = _ => Interlocked.Increment(ref recovered) },
+                new LegacyLaunchIntStep { Name = "Dependencies", Work = _ => Interlocked.Increment(ref inspected) }
+            };
+            var operation = (LegacyLaunchOperation)Native.Static("PCL.ModLaunch", "CreateLaunchCombo", "Repair barrier", steps)!;
+            try {
+                operation.Start();
+                VisualAssetChecks.Pump(() => started.IsSet && (!optimize || Volatile.Read(ref memoryRuns) == 1),
+                    "delayed file repair", 4000);
+                VisualAssetChecks.Observe(75);
+                Native.Check(combo.Block && recovered == 0 && inspected == 0,
+                    "A launch reader ran while the repair was still blocked.");
+                if (expected == LegacyLaunchState.Canceled) operation.Cancel();
+                release.Set();
+                VisualAssetChecks.Pump(() => operation.State == expected, $"repair state {expected}", 4000);
+                VisualAssetChecks.Drain();
+                int allowed = expected == LegacyLaunchState.Finished ? 1 : 0;
+                Native.Check(recovered == allowed && inspected == allowed, "Repair failure or cancellation let later launch steps run.");
+            } finally {
+                release.Set();
+                if (operation.State == LegacyLaunchState.Loading) operation.Cancel();
+            }
+        }
+        Console.WriteLine("PASS delayed, failed and canceled client repair gates recovery and dependencies with memory optimization on and off.");
     }
 
     private static void CheckLaunchWakeup()
