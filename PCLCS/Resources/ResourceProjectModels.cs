@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
@@ -27,7 +28,7 @@ public partial class ResourceProjectModelData {
     public readonly ResourcePlatforms Platform;
     public readonly ResourceTypes Types;
     public readonly string? Slug, Id;
-    public readonly List<int>? CurseForgeFileIds;
+    public readonly List<BigInteger>? CurseForgeFileIds;
     public readonly string? RawName, Description, Website;
     public readonly DateTime LastUpdate;
     public readonly int DownloadCount;
@@ -65,7 +66,7 @@ public partial class ResourceProjectModelData {
             Platform = (ResourcePlatforms)data["Platform"]!.ToObject<int>();
             Types = (ResourceTypes)data["Types"]!.ToObject<int>();
             Slug = (string?)data["Slug"]; Id = (string?)data["Id"];
-            if (data.ContainsKey("CurseForgeFileIds")) CurseForgeFileIds = ((JArray)data["CurseForgeFileIds"]!).Select(value => value.ToObject<int>()).ToList();
+            if (data.ContainsKey("CurseForgeFileIds")) CurseForgeFileIds = ((JArray)data["CurseForgeFileIds"]!).Select(value => ResourceVersionRules.CurseForgeFileId(value.ToString())).ToList();
             RawName = (string?)data["RawName"]; Description = (string?)data["Description"]; Website = (string?)data["Website"];
             LastUpdate = (DateTime)data["LastUpdate"]!; DownloadCount = (int)data["DownloadCount"]!;
             if (TryReadValidLoaders(data["ModLoaders"], out ModLoaders cachedLoaders)) ModLoaders = cachedLoaders;
@@ -95,9 +96,9 @@ public partial class ResourceProjectModelData {
                 else if (Website.Contains("/worlds/") || Website.Contains("/maps/") || data["classId"]?.ToObject<int>() == 17) Types = ResourceTypes.Map;
                 else Types = ResourceTypes.DataPack;
                 ModLoaders = ModLoaders.None;
-                List<KeyValuePair<int, List<string>>> files = new();
+                List<KeyValuePair<BigInteger, List<string>>> files = new();
                 KnownVersionLoaders = new Dictionary<string, ModLoaders>(StringComparer.Ordinal);
-                Dictionary<int, ModLoaders> fileLoaders = new();
+                Dictionary<BigInteger, ModLoaders> fileLoaders = new();
                 bool hasUnattributedVersion = false;
                 foreach (JToken file in data["latestFiles"] ?? new JArray()) {
                     ResourceVersionModelData newFile = services.ReadVersion((JObject)file, Types);
@@ -105,8 +106,8 @@ public partial class ResourceProjectModelData {
                     ModLoaders |= newFile.ModLoaders;
                     List<string> gameVersions = file["gameVersions"]!.ToObject<List<string>>()!;
                     if (!gameVersions.Any(McVersion.IsStandardFormat)) continue;
-                    int fileId = (int)file["id"]!;
-                    files.Add(new KeyValuePair<int, List<string>>(fileId, gameVersions));
+                    BigInteger fileId = ResourceVersionRules.CurseForgeFileId(file["id"]!.ToString());
+                    files.Add(new KeyValuePair<BigInteger, List<string>>(fileId, gameVersions));
                     if ((Types & ResourceTypes.Mod) != 0) {
                         string[] labels = gameVersions.Where(ResourceFavoriteFilter.IsGameVersionLabel).ToArray();
                         if (newFile.ModLoaders != ModLoaders.None) {
@@ -118,8 +119,8 @@ public partial class ResourceProjectModelData {
                 foreach (JToken file in data["latestFilesIndexes"] ?? new JArray()) {
                     string? gameVersion = (string?)file["gameVersion"];
                     if (!McVersion.IsStandardFormat(gameVersion)) continue;
-                    int fileId = (int)file["fileId"]!;
-                    files.Add(new KeyValuePair<int, List<string>>(fileId, new List<string> { gameVersion! }));
+                    BigInteger fileId = ResourceVersionRules.CurseForgeFileId(file["fileId"]!.ToString());
+                    files.Add(new KeyValuePair<BigInteger, List<string>>(fileId, new List<string> { gameVersion! }));
                     if ((Types & ResourceTypes.Mod) != 0 && ResourceFavoriteFilter.IsGameVersionLabel(gameVersion!)) {
                         ModLoaders indexLoader = file["modLoader"]?.Type == JTokenType.Integer
                             ? Resource.FromCurseForgeModLoaderType(file["modLoader"]!.ToObject<int>())

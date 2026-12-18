@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -47,8 +48,8 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
         if (!mapping.Any()) return;
         JToken projects = host.Request("https://api.curseforge.com/v1/mods", HttpMethod.Post,
             "{\"modIds\": [" + string.Join(",", mapping.Keys) + "]}", "application/json")["data"]!;
-        Dictionary<int, List<TLocal>> updateFileIds = new();
-        Dictionary<int, string> slugs = new();
+        Dictionary<BigInteger, List<TLocal>> updateFileIds = new();
+        Dictionary<BigInteger, string> slugs = new();
         foreach (JToken json in projects) {
             if (json["isAvailable"] is not null && !json["isAvailable"]!.ToObject<bool>()) continue;
             TProject project = host.CreateProject((JObject)json);
@@ -62,7 +63,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
                     return entryVersion is not null && entryVersion == vanillaVersion;
                 }).MaxByAll(entry => entry["gameVersion"]!.ToString(), Comparer<string>.Create(McUtils.CompareVersion));
                 foreach (JToken entry in latest) {
-                    int fileId = entry["fileId"]!.ToObject<int>();
+                    BigInteger fileId = ResourceVersionRules.CurseForgeFileId(entry["fileId"]!.ToString());
                     if (!updateFileIds.ContainsKey(fileId)) updateFileIds[fileId] = new List<TLocal>();
                     updateFileIds[fileId].Add(local);
                     slugs[fileId] = project.Slug!;
@@ -80,7 +81,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
             TVersion file = host.ReadVersion((JObject)json, ResourceTypes.Mod);
             if (!file.DownloadAvailable) continue;
             if (json["gameVersions"]?.Any(version=>version.ToString()==vanillaVersion)!=true) continue;
-            foreach (TLocal entry in updateFileIds[Conversions.ToInteger(file.Id)]) {
+            foreach (TLocal entry in updateFileIds[ResourceVersionRules.CurseForgeFileId(file.Id!)]) {
                 if (!SupportsUpdateLoader(file.ModLoaders,targetLoaders,loaders[entry])) {
                     host.WarnQuiet($"从 CurseForge 获取到的更新文件 {file.FileName} 加载器为 {file.ModLoaders}，与本地文件 {entry.File.Name} 的加载器 {loaders[entry]} 不一致，已忽略"); continue;
                 }
@@ -94,7 +95,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
             TVersion current=installed[entry];
             host.Trace(() => $"本地文件 {current.FileName} 在 CurseForge 上的最新版为 {update.FileName}");
             if (current.ReleaseDate >= update.ReleaseDate || (current.Hash ?? "") == (update.Hash ?? "")) continue;
-            string changelog = $"https://www.curseforge.com/minecraft/mc-mods/{slugs[Conversions.ToInteger(update.Id)]}/files/{update.Id}";
+            string changelog = $"https://www.curseforge.com/minecraft/mc-mods/{slugs[ResourceVersionRules.CurseForgeFileId(update.Id!)]}/files/{update.Id}";
             if (entry.UpdateFile is not null && (update.Hash ?? "") == (entry.UpdateFile.Hash ?? "")) {
                 entry.ChangelogUrls.Add(changelog);
                 entry.UpdateFile.DownloadUrls!.AddRange(update.DownloadUrls!);

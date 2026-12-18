@@ -14,11 +14,27 @@ namespace PCLCS;
 // PCL 5ef81e490ae46b1100d61e33d0183094c7a80ca8, LF LICENCE. Fixed CE stable
 // 1a7653127d578efdb2a9388999a3fdc67d9e49d5 ModLocalComp.cs reviewed only:
 // retain LF's two worker threads, Loader thread-identity cancellation and cache schema.
+internal static class LocalModCacheSync { internal static readonly object Gate = new(); }
+
 public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion>
     where TLocal : LocalResourceFileData<TProject, TVersion>
     where TProject : ResourceProjectModelData where TVersion : ResourceVersionModelData {
     private readonly LocalResourceLoaderHost<TLocal, TProject, TVersion> host;
     public LocalResourceLoaderEngine(LocalResourceLoaderHost<TLocal, TProject, TVersion> host) { this.host = host; }
+    private JObject ReadCache(string cachePath) {
+        JObject cache = new();
+        try {
+            string? content = FileUtils.TryReadAsString(cachePath);
+            if (!string.IsNullOrWhiteSpace(content)) {
+                cache = (JObject)content!.DeserializeJson()!;
+                if (!cache.ContainsKey("version") || cache["version"]!.ToObject<int>() != host.CacheVersion()) {
+                    host.Warning("本地 Mod 信息缓存版本已过期，将弃用这些缓存信息"); cache = new JObject();
+                }
+            }
+        } catch (Exception ex) { host.Warn(ex, "读取本地 Mod 信息缓存失败，已重置"); cache = new JObject(); }
+        cache["version"] = host.CacheVersion();
+        return cache;
+    }
     public void LoadFiles(LocalResourceFileTask<TLocal> task) {
         try {
             host.SetShowProgress(false);
@@ -45,18 +61,8 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
                     if (IsModFile(file)) modFiles.Add(file);
                 }
             }
-            string cachePath = host.TempPath() + @"Cache\LocalMod.json";
-            JObject cache = new();
-            try {
-                string? content = FileUtils.TryReadAsString(cachePath);
-                if (!string.IsNullOrWhiteSpace(content)) {
-                    cache = (JObject)content!.DeserializeJson()!;
-                    if (!cache.ContainsKey("version") || cache["version"]!.ToObject<int>() != host.CacheVersion()) {
-                        host.Warning("本地 Mod 信息缓存版本已过期，将弃用这些缓存信息"); cache = new JObject();
-                    }
-                }
-            } catch (Exception ex) { host.Warn(ex, "读取本地 Mod 信息缓存失败，已重置"); cache = new JObject(); }
-            cache["version"] = host.CacheVersion();
+            JObject cache;
+            lock (LocalModCacheSync.Gate) cache = ReadCache(host.TempPath() + @"Cache\LocalMod.json");
             List<TLocal> mods = new();
             foreach (string file in modFiles) {
                 if (task.IsCanceled()) return;
@@ -133,11 +139,20 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
         host.Info($"联网获取本地 Mod 信息完成，为 {mods.Count} 个 Mod 更新缓存");
         if (!mods.Any()) return;
         if (task.IsCanceled()) return;
+        HashSet<string> changedKeys = new(StringComparer.Ordinal);
         foreach (TLocal entry in mods) {
             entry.OnlineDataLoaded = !failed;
-            cache[entry.ModrinthHash + vanillaVersion + ((int)loaders).ToString(CultureInfo.InvariantCulture)] = entry.ToJson();
+            string key = entry.ModrinthHash + vanillaVersion + ((int)loaders).ToString(CultureInfo.InvariantCulture);
+            cache[key] = entry.ToJson();
+            changedKeys.Add(key);
         }
-        FileUtils.Write(host.TempPath() + @"Cache\LocalMod.json", cache.ToString(host.DebugMode() ? Formatting.Indented : Formatting.None));
+        string path = host.TempPath() + @"Cache\LocalMod.json";
+        // 只覆盖本轮刷新的条目，保留其他文件夹在联网期间写入的缓存。
+        lock (LocalModCacheSync.Gate) {
+            JObject latest = ReadCache(path);
+            foreach (string key in changedKeys) latest[key] = cache[key];
+            FileUtils.Write(path, latest.ToString(host.DebugMode() ? Formatting.Indented : Formatting.None));
+        }
         if (task.IsCanceled()) return;
         if (host.IsUpdateFilter()) host.RefreshUi(); else host.RefreshBars();
     }

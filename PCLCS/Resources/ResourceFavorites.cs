@@ -150,7 +150,8 @@ public sealed class ResourceFavorite {
             if (metadata[field] is not JArray numbers) continue;
             foreach (JToken number in numbers) {
                 if (number.Type != JTokenType.Integer) throw new InvalidDataException("收藏项目的版本信息损坏。");
-                _ = number.ToObject<int>();
+                if (field == "Drops") _ = number.ToObject<int>();
+                else _ = ResourceVersionRules.CurseForgeFileId(number.ToString());
             }
         }
         if (metadata["KnownVersionLoaders"] is JObject versionLoaders) {

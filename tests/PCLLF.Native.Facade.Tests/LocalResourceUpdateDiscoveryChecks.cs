@@ -32,7 +32,8 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             }
             JObject nextMr=Mr("next",newLoaders,newHash,"2026-10-02T00:00:00Z",scenario=="mr-wrong-game"?"1.21.1":"1.20.1");
             JObject oldCf=Cf("100001",new JArray("1.20.1",cfOnly?"Forge":"Fabric"),installedHash,scenario=="cross-platform-dates"?"2026-10-03T00:00:00Z":"2026-10-01T00:00:00Z");
-            JObject nextCf=Cf("10406712",scenario=="cf-wrong-loader"?new JArray("1.20.1","NeoForge"):new JArray("1.20.1","Forge","NeoForge"),newHash,"2026-10-04T00:00:00Z");
+            string nextId = scenario == "cf-broader" ? "12345678901234567001" : "10406712";
+            JObject nextCf=Cf(nextId,scenario=="cf-wrong-loader"?new JArray("1.20.1","NeoForge"):new JArray("1.20.1","Forge","NeoForge"),newHash,"2026-10-04T00:00:00Z");
             var cache = new JObject { ["version"] = Versions.LocalModCacheVersion };
             bool cachedUpdate = scenario.StartsWith("cf-cached-", StringComparison.Ordinal);
             if (cachedUpdate) {
@@ -50,6 +51,12 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                 entry.UpdateFile = null;
                 entry.ChangelogUrls.Clear();
             }
+            string cachePath = Path.Combine(folder, @"Cache\LocalMod.json");
+            if (scenario == "cf-broader") {
+                // A different folder finished migrating the shared cache after this load took its snapshot.
+                MeloongCore.FileUtils.Write(cachePath, new JObject { ["version"] = Versions.LocalModCacheVersion,
+                    ["other-folder"] = new JObject { ["OnlineDataLoaded"] = true } }.ToString());
+            }
             var warnings=new List<Exception>(); var queued=new List<Action>(); var requests=new List<(string Url,string? Body)>();
             JToken Request(string url,HttpMethod? method,string? body,string? contentType) {
                 requests.Add((url,body));
@@ -62,7 +69,7 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                 if(url=="https://api.curseforge.com/v1/mods")return new JObject { ["data"]=new JArray(new JObject {
                     ["id"]=123,["slug"]="fixture",["name"]="Fixture",["summary"]="Fixture",["dateReleased"]="2026-10-03T00:00:00Z",["downloadCount"]=1,["logo"]=new JObject(),["categories"]=new JArray(),
                     ["links"]=new JObject { ["websiteUrl"]="https://www.curseforge.com/minecraft/mc-mods/fixture" },
-                    ["latestFilesIndexes"]=cfOnly?new JArray(new JObject { ["gameVersion"]="1.20.1",["modLoader"]=1,["fileId"]=10406712 }):new JArray() }) };
+                    ["latestFilesIndexes"]=cfOnly?new JArray(new JObject { ["gameVersion"]="1.20.1",["modLoader"]=1,["fileId"]=JToken.Parse(nextId) }):new JArray() }) };
                 if(url=="https://api.curseforge.com/v1/mods/files")return new JObject { ["data"]=new JArray(nextCf) };
                 throw new InvalidOperationException("Unexpected update request: "+url);
             }
@@ -80,6 +87,13 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             if (cachedUpdate) {
                 Native.Check(entry.ChangelogUrls.Count == 0 && cache[cacheKey]!["UpdateFile"] is null &&
                     cache[cacheKey]!["ChangelogUrls"] is JArray { Count: 0 }, "Stale update persisted for " + scenario);
+            }
+            if (scenario == "cf-broader") {
+                JObject saved = JObject.Parse(MeloongCore.FileUtils.TryReadAsString(cachePath)!);
+                Native.Check(saved["other-folder"]?["OnlineDataLoaded"]?.ToObject<bool>() == true &&
+                    (string?)saved[cacheKey]?["UpdateFile"]?["Id"] == nextId, "Concurrent cache entry or large file ID was lost");
+                Native.Check(requests.Any(request => request.Url.EndsWith("/mods/files", StringComparison.Ordinal) &&
+                    JObject.Parse(request.Body!)["fileIds"]![0]!.ToString() == nextId), "File ID changed in the batch request");
             }
             if(expected)Native.Check(entry.UpdateFile?.Hash==newHash,"The update candidate is not the newer file for "+scenario);
             if(scenario=="mr-narrower")Native.Check(JObject.Parse(requests.Single(request=>request.Url.EndsWith("update_individual",StringComparison.Ordinal)).Body!)["hashes"]![0]!["loaders"]!.Values<string>().SequenceEqual(new[] {"fabric"}),"The update query uses the installed artifact's old loader set instead of the selected instance.");

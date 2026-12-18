@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Collections.Generic;
 using System.Linq;
 using MeloongCore;
@@ -11,6 +12,9 @@ namespace PCLCS;
 // Plain Craft Launcher 2/Modules/Minecraft/ModComp.cs (CompFile), CE Plain Craft Launcher 2/LICENCE; LF LICENCE.
 // LF ResourceVersion.vb and its historical Newtonsoft/JArray schema remain the behavior source.
 public static class ResourceVersionRules {
+    internal static BigInteger CurseForgeFileId(string id) =>
+        BigInteger.Parse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+
     private static bool Same(string? left, string? right) => string.Equals(left ?? "", right ?? "", StringComparison.Ordinal);
 
     public static TVersion FromPlatformJson<TVersion>(JObject data, ResourceTypes expectedResourceType, Func<TVersion> create)
@@ -34,8 +38,8 @@ public static class ResourceVersionRules {
             result.Hash = ((JArray)data["hashes"]!).ToList().FirstOrDefault(value => value["algo"]!.ToObject<int>() == 1)?["value"]?.ToString().ToLowerInvariant();
             result.Hash ??= ((JArray)data["hashes"]!).ToList().FirstOrDefault(value => value["algo"]!.ToObject<int>() == 2)?["value"]?.ToString().ToLowerInvariant();
             string url = (string?)data["downloadUrl"] ?? "";
-            if (url == "") {
-                long fileId = (long)data["id"]!;
+            if (string.IsNullOrWhiteSpace(url)) {
+                BigInteger fileId = CurseForgeFileId(result.Id!);
                 url = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{result.FileName}";
             }
             result.DownloadUrls = ParseCurseForgeDownloadUrls(url.Replace(result.FileName!, StringUtils.UrlEscape(result.FileName!)));
