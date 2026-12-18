@@ -28,8 +28,9 @@ public partial class ResourceProjectModelData {
     public readonly ResourcePlatforms Platform;
     public readonly ResourceTypes Types;
     public readonly string? Slug, Id;
-    // 兼容原有调用方，超出 Int32 范围的文件 ID 仅在完整列表中提供。
+    /// <summary>兼容旧调用方，仅包含能用 Int32 表示的 ID。需要完整列表时请改用 <see cref="AllCurseForgeFileIds"/>。</summary>
     public readonly List<int>? CurseForgeFileIds;
+    /// <summary>项目元数据中列出的全部 CurseForge 文件 ID，包含超过 Int32 范围的值。</summary>
     [JsonIgnore] public IReadOnlyList<BigInteger>? AllCurseForgeFileIds { get; }
     public readonly string? RawName, Description, Website;
     public readonly DateTime LastUpdate;

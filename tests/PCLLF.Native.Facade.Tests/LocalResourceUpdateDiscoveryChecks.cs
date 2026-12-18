@@ -42,9 +42,10 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             }
             var cache = new JObject { ["version"] = Versions.LocalModCacheVersion };
             bool cachedUpdate = scenario.StartsWith("cf-cached-", StringComparison.Ordinal);
+            string cachedLog = $"https://www.curseforge.com/minecraft/mc-mods/fixture/files/{nextId}";
             if (cachedUpdate) {
                 entry.UpdateFile = ReadVersion(nextCf, ResourceTypes.Mod);
-                entry.ChangelogUrls.Add("https://www.curseforge.com/minecraft/mc-mods/fixture/files/10406712");
+                entry.ChangelogUrls.Add(cachedLog);
             }
             if (scenario is "cf-null-url" or "cf-cached-null-url") nextCf["downloadUrl"] = null;
             if (scenario == "cf-empty-url") nextCf["downloadUrl"] = "";
@@ -58,6 +59,7 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                 entry.ChangelogUrls.Clear();
             }
             string cachePath = Path.Combine(folder, @"Cache\LocalMod.json");
+            if (cachedUpdate) MeloongCore.FileUtils.Write(cachePath, cache.ToString());
             if (scenario == "cf-broader") {
                 // A different folder finished migrating the shared cache after this load took its snapshot.
                 MeloongCore.FileUtils.Write(cachePath, new JObject { ["version"] = Versions.LocalModCacheVersion,
@@ -109,12 +111,24 @@ internal static class LocalResourceUpdateDiscoveryChecks {
                 Native.Check(entry.UpdateFile?.Id == nextId && entry.ChangelogUrls.Count == sources &&
                     entry.UpdateFile.DownloadUrls!.Count == sources, "Incorrect platform selection for " + scenario);
             }
-            if (offline) {
-                Native.Check(!entry.OnlineDataLoaded && entry.ChangelogUrls.Count == 1 &&
-                    (string?)cache[cacheKey]!["UpdateFile"]?["Id"] == nextId, "Lookup failure removed the cached update");
-            } else if (cachedUpdate) {
-                Native.Check(entry.ChangelogUrls.Count == 0 && cache[cacheKey]!["UpdateFile"] is null &&
-                    cache[cacheKey]!["ChangelogUrls"] is JArray { Count: 0 }, "Stale update persisted for " + scenario);
+            if (cachedUpdate) {
+                // Read the file back into a fresh entry. LoadOnline also mutates its input cache before writing.
+                var saved = JObject.Parse(MeloongCore.FileUtils.TryReadAsString(cachePath)!);
+                var restored = new Local(new FileInfo(file), services);
+                restored.FromJson((JObject)saved[cacheKey]!);
+                Native.Check(restored.Project?.Id == "123" && restored.OnlineDataLoaded == !offline,
+                    "Refresh result was not persisted for " + scenario);
+                if (offline) {
+                    Native.Check(restored.UpdateFile?.Id == nextId && restored.UpdateFile.Hash == newHash &&
+                        restored.ChangelogUrls.SequenceEqual(new[] { cachedLog }),
+                        "Lookup failure removed the cached update or its changelog");
+                } else {
+                    Native.Check(!restored.HasUpdate && restored.ChangelogUrls.Count == 0,
+                        "Stale update persisted for " + scenario);
+                }
+                Native.Check(entry.OnlineDataLoaded == restored.OnlineDataLoaded &&
+                    entry.ChangelogUrls.SequenceEqual(restored.ChangelogUrls) && entry.UpdateFile?.Id == restored.UpdateFile?.Id,
+                    "Update state differs after reloading " + scenario);
             }
             if (scenario == "cf-broader") {
                 JObject project = entry.Project!.ToJson();
