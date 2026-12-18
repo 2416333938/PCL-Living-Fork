@@ -77,8 +77,7 @@ public sealed partial class LocalResourceLoaderEngine<TLocal, TProject, TVersion
             "{\"fileIds\": [" + string.Join(",", updateFileIds.Keys) + "]}", "application/json")["data"]!;
         Dictionary<TLocal, TVersion> updates = new();
         foreach (JToken json in files) {
-            // 更新检查只接受 API 提供的地址，解析版本时生成的备用链接不能证明文件可下载。
-            if ((bool?)json["isAvailable"] == false || string.IsNullOrWhiteSpace((string?)json["downloadUrl"])) continue;
+            if (!ResourceVersionRules.HasCurseForgeDownload(json)) continue;
             TVersion file = host.ReadVersion((JObject)json, ResourceTypes.Mod);
             if (!file.DownloadAvailable) continue;
             if (json["gameVersions"]?.Any(version=>version.ToString()==vanillaVersion)!=true) continue;

@@ -19,6 +19,10 @@ public static class ResourceVersionRules {
         return BigInteger.Parse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    // 自动更新和依赖补全要求 API 提供下载地址，不能用解析版本时的备用地址替代。
+    internal static bool HasCurseForgeDownload(JToken file) =>
+        (bool?)file["isAvailable"] != false && !string.IsNullOrWhiteSpace((string?)file["downloadUrl"]);
+
     private static bool Same(string? left, string? right) => string.Equals(left ?? "", right ?? "", StringComparison.Ordinal);
 
     public static TVersion FromPlatformJson<TVersion>(JObject data, ResourceTypes expectedResourceType, Func<TVersion> create)

@@ -20,8 +20,8 @@ public static class LocalModCacheSync {
     internal static Generation Current { get; private set; } = new();
     public static void Clear(string path) {
         lock (Gate) {
-            FileUtils.Delete(path);
             Current = new Generation();
+            FileUtils.Delete(path);
         }
     }
 }

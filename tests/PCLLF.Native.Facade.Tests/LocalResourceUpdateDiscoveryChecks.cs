@@ -7,7 +7,7 @@ namespace PCLLF.Native.Facade.Tests;
 
 internal static class LocalResourceUpdateDiscoveryChecks {
     internal static void Run(string fixtureRoot) {
-        foreach (string scenario in new[] { "mr-narrower", "mr-broader", "mr-wrong-loader", "mr-wrong-game", "mr-secondary-file", "cross-platform-dates", "cf-broader", "cf-wrong-loader", "cf-null-url", "cf-empty-url", "cf-missing-url", "cf-unavailable", "cf-cached-null-url", "cf-cached-unavailable", "cf-cached-offline", "both-newest", "both-reversed", "both-identical", "cf-clear-cache", "cf-canceled-write" }) {
+        foreach (string scenario in new[] { "mr-narrower", "mr-broader", "mr-wrong-loader", "mr-wrong-game", "mr-secondary-file", "cross-platform-dates", "cf-broader", "cf-wrong-loader", "cf-null-url", "cf-empty-url", "cf-whitespace-url", "cf-missing-url", "cf-unavailable", "cf-cached-null-url", "cf-cached-unavailable", "cf-cached-offline", "both-newest", "both-reversed", "both-identical", "cf-clear-cache", "cf-canceled-write" }) {
             string folder=Path.Combine(fixtureRoot,"mod-update-discovery",scenario); Directory.CreateDirectory(Path.Combine(folder,"Cache"));
             string file=Path.Combine(folder,"installed.jar"); File.WriteAllText(file,"owned update fixture");
             string installedHash=new('a',40), newHash=new('b',40);
@@ -49,6 +49,7 @@ internal static class LocalResourceUpdateDiscoveryChecks {
             }
             if (scenario is "cf-null-url" or "cf-cached-null-url") nextCf["downloadUrl"] = null;
             if (scenario == "cf-empty-url") nextCf["downloadUrl"] = "";
+            if (scenario == "cf-whitespace-url") nextCf["downloadUrl"] = "  \t";
             if (scenario == "cf-missing-url") nextCf.Remove("downloadUrl");
             if (scenario is "cf-unavailable" or "cf-cached-unavailable") nextCf["isAvailable"] = false;
             var target=new McVersion("1.20.1",true); target.ModLoaderVersions[cfOnly?ModLoaders.Forge:ModLoaders.Fabric]="fixture";
