@@ -1509,6 +1509,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         if (NavigationSurface.Width != layoutWidth) NavigationSurface.Width = layoutWidth;
         UpdateRailReveal();
         RailToggleRotation.Angle = 180 * value;
+        DownloadThreadsOffset.X = RailExpandDelta * value / 2;
         // Labels: expanding, they follow the growing width one after another from top to bottom (each slides in and
         // settles); collapsing, they all leave quickly in the first part of the travel so the rail shrinks clean.
         for (int index = 0; index < _railLabels.Length; index++)
@@ -2567,6 +2568,29 @@ public partial class GlassLauncherView : UserControl, IDisposable
         ScheduleLayout();
     }
 
+    private (int Active, int Limit) _downloadThreads;
+    private SpringMotion _downloadPop;
+
+    internal void SetDownloadThreads(int active, int limit)
+    {
+        if (_downloadThreads == (active, limit)) return;
+        _downloadThreads = (active, limit);
+        if (limit <= 0) {
+            DownloadThreads.Visibility = Visibility.Collapsed;
+            ThreadFigure.Data = null;
+            return;
+        }
+        DownloadThreads.Visibility = Visibility.Visible;
+        ThreadFigure.Data = global::PCL.GlassTideProgress.CreateRailFigure(this, active.ToString(), "/" + limit);
+        AutomationProperties.SetName(DownloadThreads, $"下载线程 {active} / {limit}");
+        if (!ShouldSnapMotion && IsLoaded) {
+            _downloadPop ??= new SpringMotion(this, 1, v => DownloadThreadsPop.ScaleX = DownloadThreadsPop.ScaleY = v,
+                new SpringParameters(.28, .55));
+            _downloadPop.Snap(1.09);
+            _downloadPop.Retarget(1);
+        }
+    }
+
     internal void UpdateNavigationRows()
     {
         double height = ActualHeight > 0 && ActualHeight < 515 ? 44 : (double)Resources["WorkspaceNavRowHeight"];
@@ -3156,6 +3180,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         _expansionMotion.Dispose();
         _railMotion.Dispose();
         _railExpandMotion.Dispose();
+        _downloadPop?.Dispose();
         _navigationMotion.Dispose();
         _navSelectionFade.Dispose();
         _sidebarSelectionMotion.Dispose();

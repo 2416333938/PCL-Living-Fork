@@ -20,13 +20,13 @@ internal sealed class GlassSearchField : Grid
     private readonly TextBox _input;
     private readonly TextBlock _hint;
 
-    internal GlassSearchField(TextBox input, string placeholder, Action search, bool frosted = false, Action? afterClear = null)
+    internal GlassSearchField(TextBox input, string placeholder, Action search, bool frosted = false, Action? afterClear = null, bool live = false)
     {
         _input = input;
         GlassPageLayout.PreserveRowSize(this);
         var resources = GlassPageResources.GetSharedResources();
         input.Style = (Style)resources["GlassPresentationSearchBox"];
-        input.Padding = new Thickness(32, 0, ClearWidth + SearchWidth + ActionInset + 4, 0);
+        input.Padding = new Thickness(32, 0, ClearWidth + (live ? 0 : SearchWidth) + ActionInset + 4, 0);
 
         if (frosted)
         {
@@ -64,6 +64,7 @@ internal sealed class GlassSearchField : Grid
         AutomationProperties.SetName(clear, "清空搜索");
         var submit = new Button {
             Content = "搜索", Style = buttonStyle, Width = SearchWidth, Height = ClearWidth, FontSize = 13,
+            Visibility = live ? Visibility.Collapsed : Visibility.Visible,
             ToolTip = "搜索（Enter）"
         };
         AutomationProperties.SetName(submit, "搜索");

@@ -1,3 +1,5 @@
+extern alias classic;
+using Classic = classic::PCL;
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
@@ -27,7 +29,8 @@ internal static class VisualAssetChecks
         DesktopCompatibilityChecks.WebP(environment.Root);
         using (Scope scope = new(environment))
         {
-            VisualAssetBackgroundChecks.Run(environment);
+            CheckClassicPages(scope);
+            VisualAssetGalleryChecks.CheckWorkbench(scope);
             VisualAssetThumbnailChecks.Run(scope);
             VisualAssetIconChecks.Run(scope);
             foreach (var (family, minimum) in VisualAssetOriginalChecks.Minimum)
@@ -39,6 +42,32 @@ internal static class VisualAssetChecks
         environment.AssertNoForbiddenIo();
         Console.WriteLine("PASS visual-assets: all original gallery/background/icon and real thumbnail-controller assertions; actual Main cards, image loader, settings page, URI repair and instance/cache paths. Independent original source oracle remains separate; no external viewer/game/profile used.");
     }
+    private static void CheckClassicPages(Scope scope)
+    {
+        var app = Application.Current;
+        var resources = app.Resources;
+        var animation = Classic.ModAnimation.AniControlEnabled;
+        var settings = Classic.Settings.Entries.Values.Select(entry => (entry.ValueCache, Saved: entry.ValueCache.ToArray())).ToArray();
+        try {
+            app.Resources = new Classic.ClassicApplicationResources();
+            Classic.ModAnimation.AniControlEnabled = animation + 1;
+            Classic.Settings.Entries["UiLauncherColorMode"].ValueCache[""] = 0;
+            Classic.Settings.Entries["UiBackgroundMode"].ValueCache[""] = 0;
+            Classic.Settings.Entries["UiBackgroundColorful"].ValueCache[""] = true;
+            Classic.Settings.Entries["UiBackgroundOpacity"].ValueCache[""] = 748;
+            Classic.ModSecret.ThemeRefresh(0);
+            VisualAssetBackgroundChecks.Run(scope);
+            VisualAssetGalleryChecks.Run(scope);
+        } finally {
+            app.Resources = resources;
+            Classic.ModAnimation.AniControlEnabled = animation;
+            foreach (var (cache, saved) in settings) {
+                cache.Clear();
+                foreach (var pair in saved) cache[pair.Key] = pair.Value;
+            }
+        }
+    }
+
     internal static void Check(string family, int line, bool condition, string detail = "")
     {
         Native.Check(VisualAssetOriginalChecks.Expected.TryGetValue(family, out HashSet<int>? ids) && ids.Contains(line), "Unknown visual assertion ID: " + family + ':' + line);

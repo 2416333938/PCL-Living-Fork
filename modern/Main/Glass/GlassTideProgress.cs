@@ -91,24 +91,31 @@ internal sealed class GlassTideProgress : Grid
     {
         if (figure == _posterText) return;
         _posterText = figure;
-        double pixels = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         int dot = figure.IndexOf('.');
+        _posterSolid.Data = _posterEcho.Data = CreateRailFigure(this, figure[..dot], figure[dot..], "%");
+    }
+
+    internal static Geometry CreateRailFigure(Visual host, string primary, string secondary, string unitText = "")
+    {
+        double pixels = VisualTreeHelper.GetDpi(host).PixelsPerDip;
         FormattedText Format(string text, double size) => new(text, System.Globalization.CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight, PosterTypeface, size, Brushes.Black, pixels);
-        var digits = Format(figure[..dot], 40);
-        var decimals = Format(figure[dot..], 26);
-        var unit = Format("%", 16);
+        var digits = Format(primary, 40);
+        var decimals = Format(secondary, 26);
         var group = new GeometryGroup { FillRule = FillRule.Nonzero };
         group.Children.Add(digits.BuildGeometry(new Point(0, 0)));
         double decimalsStart = digits.WidthIncludingTrailingWhitespace + 1;
         group.Children.Add(decimals.BuildGeometry(new Point(decimalsStart, digits.Baseline - decimals.Baseline)));
-        group.Children.Add(unit.BuildGeometry(new Point(decimalsStart + decimals.WidthIncludingTrailingWhitespace + 2, digits.Baseline - unit.Baseline - 1)));
+        if (unitText.Length > 0) {
+            var unit = Format(unitText, 16);
+            group.Children.Add(unit.BuildGeometry(new Point(decimalsStart + decimals.WidthIncludingTrailingWhitespace + 2, digits.Baseline - unit.Baseline - 1)));
+        }
         // Glyph outlines carry the font's side bearings and line space; move the ink itself to the origin so centring
         // (after the quarter turn) centres the figure, not its text box.
         Rect ink = group.Bounds;
         group.Transform = new TranslateTransform(-ink.X, -ink.Y);
         group.Freeze();
-        _posterSolid.Data = group; _posterEcho.Data = group;
+        return group;
     }
 
     internal GlassTideProgress(double cornerRadius, string? stopText = null)

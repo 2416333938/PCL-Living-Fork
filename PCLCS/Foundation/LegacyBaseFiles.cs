@@ -83,7 +83,7 @@ public static partial class LegacyBaseOperations {
     public static void WriteIni(string fileName, string key, string? value, ConcurrentDictionary<string, ConcurrentDictionary<string, string>> cache) {
         try {
             string normalized = IniPath(fileName);
-            if (MmcIniConfiguration.QueueOrAdmit(normalized, key, value, cache, out var admission)) return;
+            if (MmcIniConfiguration.QueueOrAdmit(normalized, [(NormalizeIniKey(key), value)], cache, out var admission)) return;
             using (admission) UpdateIniValueCore(normalized, key, _ => value, cache);
         } catch (Exception ex) { Logger.Error(ex, $"写入文件失败（{fileName} → {key}:{value}）", LogBehavior.Toast); }
     }
@@ -102,15 +102,37 @@ public static partial class LegacyBaseOperations {
 
     public static void UpdateIniValues(string fileName, IReadOnlyDictionary<string, string> values,
         ConcurrentDictionary<string, ConcurrentDictionary<string, string>> cache, CancellationToken token) {
-        var writes = values.Select(pair => (Key: NormalizeIniKey(pair.Key), Value: pair.Value.ReplaceLineEndings(""))).ToArray();
+        var writes = values.Select(pair => (Key: NormalizeIniKey(pair.Key), Value: (string?)pair.Value.ReplaceLineEndings(""))).ToArray();
         fileName = IniPath(fileName);
         using var admission = MmcIniConfiguration.AdmitSynchronousUpdate(fileName, writes.Select(write => write.Key).ToArray(), token);
+        UpdateIniValuesCore(fileName, writes, cache, token);
+    }
+
+    public static void WriteInstanceCache(string fileName, IReadOnlyDictionary<string, string?> values,
+        ConcurrentDictionary<string, ConcurrentDictionary<string, string>> cache) {
+        try {
+            fileName = IniPath(fileName);
+            var writes = values.Select(pair => (Key: NormalizeIniKey(pair.Key), Value: pair.Value?.ReplaceLineEndings(""))).ToArray();
+            if (MmcIniConfiguration.QueueOrAdmit(fileName, writes, cache, out var admission)) return;
+            using (admission) UpdateIniValuesCore(fileName, writes, cache, CancellationToken.None, skipUnchanged: true);
+        } catch (Exception ex) { Logger.Error(ex, $"写入实例缓存失败（{fileName}）", LogBehavior.Toast); }
+    }
+
+    private static void UpdateIniValuesCore(string fileName, ReadOnlySpan<(string Key, string? Value)> writes,
+        ConcurrentDictionary<string, ConcurrentDictionary<string, string>> cache, CancellationToken token, bool skipUnchanged = false) {
         lock (IniLock(fileName)) {
             token.ThrowIfCancellationRequested();
             byte[]? before = FileUtils.Exists(fileName) ? FileUtils.ReadAsBytes(fileName) : null;
             string text = before is null ? "" : DecodeLegacyText(before);
             string replacement = text;
-            foreach (var write in writes) replacement = ReplaceIniValue(replacement, write.Key, write.Value);
+            var current = skipUnchanged ? ParseIni(text) : null;
+            foreach (var write in writes) {
+                if (current != null) {
+                    current.TryGetValue(write.Key, out var old);
+                    if (string.Equals(old, write.Value, StringComparison.Ordinal)) continue;
+                }
+                replacement = ReplaceIniValue(replacement, write.Key, write.Value);
+            }
             token.ThrowIfCancellationRequested();
             SaveIniSnapshot(fileName, before, text, replacement, cache);
         }

@@ -154,6 +154,19 @@ internal static class MmcConfigurationTests {
             Equal("ordinary-sync", LegacyBaseOperations.ParseIni(File.ReadAllText(file))["CustomInfo"]);
         }
         provider.Save(); Equal("busy-queued", LegacyBaseOperations.ParseIni(File.ReadAllText(file))["CustomInfo"]);
+        LegacyBaseOperations.WriteIni(file, "VersionForge", "old", cache);
+        using (var gate = fixture.Lease()) {
+            Task batch = Task.Run(() => LegacyBaseOperations.WriteInstanceCache(file, new Dictionary<string, string?> {
+                ["VersionForge"] = null, ["VersionFabric"] = "new", ["Info"] = "Fabric"
+            }, cache));
+            Equal(true, batch.Wait(3000));
+            Equal("old", LegacyBaseOperations.ParseIni(File.ReadAllText(file))["VersionForge"]);
+            Equal("new", LegacyBaseOperations.ReadIni(file, "VersionFabric", "", cache));
+        }
+        provider.Save();
+        var updated = LegacyBaseOperations.ParseIni(File.ReadAllText(file));
+        Equal(false, updated.ContainsKey("VersionForge"));
+        Equal("new", updated["VersionFabric"]); Equal("Fabric", updated["Info"]); Equal("busy-queued", updated["CustomInfo"]);
         using (var quiet = MmcConfigurationCoordinator.Quiesce(fixture.Root))
         using (var lease = fixture.Lease())
         using (var scope = quiet.OpenStructuralWrite(lease, 0)) {

@@ -303,6 +303,7 @@
                     <Grid x:Name="NavigationRailContent" ClipToBounds="True">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="62" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <Grid x:Name="NavigationButtons" Grid.Row="1" VerticalAlignment="Top" Margin="8,12,8,0">
@@ -385,8 +386,22 @@
                                 </Grid>
                             </Button>
                         </Grid>
+                        <Grid x:Name="DownloadThreads" Grid.Row="2" Width="62" HorizontalAlignment="Left" Margin="0,4,0,52"
+                              Visibility="Collapsed" IsHitTestVisible="False" ClipToBounds="True">
+                            <Grid.RenderTransform><TranslateTransform x:Name="DownloadThreadsOffset" /></Grid.RenderTransform>
+                            <Viewbox StretchDirection="DownOnly" Margin="4">
+                                <Grid RenderTransformOrigin="0.5,0.5" Margin="5">
+                                    <Grid.LayoutTransform><RotateTransform Angle="-90" /></Grid.LayoutTransform>
+                                    <Grid.RenderTransform><ScaleTransform x:Name="DownloadThreadsPop" /></Grid.RenderTransform>
+                                    <Path Stroke="{DynamicResource GlassTextBrush}" StrokeThickness="1.1" Opacity="0.4" Data="{Binding Data, ElementName=ThreadFigure}">
+                                        <Path.RenderTransform><TranslateTransform X="4" Y="4" /></Path.RenderTransform>
+                                    </Path>
+                                    <Path x:Name="ThreadFigure" Fill="{DynamicResource GlassTextBrush}" />
+                                </Grid>
+                            </Viewbox>
+                        </Grid>
                         <!-- The rail toggle stays at the foot of the rail, above the separate account card. -->
-                        <Button x:Name="RailToggleButton" Grid.Row="1" Panel.ZIndex="2" Style="{StaticResource GlassNavButton}" Height="40" Padding="0" Margin="8,0,8,4" VerticalAlignment="Bottom" HorizontalContentAlignment="Stretch" Click="RailToggleButton_Click" ToolTip="展开导航栏" AutomationProperties.Name="展开导航栏">
+                        <Button x:Name="RailToggleButton" Grid.Row="2" Panel.ZIndex="2" Style="{StaticResource GlassNavButton}" Height="40" Padding="0" Margin="8,0,8,4" VerticalAlignment="Bottom" HorizontalContentAlignment="Stretch" Click="RailToggleButton_Click" ToolTip="展开导航栏" AutomationProperties.Name="展开导航栏">
                             <Grid x:Name="RailToggleContent">
                                 <Viewbox x:Name="RailToggleGlyph" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0" RenderTransformOrigin="0.5,0.5">
                                     <Viewbox.RenderTransform>

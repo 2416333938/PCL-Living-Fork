@@ -32,7 +32,7 @@ internal static class MmcSelectionGroupingChecks {
         string primary = Path.Combine(managedRoot, "PCL", "InstanceDefinition.json"); byte[] primaryBefore = File.ReadAllBytes(primary);
         byte[] ordinaryBefore = File.ReadAllBytes(ordinaryJson);
         try {
-            var page = new GlassInstanceSelectionPage(FileTaskShell.Install());
+            using var page = new GlassInstanceSelectionPage(FileTaskShell.Install());
             Set(Card.API);
             Check("MMC 实例 (1)", "Forge 版本 (1)");
             managed.IsStar = ordinary.IsStar = true; Set(Card.Star);
@@ -65,10 +65,10 @@ internal static class MmcSelectionGroupingChecks {
             void Set(Card category) => ModMinecraft.McInstanceList = new() { [category] = [managed, ordinary] };
             List<(string Title, FrameworkElement Element)> Render() {
                 page.Open(loadData: false);
-                Native.Call(typeof(GlassInstanceSelectionPage), "Render", page);
+                page.RenderInstances();
                 var panel = (StackPanel)Native.Get(page, "_groups")!;
                 return panel.Children.OfType<FrameworkElement>().Select(element =>
-                    (Descendants(element).OfType<Expander>().FirstOrDefault()?.Header?.ToString() ?? string.Empty, element)).ToList();
+                    (System.Windows.Automation.AutomationProperties.GetName(Descendants(element).OfType<Expander>().First()), element)).ToList();
             }
             void Check(string mmcTitle, string ordinaryTitle) {
                 var groups = Render();

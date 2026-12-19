@@ -4,6 +4,8 @@ using MeloongCore;
 using Newtonsoft.Json.Linq;
 using PCL;
 using PCLCS;
+using Card = PCL.ModMinecraft.McInstanceCardType;
+using InstanceValue = PCL.ModMinecraft.McInstance;
 
 namespace PCLLF.Native.Facade.Tests;
 // The two generic arguments are closed over the real internal Main DTO types.
@@ -134,8 +136,56 @@ internal static class CloneGroupChecks<TNode, TSet>
         var cards = new Dictionary<ModMinecraft.McInstanceCardType, List<ModMinecraft.McInstance>> {
             [ModMinecraft.McInstanceCardType.OriginalLike] = [sourceInstance, cloneInstance, siblingInstance, grandInstance]
         };
-        var row = new Button { Tag = cloneInstance };
-        using var lease = new System.Threading.ManualResetEventSlim();
+        using var chooser = new GlassInstanceSelectionPage(FileTaskShell.Install());
+        var main = (Panel)Native.Get(chooser, "_groups")!;
+        void Render(Dictionary<Card, List<InstanceValue>> data, bool hidden = false) {
+            ModMinecraft.McInstanceList = data;
+            chooser.ShowHidden = hidden;
+            chooser.RenderInstances();
+        }
+        static IEnumerable<FrameworkElement> Elements(DependencyObject parent) {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<FrameworkElement>()) {
+                yield return child;
+                foreach (var nested in Elements(child)) yield return nested;
+            }
+        }
+        StackPanel? Family(string path) => Elements(main).OfType<StackPanel>().SingleOrDefault(panel => Equals(panel.Tag, path));
+        int Commands(Grid item) => ((Panel)Native.Property(item.GetType(), "Actions").GetValue(item)!).Children
+            .OfType<Button>().Count(b => b.ToolTip is not string hint || !hint.Contains("测试副本"));
+        LauncherApplicationServices.SelectionOwner.Runtime.Instance = sourceInstance;
+        Render(cards);
+        var family = Family(source)!;
+        C(111, family is { Children.Count: 2 }, "Missing source and clone body.");
+        var sourceRow = (Grid)family.Children[0];
+        var expander = Elements(family).OfType<Expander>().First();
+        C(113, ReferenceEquals(sourceRow.Tag, sourceInstance) && !expander.IsExpanded &&
+            !Elements(expander).Any(e => e.Tag is InstanceValue), "Expected lazy initial collapse.");
+        C(115, Commands(sourceRow) == 3, "Source lost favorite/delete/settings.");
+        expander.IsExpanded = true;
+        C(117, Elements(expander).Count(e => e.Tag is InstanceValue) == 2, "Missing sibling or eagerly built grandchild.");
+        var branch = Family(clone)!;
+        C(119, branch is { Children.Count: 2 }, "Clone-of-clone family lost.");
+        var row = (Grid)branch.Children[0];
+        C(121, ReferenceEquals(row.Tag, cloneInstance), "Nested row points at its source.");
+        C(123, Commands(row) == 3, "Nested row lost favorite/delete/settings.");
+        LauncherApplicationServices.SelectionOwner.Runtime.Instance = grandInstance;
+        Render(cards);
+        C(125, Elements(Family(source)!).OfType<Expander>().Count(e => e.IsExpanded) == 2 &&
+            Elements(main).Any(e => ReferenceEquals(e.Tag, grandInstance)), "Selected descendant did not expand its ancestors.");
+        var split = new Dictionary<Card, List<InstanceValue>> {
+            [Card.OriginalLike] = [sourceInstance], [Card.API] = [cloneInstance, siblingInstance, grandInstance], [Card.Star] = [siblingInstance]
+        };
+        Render(split);
+        C(129, main.Children.Count == 2 && Family(source) != null, "Cross-category group or favorite missing.");
+        Render(new() { [Card.OriginalLike] = [sourceInstance], [Card.Hidden] = [cloneInstance] }, true);
+        C(132, main.Children.Count == 1 && Family(source) == null && Elements(main).Any(e => ReferenceEquals(e.Tag, cloneInstance)),
+            "Hidden clone should stand alone.");
+        var worker = new RedoableWorker((Action)(() => { }));
+        C(135, ModMinecraft.McInstanceLock.TryAcquire(worker, sourceInstance.PathVersion), "Cannot lock source.");
+        try {
+            Render(split);
+            C(138, Family(source) == null && main.Children.Count == 2 && Family(clone) != null, "Locked source hid its clones.");
+        } finally { ModMinecraft.McInstanceLock.Release(worker, sourceInstance.PathVersion); }
         var target = PCLCS.InstanceSelectionPageController<ModMinecraft.McInstance, ModMinecraft.McInstance.McInstanceState, ModMinecraft.McInstanceCardType, InstanceCloneGroupNode, InstanceCloneGroupSet>.ResolveDeleteTarget(row, cloneInstance);
         C(146, ReferenceEquals(target, cloneInstance), "Delete target did not come from its own row Tag.");
         Reject(147, () => PCLCS.InstanceSelectionPageController<ModMinecraft.McInstance, ModMinecraft.McInstance.McInstanceState, ModMinecraft.McInstanceCardType, InstanceCloneGroupNode, InstanceCloneGroupSet>.ResolveDeleteTarget(row, sourceInstance), "Mismatched delete target was accepted.");
@@ -162,11 +212,62 @@ internal static class CloneGroupChecks<TNode, TSet>
     private static void ClonePage(CloneFixture f, string versions, ModMinecraft.McInstance source,
         ModMinecraft.McInstance clone, ModMinecraft.McInstance orphan, ModMinecraft.McInstance bad)
     {
+        void C(int line, bool value, string message) => f.Check("Test-InstanceCloneGroups.ps1", line, value, message);
         var previous = LauncherInstanceContext.Instance;
         try {
             LauncherInstanceContext.Instance = source;
             var page = new PageInstanceClone();
-            Native.Check(page.FindName("TextName") is not null, "The native clone workspace has no name editor.");
+            page.Refresh();
+            foreach (string part in new[] { "TextName", "BtnClone", "BtnMigrate", "LabSource", "LabOrigin",
+                "LabValidation", "CardOrigin", "CheckSaves", "CheckScreenshots", "CheckServers" })
+                C(72, page.FindName(part) != null, "Missing clone part " + part);
+            var name = page.TextName;
+            C(74, name.Text == source.Name + " - 测试" && page.LabSource.Text == "当前版本：" + source.Name &&
+                page.CardOrigin.Visibility == Visibility.Collapsed && page.BtnClone.IsEnabled, "Invalid clone defaults.");
+            var rules = (List<Validate>)Native.Get(page, "nameRules")!;
+            C(75, rules.Count == 1 && rules[0] is ValidateFolderName rule && CloneFixture.SamePath(rule.Folder, versions), "Wrong validator folder.");
+            foreach (var option in new[] { page.CheckSaves, page.CheckScreenshots, page.CheckServers })
+                C(76, !option.IsThreeState && option.IsChecked == false, "Invalid copy option defaults.");
+            page.CheckSaves.IsChecked = page.CheckServers.IsChecked = true;
+            name.Text = source.Name;
+            C(79, !page.BtnClone.IsEnabled && page.LabValidation.Visibility == Visibility.Visible &&
+                page.LabValidation.Text == "同名版本已存在，请使用新的测试版本名称。", "Existing instance name accepted.");
+            name.Text = "invalid:name";
+            C(81, !page.BtnClone.IsEnabled && !string.IsNullOrWhiteSpace(page.LabValidation.Text), "Invalid clone name accepted.");
+            var before = Directory.GetDirectories(versions).ToHashSet();
+            void TryClone() => Native.Call(typeof(PageInstanceClone), "CloneVersion", page);
+            TryClone();
+            C(84, !InstanceClonerUi.IsBusy && before.SetEquals(Directory.GetDirectories(versions)), "Invalid clone dispatched.");
+            name.Text = "ui-clone-valid";
+            page.Refresh();
+            C(86, page.BtnClone.IsEnabled && page.LabValidation.Visibility == Visibility.Collapsed && name.Text == "ui-clone-valid" &&
+                page.CheckSaves.IsChecked == true && page.CheckServers.IsChecked == true && page.CheckScreenshots.IsChecked == false, "Lost clone edits.");
+            LauncherInstanceContext.Instance = clone;
+            TryClone();
+            C(89, !InstanceClonerUi.IsBusy && before.SetEquals(Directory.GetDirectories(versions)), "Stale owner dispatched clone.");
+            page.Refresh();
+            C(91, name.Text == clone.Name + " - 测试" && page.CardOrigin.Visibility == Visibility.Visible &&
+                page.LabOrigin.Text.StartsWith("来源版本：" + source.Name, StringComparison.Ordinal) && page.BtnMigrate.IsEnabled, "Missing migration origin.");
+            LauncherInstanceContext.Instance = orphan;
+            page.Refresh();
+            C(93, page.CardOrigin.Visibility == Visibility.Collapsed, "Missing source still actionable.");
+            LauncherInstanceContext.Instance = bad;
+            page.Refresh();
+            C(95, page.CardOrigin.Visibility == Visibility.Visible && !page.BtnMigrate.IsEnabled &&
+                page.LabOrigin.Text == "副本来源记录不可用，无法自动迁移。请在资源管理器中检查版本目录。", "Bad origin was not reported.");
+            LauncherInstanceContext.Instance = source;
+            Native.Call(typeof(PageInstanceClone), "PageLoaded", page);
+            try {
+                name.Text = "ui-retained-on-changed";
+                InstanceClonerUi.ManagedChanged();
+                C(99, name.Text == "ui-retained-on-changed", "Changed discarded name.");
+                LauncherInstanceContext.Instance = clone;
+                InstanceClonerUi.ManagedChanged();
+                C(101, name.Text == clone.Name + " - 测试" && page.LabSource.Text == "当前版本：" + clone.Name, "Owner change ignored.");
+            } finally { Native.Call(typeof(PageInstanceClone), "PageUnloaded", page); }
+            LauncherInstanceContext.Instance = source;
+            InstanceClonerUi.ManagedChanged();
+            C(104, page.LabSource.Text == "当前版本：" + clone.Name, "Unloaded page retained Changed subscription.");
         } finally { LauncherInstanceContext.Instance = previous; }
     }
 }

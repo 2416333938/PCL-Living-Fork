@@ -39,10 +39,11 @@ public sealed class InstanceCloneGroupsEngine<TNode, TSet>
         try {
             string? versions = Path.GetDirectoryName(versionFolder);
             if (!string.Equals(Path.GetFileName(versions), "versions", StringComparison.OrdinalIgnoreCase)) return null;
-            ensureNoLinks(versionFolder);
             string marker = Path.Combine(versionFolder, "PCL", "CloneOrigin.json");
-            ensureNoLinks(marker);
+            // Rule out ordinary instances with one metadata query. Check all links before opening a marker.
             if (!File.Exists(marker)) return null;
+            ensureNoLinks(versionFolder);
+            ensureNoLinks(marker);
             JObject data;
             using (FileStream input = new(marker, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 if (input.Length > MaximumOriginBytes) return null;

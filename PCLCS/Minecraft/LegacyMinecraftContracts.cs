@@ -19,7 +19,9 @@ public sealed class LegacyMinecraftInstanceHost<TInstance> where TInstance : cla
     public Action<string, int, TInstance> WriteInteger = null!;
     public Action<string, bool, TInstance> WriteBoolean = null!;
     public Func<string, string, string?, string?> ReadIni = null!;
+    public Func<string, IReadOnlyDictionary<string, string>?>? ReadIniValues;
     public Action<string, string, string?> WriteIni = null!;
+    public Action<string, IReadOnlyDictionary<string, string?>>? WriteInstanceCache;
     public Action<string> ClearIniCache = null!;
     public Action<TInstance> ClearInstanceSettingsCache = null!;
     public Func<bool> OnUiThread = null!;

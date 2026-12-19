@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using MeloongCore;
 using MeloongCore.Extensions;
@@ -11,12 +12,15 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
     where TSelf : LegacyMcInstance<TSelf, TState, TCard>
     where TState : struct, Enum where TCard : struct, Enum {
     private string? Ini(string key, string? defaultValue = "") => host.ReadIni(PathVersion + "PCL\\Setup.ini", key, defaultValue);
-    private void WriteIni(string key, string? value) => host.WriteIni(PathVersion + "PCL\\Setup.ini", key, value);
 
     public bool Check() {
         MmcInstanceInspection managed = MmcInstanceInspector.Read(PathVersion);
         UsesMmcBackend = !managed.IsLegacy;
         if (!managed.IsLegacy || !managed.Management.ObservationComplete) return ApplyManagedView(managed);
+        return CheckLegacy();
+    }
+
+    private bool CheckLegacy() {
         if (!DirectoryUtils.Exists(PathVersion)) {
             StateCode = 0;
             Info = "未找到版本 " + Name;
@@ -66,7 +70,7 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
                 ApplyManagedView(managed);
                 return Self;
             }
-            if (Check()) {
+            if (CheckLegacy()) {
                 switch (Version.VanillaName) {
                     case "Unknown": StateCode = 0; break;
                     case "Old": StateCode = 5; break;
@@ -81,7 +85,8 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
                         break;
                 }
             }
-            Logo = host.ReadVersionLogo(PathVersion + "PCL\\Setup.ini", "");
+            // Logo normalizes storage URIs. Include a necessary migration in the same save.
+            Logo = Ini("Logo");
             if (string.IsNullOrEmpty(Logo) || !Conversions.ToBoolean(Ini("LogoCustom", Conversions.ToString(false)))) {
                 Logo = host.ImagePath() + (StateCode switch {
                     1 => "Blocks/Grass.png",
@@ -99,21 +104,7 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
             RefreshInfo();
             IsStar = Conversions.ToBoolean(Ini("IsStar", Conversions.ToString(false)));
             CardCode = Conversions.ToInteger(Ini("DisplayType", "0"));
-            if (DirectoryUtils.Exists(PathVersion)) {
-                WriteIni("State", Conversions.ToString(StateCode));
-                WriteIni("Info", Info);
-                host.WriteVersionLogo(PathVersion + "PCL\\Setup.ini", LogoForStorage);
-            }
-            if (StateCode != 0 && Version.Reliable) {
-                WriteIni("ReleaseTime", ReleaseTime.ToString("yyyy'-'MM'-'dd HH':'mm"));
-                WriteIni("VersionFabric", Version.ModLoaders.HasFlagF(ModLoaders.Fabric) ? Version.ModLoaderVersions[ModLoaders.Fabric] : null);
-                WriteIni("VersionOptiFine", Version.OptiFineAsMod ? null : Version.OptiFine);
-                WriteIni("VersionLiteLoader", Conversions.ToString(Version.ModLoaders.HasFlagF(ModLoaders.LiteLoader)));
-                WriteIni("VersionForge", Version.ModLoaders.HasFlagF(ModLoaders.Forge) ? Version.ModLoaderVersions[ModLoaders.Forge] : null);
-                WriteIni("VersionNeoForge", Version.ModLoaders.HasFlagF(ModLoaders.NeoForge) ? Version.ModLoaderVersions[ModLoaders.NeoForge] : null);
-                WriteIni("VersionVanillaName", Version.VanillaName);
-                WriteIni("VersionVanilla", Version.Vanilla.ToString());
-            }
+            if (DirectoryUtils.Exists(PathVersion)) SaveInstanceCache();
         } catch (Exception ex) {
             Info = ex.GetDisplay(false);
             Logo = host.ImagePath() + "Blocks/RedstoneBlock.png";
@@ -126,6 +117,25 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
     }
     public bool IsLoaded;
 
+    private void SaveInstanceCache() {
+        var fields = new Dictionary<string, string?>(11) {
+            ["State"] = Conversions.ToString(StateCode), ["Info"] = Info, ["Logo"] = LogoForStorage
+        };
+        if (StateCode != 0 && Version.Reliable) {
+            fields["ReleaseTime"] = ReleaseTime.ToString("yyyy'-'MM'-'dd HH':'mm");
+            fields["VersionFabric"] = Version.ModLoaderVersions.GetValueOrDefault(ModLoaders.Fabric);
+            fields["VersionOptiFine"] = Version.OptiFineAsMod ? null : Version.OptiFine;
+            fields["VersionLiteLoader"] = Conversions.ToString(Version.ModLoaders.HasFlagF(ModLoaders.LiteLoader));
+            fields["VersionForge"] = Version.ModLoaderVersions.GetValueOrDefault(ModLoaders.Forge);
+            fields["VersionNeoForge"] = Version.ModLoaderVersions.GetValueOrDefault(ModLoaders.NeoForge);
+            fields["VersionVanillaName"] = Version.VanillaName;
+            fields["VersionVanilla"] = Version.Vanilla.ToString();
+        }
+        string setup = PathVersion + "PCL\\Setup.ini";
+        if (host.WriteInstanceCache is { } write) write(setup, fields);
+        else foreach (var (key, value) in fields) host.WriteIni(setup, key, value);
+    }
+
     public void RefreshInfo() {
         string? customInfo = Ini("CustomInfo");
         if (!string.IsNullOrEmpty(customInfo)) {
@@ -134,8 +144,9 @@ public partial class LegacyMcInstance<TSelf, TState, TCard>
             Info = VersionDisplayName();
             if (StateCode == 3) Info = LegacyMinecraftText.GetMcFoolName(Version.VanillaName);
             else if (StateCode != 0) {
-                if (host.ReadInteger("VersionServerLogin", Self) == 3) Info += ", 统一通行证验证";
-                if (host.ReadInteger("VersionServerLogin", Self) == 4) Info += ", Authlib 验证";
+                int login = host.ReadInteger("VersionServerLogin", Self);
+                if (login == 3) Info += ", 统一通行证验证";
+                if (login == 4) Info += ", Authlib 验证";
             }
         }
     }
