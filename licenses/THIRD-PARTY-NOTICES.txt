@@ -1156,6 +1156,8 @@ NOTICE.md
 
 完整组件索引和离线协议见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)、[许可清单](licenses/manifest.json) 与 [许可审计](docs/licensing-audit.md)。其中未确认的授权、历史二进制对应源码和资产出处仍明确列为待核实项，不以复制通用协议替代相应证据。
 
+新版 WPF 皮肤库的文件格式和功能设计参考了过氧化氢（@Hydrogen-Peroxide）的独立项目 [Symbio Skin Library](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library)。该项目采用 [MPL-2.0](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library/blob/main/LICENSE)。
+
 工具箱可按用户操作从 PCL Symbio Edition 的官方 GitHub Release 下载独立程序；LF 安装包不内嵌该程序，也不以 LF 的 MPL 声明覆盖它的许可。
 
 MeloongCore、第三方库、图标、字体、帮助文件及其他资源分别遵循其自身的许可与版权声明；保留关于页的原作者、协力开发者、资源贡献者和第三方许可列表。MeloongCore 的声明见 [MeloongCore/LICENSE.txt](MeloongCore/LICENSE.txt)。

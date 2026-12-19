@@ -19,6 +19,7 @@ PCL Symbio Edition 仅在用户触发工具箱操作后从其官方 Release 另�
 
 | 范围 | 核实依据 | 处理 |
 | --- | --- | --- |
+| WPF 皮肤库设计参考 | 过氧化氢的 [Symbio Skin Library](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library) 及其 [MPL-2.0](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library/blob/main/LICENSE) 许可 | [文件格式和功能设计](SKIN_LIBRARY_BACKEND.md)参考该独立项目。工具箱另行下载的 PCL Symbio Edition 适用其自身许可。 |
 | PCL 基线 | `5ef81e490ae46b1100d61e33d0183094c7a80ca8`、根 `LICENCE` | 保留原作、权利人、赞助、独立第三方声明及许可原文；不以 MPL 覆盖。 |
 | PCL-CE 参考及选择性适配 | 固定 `1a7653127d578efdb2a9388999a3fdc67d9e49d5` | 保留应用目录 PCL 许可和 Core 根 Apache-2.0，不能把 CE 全部概括为 Apache。单纯结构／行为对照和实际复用继续由文件头及 `SOURCE_PROVENANCE.md` 区分。 |
 | MeloongCore Shared／WPF 适配 | 子模块固定 `c774ae4c85fd94e0eaa171db21e78a65870df19b` | 保留 Apache-2.0 全文、来源与修改说明；不改子模块许可。 |

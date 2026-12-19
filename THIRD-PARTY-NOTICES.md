@@ -51,6 +51,10 @@ PCL、第三方代码、字体图标与其他资产保留各自许可；整个�
 | [Google.Protobuf](https://github.com/protocolbuffers/protobuf) | 3.30.2 | BSD-3-Clause；[Google-Protobuf-BSD-3-Clause.txt](licenses/texts/Google-Protobuf-BSD-3-Clause.txt) |
 | [Lobe Icons](https://github.com/lobehub/lobe-icons) | official AI provider SVG vector paths embedded in modern/Main/Glass/GlassAgentBrandIcons.cs (DeepSeek, OpenAI, Claude, Gemini, Qwen, Zhipu/GLM, Kimi, MiniMax, Doubao, Grok, SiliconCloud, OpenRouter, Ollama) | MIT；[lobe-icons-MIT.txt](licenses/texts/lobe-icons-MIT.txt) |
 
+## 设计参考
+
+- WPF 皮肤库的文件格式和功能设计参考了过氧化氢（@Hydrogen-Peroxide）的独立项目 [Symbio Skin Library](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library)，该项目采用 [MPL-2.0](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library/blob/main/LICENSE)。
+
 完整范围、核实方法与未确认项目见 [许可审计](docs/licensing-audit.md)。
 
 ## 待核实的出处／授权
