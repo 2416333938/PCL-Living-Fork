@@ -129,7 +129,10 @@ internal sealed partial class GlassAgentChatView
     {
         if (_pickerTarget is not { } target || _pickerLayer.Children.Count == 0 || !IsVisible) return;
         var body = (Border)_pickerLayer.Children[0];
-        var origin = target.TranslatePoint(new Point(), _pickerLayer);
+        // Anchor to the layout position, ignoring the button's press scale but
+        // following the composer when it slides or the window is resized.
+        if (VisualTreeHelper.GetParent(target) is not UIElement parent) return;
+        var origin = parent.TranslatePoint((Point)VisualTreeHelper.GetOffset(target), _pickerLayer);
         const double gap = 6;
         double above = origin.Y - gap * 2;
         double below = _pickerLayer.ActualHeight - origin.Y - target.ActualHeight - gap * 2;

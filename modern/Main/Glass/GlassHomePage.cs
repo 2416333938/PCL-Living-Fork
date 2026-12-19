@@ -304,7 +304,13 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
                     Opacity = 0,
                     Visibility = Visibility.Collapsed
                 };
-                if (_classic) ClassicPageStyle.Adopt(_agentChatView).Margin = new Thickness(5, 0, 5, 9);
+                if (_classic)
+                {
+                    // FormMain overlays 40 DIP actions 15 DIP from the right. Keep their
+                    // column free even before a game starts so the composer stays put.
+                    const double actionInset = 15 + 40;
+                    ClassicPageStyle.Adopt(_agentChatView).Margin = new Thickness(5, 0, actionInset, 9);
+                }
                 _bodyHost.Children.Add(_agentChatView);
             }
 

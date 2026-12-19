@@ -352,6 +352,16 @@ internal static class AgentChatUiChecks
                     Native.Check(pos.X >= 0 && pos.X <= anchor.X + button.ActualWidth &&
                         pos.X + menu.ActualWidth >= anchor.X && pos.X + menu.ActualWidth <= layer.ActualWidth + 1 &&
                         pos.Y >= 0 && pos.Y + menu.ActualHeight <= layer.ActualHeight + 1, "Picker clipped " + name);
+                    // Simulate the press feedback still active when the menu opens.
+                    var transform = button.RenderTransform;
+                    var resting = new Point(Canvas.GetLeft(menu), Canvas.GetTop(menu));
+                    button.RenderTransform = new ScaleTransform(MotionTokens.PressedScale, MotionTokens.PressedScale,
+                        button.ActualWidth / 2, button.ActualHeight / 2);
+                    window.UpdateLayout();
+                    Native.Call(view.GetType(), "PositionPicker", view, null, EventArgs.Empty);
+                    button.RenderTransform = transform;
+                    Native.Check((new Point(Canvas.GetLeft(menu), Canvas.GetTop(menu)) - resting).Length < .01,
+                        "Button press moved the open picker " + name);
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Native.Check(layer.Children.Count == 0, "Picker did not close on second click.");
                 }

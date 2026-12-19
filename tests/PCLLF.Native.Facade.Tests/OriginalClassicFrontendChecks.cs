@@ -190,6 +190,11 @@ internal static class OriginalClassicFrontendChecks
                 ((List<PCL.AgentChatThreadRecord>)Native.Get(chat, "_threads")!).Any(t => t.Title == "跨界面测试"),
                 "Classic chat did not restore shared history.");
             var composer = (GlassSurface)Native.Get(chat, "_composerShell")!;
+            window.UpdateLayout();
+            var send = (Button)Native.Get(chat, "_actionCircleButton")!;
+            double sendRight = send.TranslatePoint(new Point(send.ActualWidth, 0), root).X;
+            Native.Check(send.ActualWidth > 0 && sendRight <= root.ActualWidth - 15 - 40,
+                "Classic send button overlaps the floating action column.");
             Native.Check(ReferenceEquals(composer.WallpaperSource, image) && ReferenceEquals(composer.WallpaperHost, wallpaper)
                 && composer.BlurRadius > 0 && GlassMaterial.GetOpacityMultiplier(composer) < 1, "Classic chat lost the frost layer.");
             Capture("chat");
