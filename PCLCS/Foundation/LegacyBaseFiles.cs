@@ -125,11 +125,13 @@ public static partial class LegacyBaseOperations {
             byte[]? before = FileUtils.Exists(fileName) ? FileUtils.ReadAsBytes(fileName) : null;
             string text = before is null ? "" : DecodeLegacyText(before);
             string replacement = text;
-            var current = skipUnchanged ? ParseIni(text) : null;
+            // The last value alone cannot tell whether another reader could see a stale first entry.
+            var duplicates = skipUnchanged ? new HashSet<string>(StringComparer.Ordinal) : null;
+            var current = duplicates == null ? null : ParseIniCore(text, duplicates);
             foreach (var write in writes) {
                 if (current != null) {
                     current.TryGetValue(write.Key, out var old);
-                    if (string.Equals(old, write.Value, StringComparison.Ordinal)) continue;
+                    if (string.Equals(old, write.Value, StringComparison.Ordinal) && !duplicates!.Contains(write.Key)) continue;
                 }
                 replacement = ReplaceIniValue(replacement, write.Key, write.Value);
             }
@@ -186,11 +188,15 @@ public static partial class LegacyBaseOperations {
             throw;
         }
     }
-    internal static ConcurrentDictionary<string, string> ParseIni(string text) {
+    internal static ConcurrentDictionary<string, string> ParseIni(string text) => ParseIniCore(text, null);
+    private static ConcurrentDictionary<string, string> ParseIniCore(string text, HashSet<string>? duplicates) {
         ConcurrentDictionary<string, string> content = new();
         foreach (string line in text.SplitLines(true)) {
             int index = line.IndexOf(':');
-            if (index > 0) content[line.Substring(0, index)] = line.Substring(index + 1);
+            if (index <= 0) continue;
+            string key = line[..index];
+            if (duplicates != null && content.ContainsKey(key)) duplicates.Add(key);
+            content[key] = line[(index + 1)..];
         }
         return content;
     }

@@ -66,7 +66,8 @@ internal static class InstanceListScanChecks {
             File.WriteAllText(Path.Combine(directory, name + ".json"),
                 $$"""{"id":"{{name}}","clientVersion":"{{name}}","mainClass":"net.minecraft.client.main.Main","type":"release","releaseTime":"2023-06-12T13:25:51+00:00","libraries":[]}""");
             string setup = Path.Combine(directory, "PCL", "Setup.ini");
-            File.WriteAllText(setup, "CustomInfo:keep me\r\nVersionFabric:stale\r\nVersionForge:stale\r\nUnrelated:keep\r\n");
+            File.WriteAllText(setup, "CustomInfo:keep me\r\nVersionFabric:stale\r\nVersionForge:stale\r\nUnrelated:keep\r\n" +
+                $"VersionVanillaName:stale\r\nVersionVanillaName:{name}\r\nLogoCustom:True\r\nLogo:pack://application:,,,/images/Blocks/Anvil.png\r\n");
             setups.Add(setup);
         }
         for (int pass = 0; pass < 2; pass++) {
@@ -78,6 +79,10 @@ internal static class InstanceListScanChecks {
                 "Full instance scan lost metadata.");
             foreach (string setup in setups) {
                 var data = File.ReadAllText(setup);
+                Native.Check(File.ReadLines(setup).Count(line => line.StartsWith("VersionVanillaName:", StringComparison.Ordinal)) == 1,
+                    "A matching final cache entry masked a stale duplicate.");
+                Native.Check(data.Contains("Logo:" + MinecraftLogoCompatibility.OfficialImageRoot + "Blocks/Anvil.png"),
+                    "Full scan lost a custom built-in logo or failed to normalize its stored URI.");
                 Native.Check(data.Contains("Unrelated:keep") && data.Contains("VersionVanillaName:1.20.") &&
                     !data.Contains("VersionFabric:") && !data.Contains("VersionForge:"), "Full scan failed to clear stale loaders or preserve custom fields.");
             }
