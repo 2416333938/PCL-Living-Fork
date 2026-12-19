@@ -25,6 +25,7 @@ internal static class GlassPresentationChecks
     {
         WorkbenchControls();
         WorkbenchTint();
+        WorkbenchActions();
         HomepageCards();
         ModalFocusEffects();
         NativeInstallStart(environment);
@@ -84,6 +85,58 @@ internal static class GlassPresentationChecks
                 "Command lost focus or press feedback.");
         close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Native.Check(clicks == 1 && AutomationProperties.GetName(close) == "关闭提示", "Close command lost its name or handler.");
+    }
+
+    private static void WorkbenchActions()
+    {
+        var page = new StackPanel();
+        page.Resources.MergedDictionaries.Add(GlassPageResources.GetSharedResources());
+        var resources = new GlassPageResources(page);
+        var group = (StackPanel)GlassPageLayout.TitledSettingsCard("设置", new Grid());
+        var heading = (GlassSurface)group.Children[0];
+        Native.Check(group.Margin == GlassSettingRows.GroupMargin && ((TextBlock)heading.Child).FontSize == GlassSettingRows.HeadingSize &&
+            heading.CornerRadius == GlassControls.ControlRadius, "An adapted section lost the shared heading layout.");
+        var track = GlassControls.SegmentTrack(78, 2, new TranslateTransform(), out var cells);
+        var first = GlassControls.Segment(new TextBlock { Text = "主页" }, "主页");
+        var second = GlassControls.Segment(new TextBlock { Text = "Living" }, "Living");
+        Grid.SetColumn(second, 1);
+        cells.Children.Add(first);
+        cells.Children.Add(second);
+        page.Children.Add(track);
+        var radio = new RadioButton { Style = GlassControls.ChoiceTile, Content = new Border { Width = 30, Height = 30 } };
+        var tile = new Button { Style = GlassControls.ChoiceTile, Content = new TextBlock { Text = "登录" } };
+        page.Children.Add(radio);
+        page.Children.Add(tile);
+        const string path = "M1,7 H13 M7,1 V13";
+        var tools = new[] { GlassControls.Circle(path, "新建对话"),
+            GlassControls.Circle(path, "添加文件", GlassControls.CircleKind.Subtle),
+            GlassControls.Circle(path, "发送", GlassControls.CircleKind.Primary) };
+        foreach (var tool in tools) page.Children.Add(tool);
+        foreach (bool dark in new[] { false, true })
+        {
+            page.Resources[GlassTheme.ResourceKey] = GlassTheme.For(dark);
+            resources.ApplyPalette();
+            page.Measure(new Size(420, 480));
+            page.Arrange(new Rect(0, 0, 420, 480));
+            Native.Check(first.ActualWidth == 78 && second.ActualHeight == 28 &&
+                Grid.GetColumnSpan((Border)cells.Children[0]) == 2 && !cells.Children[0].IsHitTestVisible,
+                "The segment highlight changed the button hit area.");
+            foreach (ButtonBase action in new ButtonBase[] { first, second, radio, tile }.Concat(tools))
+                Native.Check(action.FocusVisualStyle != null && PCLLF.Wpf.Motion.PressFeedback.GetIsEnabled(action),
+                    "A custom workbench action lost keyboard focus or press feedback.");
+            for (int i = 0; i < tools.Length; i++)
+            {
+                var button = tools[i];
+                Native.Check(button.ActualHeight == 28 + 2 * i && button.ActualWidth == button.ActualHeight &&
+                    AutomationProperties.GetName(button) == (string)button.ToolTip, "Circular action lost its label or size.");
+                button.IsEnabled = false;
+                Native.Check(button.Opacity < 1 && button.Cursor == Cursors.Arrow, "Disabled action looks interactive.");
+                button.IsEnabled = true;
+            }
+            Native.Check(ReferenceEquals(tools[2].Foreground, page.FindResource("GlassPresentationOnAccent")) &&
+                ReferenceEquals(tools[2].Background, page.FindResource("GlassPresentationAccent")),
+                "Primary action didn't follow the page palette.");
+        }
     }
 
     private static void WorkbenchTint()

@@ -244,7 +244,7 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
+            FontFamily = GlassControls.MonoFont,
             FontSize = 12,
             Margin = new Thickness(0, 6, 0, 8),
             Padding = new Thickness(8, 6, 8, 6),
@@ -256,23 +256,13 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         approvalStack.Children.Add(_approvalDetailBox);
 
         var approvalBtns = new WrapPanel { Orientation = Orientation.Horizontal };
-        _approveOnceBtn = new Button
-        {
-            Content = "允许一次",
-            Style = _resources.Style("GlassPresentationAccentButton"),
-            MinHeight = 30,
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        _approveOnceBtn.Click += (_, _) => ResolvePendingApproval(AgentApprovalOutcome.ApprovedOnce);
-
-        _approveSessionBtn = GlassDialogControls.Button("本会话允许");
-        _approveSessionBtn.MinHeight = 30;
-        _approveSessionBtn.Margin = new Thickness(0, 0, 8, 0);
-        _approveSessionBtn.Click += (_, _) => ResolvePendingApproval(AgentApprovalOutcome.ApprovedForSession);
-
-        _denyApprovalBtn = GlassDialogControls.Button("拒绝");
-        _denyApprovalBtn.MinHeight = 30;
-        _denyApprovalBtn.Click += (_, _) => ResolvePendingApproval(AgentApprovalOutcome.Denied);
+        _approveOnceBtn = GlassControls.Command("允许一次", () => ResolvePendingApproval(AgentApprovalOutcome.ApprovedOnce),
+            GlassControls.Tone.Primary, GlassControls.Size.Compact);
+        _approveSessionBtn = GlassControls.Command("本会话允许", () => ResolvePendingApproval(AgentApprovalOutcome.ApprovedForSession),
+            size: GlassControls.Size.Compact);
+        _denyApprovalBtn = GlassControls.Command("拒绝", () => ResolvePendingApproval(AgentApprovalOutcome.Denied),
+            size: GlassControls.Size.Compact);
+        _approveOnceBtn.Margin = _approveSessionBtn.Margin = new Thickness(0, 0, 8, 0);
 
         approvalBtns.Children.Add(_approveOnceBtn);
         approvalBtns.Children.Add(_approveSessionBtn);
@@ -435,9 +425,7 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         inputHost.Children.Add(_inputBox);
         inputHost.Children.Add(_inputPlaceholder);
 
-        _plusButton = CreateSubtleCircleButton(PlusGlyph, "添加文件等内容 (@)");
-        _plusButton.Width = 30;
-        _plusButton.Height = 30;
+        _plusButton = GlassControls.Circle(PlusGlyph, "添加文件等内容 (@)", GlassControls.CircleKind.Subtle);
         _plusButton.Click += (_, _) => OpenQuickActionsMenu();
 
         _approvalButton = Pill("批准模式", _approvalLabel, _approvalIcon);
@@ -448,7 +436,8 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         _effortButton.Click += (_, _) => OpenPicker(_effortButton, EffortMenu);
         _usageButton = MakeUsageButton();
 
-        (_actionCircleButton, _actionCircleGlyph) = CreatePrimaryActionCircleButton();
+        _actionCircleButton = GlassControls.Circle(SendArrowGlyph, "发送 (Enter)", GlassControls.CircleKind.Primary);
+        _actionCircleGlyph = (WpfPath)_actionCircleButton.Content;
         _actionCircleButton.VerticalAlignment = VerticalAlignment.Center;
         _actionCircleButton.Click += async (_, _) => await OnActionCircleClickedAsync();
 
@@ -481,25 +470,13 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         };
         _diagnosticReviewSummary.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
 
-        _diagnosticConfirmBtn = new Button
-        {
-            Content = "确认发送",
-            Style = _resources.Style("GlassPresentationAccentButton"),
-            MinHeight = 26,
-            Padding = new Thickness(10, 0, 10, 0),
-            FontSize = 12,
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        _diagnosticConfirmBtn = GlassControls.Command("确认发送", tone: GlassControls.Tone.Primary, size: GlassControls.Size.Inline);
+        _diagnosticConfirmBtn.Margin = new Thickness(8, 0, 0, 0);
         AutomationProperties.SetName(_diagnosticConfirmBtn, "确认发送崩溃诊断");
         _diagnosticConfirmBtn.Click += async (_, _) => await SubmitInputAsync();
 
-        _diagnosticCancelBtn = GlassDialogControls.Button("取消");
-        _diagnosticCancelBtn.MinHeight = 26;
-        _diagnosticCancelBtn.Padding = new Thickness(10, 0, 10, 0);
-        _diagnosticCancelBtn.FontSize = 12;
+        _diagnosticCancelBtn = GlassControls.Command("取消", size: GlassControls.Size.Inline);
         _diagnosticCancelBtn.Margin = new Thickness(6, 0, 0, 0);
-        _diagnosticCancelBtn.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(_diagnosticCancelBtn, "取消发送崩溃诊断");
         _diagnosticCancelBtn.Click += (_, _) => CancelDiagnosticPreview();
 
@@ -1434,7 +1411,6 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
         bool showStop = _isBusy && !draft;
         _actionCircleButton.IsEnabled = _isBusy || draft;
         UpdateUsage();
-        _actionCircleButton.Opacity = _actionCircleButton.IsEnabled ? 1 : .48;
         _actionCircleButton.ToolTip = showStop ? "停止生成" : _isBusy ? "加入队列 (Enter)" : "发送 (Enter)";
         AutomationProperties.SetName(_actionCircleButton, (string)_actionCircleButton.ToolTip);
         if (_showingStop == showStop) return;
@@ -2360,128 +2336,6 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
     }
 
 
-
-    private static Button CreateSubtleCircleButton(string glyphData, string tooltip)
-    {
-        var icon = new WpfPath
-        {
-            Data = Geometry.Parse(glyphData),
-            Width = 14.5,
-            Height = 14.5,
-            Stretch = Stretch.Uniform,
-            StrokeThickness = 1.75,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        icon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
-        {
-            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
-        });
-
-        var hoverLayer = new FrameworkElementFactory(typeof(Border), "HoverLayer");
-        hoverLayer.SetValue(Border.CornerRadiusProperty, new CornerRadius(15));
-        hoverLayer.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("GlassPresentationText"));
-        hoverLayer.SetValue(UIElement.OpacityProperty, 0d);
-        hoverLayer.SetValue(UIElement.IsHitTestVisibleProperty, false);
-
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-
-        var root = new FrameworkElementFactory(typeof(Grid));
-        root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
-        root.AppendChild(hoverLayer);
-        root.AppendChild(presenter);
-
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.09d, "HoverLayer"));
-        hover.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("GlassPresentationText")));
-        var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.15d, "HoverLayer"));
-        template.Triggers.Add(hover);
-        template.Triggers.Add(pressed);
-
-        var btn = new Button
-        {
-            Content = icon,
-            Template = template,
-            Width = 30,
-            Height = 30,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Cursor = Cursors.Hand,
-            ToolTip = tooltip,
-            FocusVisualStyle = null
-        };
-        btn.SetResourceReference(Control.ForegroundProperty, "GlassPresentationSecondary");
-        btn.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
-        PressFeedback.SetIsEnabled(btn, true);
-        AutomationProperties.SetName(btn, tooltip);
-        return btn;
-    }
-
-    private static (Button Button, WpfPath Glyph) CreatePrimaryActionCircleButton()
-    {
-        var glyph = new WpfPath
-        {
-            Data = Geometry.Parse(SendArrowGlyph),
-            Width = 14,
-            Height = 14,
-            Stretch = Stretch.Uniform,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        glyph.SetResourceReference(Shape.StrokeProperty, "GlassPresentationOnAccent");
-
-        var surface = new FrameworkElementFactory(typeof(Border), "Surface");
-        surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(16));
-        surface.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(Control.Background))
-        {
-            RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent
-        });
-
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-
-        var root = new FrameworkElementFactory(typeof(Grid));
-        root.AppendChild(surface);
-        root.AppendChild(presenter);
-
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.88d, "Surface"));
-        var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.76d, "Surface"));
-        template.Triggers.Add(hover);
-        template.Triggers.Add(pressed);
-
-        var btn = new Button
-        {
-            Content = glyph,
-            Template = template,
-            Width = 32,
-            Height = 32,
-            BorderThickness = new Thickness(0),
-            Cursor = Cursors.Hand,
-            ToolTip = "发送 (Enter)",
-            FocusVisualStyle = null
-        };
-        btn.SetResourceReference(Control.BackgroundProperty, "GlassPresentationAccent");
-        btn.SetResourceReference(Control.ForegroundProperty, "GlassPresentationOnAccent");
-        btn.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
-        PressFeedback.SetIsEnabled(btn, true);
-        AutomationProperties.SetName(btn, "发送消息");
-        return (btn, glyph);
-    }
 
     private void CancelAutoNaming()
     {

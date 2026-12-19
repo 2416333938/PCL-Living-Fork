@@ -51,7 +51,8 @@ internal sealed class GlassHelpPage : ContentControl, IDisposable
         _status.Margin = new Thickness(0, 9, 0, 10);
         _status.TextAlignment = TextAlignment.Center;
         _status.MaxWidth = 476;
-        _retry = new Button { Content = "重试", Style = _resources.Style("GlassPresentationButton"), HorizontalAlignment = HorizontalAlignment.Center };
+        _retry = GlassControls.Command("重试");
+        _retry.HorizontalAlignment = HorizontalAlignment.Center;
         _retry.Click += (_, _) => Reload();
         _loading.SetResourceReference(BlockCurveLoader.ForegroundProperty, "GlassPresentationAccent");
         _loadCard = GlassPageResources.Plate(new StackPanel { Children = { _loading, _status, _retry } }, new Thickness(0, 12, 0, 0));

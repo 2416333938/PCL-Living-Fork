@@ -21,7 +21,7 @@ internal sealed class GlassAgentMarkdown(string source)
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UsePipeTables().UseGridTables().UseTaskLists().UseAutoLinks().UseEmphasisExtras().UseFootnotes().Build();
-    private static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Courier New");
+    private static FontFamily Mono => GlassControls.MonoFont;
 
     internal static RichTextBox Render(string source)
     {

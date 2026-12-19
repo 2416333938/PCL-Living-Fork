@@ -305,8 +305,9 @@ internal sealed class GlassLogsPage : ContentControl
         for (int i = 0; i < files.Count && i < Folded; i++) rows.Children.Add(FileRow(files[i]));
         if (files.Count > Folded)
         {
-            var more = new Button { Content = $"展开其余 {files.Count - Folded} 个文件", Style = _resources.Style("GlassPresentationButton"),
-                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(8, 4, 0, 4) };
+            var more = GlassControls.Command($"展开其余 {files.Count - Folded} 个文件");
+            more.HorizontalAlignment = HorizontalAlignment.Left;
+            more.Margin = new Thickness(8, 4, 0, 4);
             more.Click += (_, _) => {
                 rows.Children.Remove(more);
                 for (int i = Folded; i < files.Count; i++) { var row = FileRow(files[i]); rows.Children.Add(row); Rise(row, (i - Folded) * 25); }
@@ -457,7 +458,7 @@ internal sealed class GlassLogsPage : ContentControl
         grid.Children.Add(text);
         if (result.Success && result.FilePath is { } file && File.Exists(file))
         {
-            var reveal = new Button { Content = "在文件夹中显示", Style = _resources.Style("GlassPresentationButton") };
+            var reveal = GlassControls.Command("在文件夹中显示");
             reveal.Click += (_, _) => {
                 try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true })?.Dispose(); }
                 catch (Exception error) { Logger.Warn(error, "无法在文件夹中显示导出的日志"); }

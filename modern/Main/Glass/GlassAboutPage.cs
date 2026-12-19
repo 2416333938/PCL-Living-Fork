@@ -162,8 +162,9 @@ internal sealed class GlassAboutPage : ContentControl
     private Button Link(AboutContent.Link link)
     {
         // Supporting the original author is the page's primary action.
-        string style = link.Caption == "支持原作者" ? "GlassPresentationAccentButton" : "GlassPresentationButton";
-        var button = new Button { Content = link.Caption, Style = _resources.Style(style), Margin = new Thickness(0, 0, 8, 4) };
+        var tone = link.Caption == "支持原作者" ? GlassControls.Tone.Primary : GlassControls.Tone.Normal;
+        var button = GlassControls.Command(link.Caption, tone: tone);
+        button.Margin = new Thickness(0, 0, 8, 4);
         button.Click += (_, _) =>
         {
             if (link.Address is { Length: > 0 } address) ModBase.OpenWebsite(address);

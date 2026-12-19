@@ -268,7 +268,7 @@ internal sealed partial class GlassOnboardingFlow
         {
             if (ch == '-') { boxes.Children.Add(new Border { Width = 10 }); continue; }
             var letter = Text(ch.ToString(), 22, FontWeights.Bold);
-            letter.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+            letter.FontFamily = GlassControls.MonoFont;
             letter.HorizontalAlignment = HorizontalAlignment.Center;
             letter.VerticalAlignment = VerticalAlignment.Center;
             var box = new Border { Width = 34, Height = 44, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 6, 0), BorderThickness = new Thickness(1), Child = letter };
@@ -295,8 +295,7 @@ internal sealed partial class GlassOnboardingFlow
         var card = new Border { CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 14, 14, 14), BorderThickness = new Thickness(1.5),
             Child = new StackPanel { Children = { badge, name, Note(caption) } } };
         var lift = new TranslateTransform();
-        var button = new Button { Content = card, Template = Kit.PlainTemplate, Background = Brushes.Transparent, Margin = new Thickness(5, 0, 5, 0), Cursor = Cursors.Hand, RenderTransform = lift };
-        button.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
+        var button = new Button { Content = card, Margin = new Thickness(5, 0, 5, 0), RenderTransform = lift, Style = GlassControls.ChoiceTile };
         AutomationProperties.SetName(button, title + "登录");
         button.Tag = false;
         void Hover(bool over)
@@ -504,8 +503,7 @@ internal sealed partial class GlassOnboardingFlow
                 var label = Text(Loaders[index].Name, 13, FontWeights.SemiBold);
                 var face = new Border { CornerRadius = new CornerRadius(16), Padding = new Thickness(13, 6, 13, 7), BorderThickness = new Thickness(1), Child = label };
                 chipFaces.Add(face);
-                var chip = new Button { Content = face, Template = Kit.PlainTemplate, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand };
-                chip.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
+                var chip = new Button { Content = face, Style = GlassControls.ChoiceTile, Margin = new Thickness(0, 0, 6, 6) };
                 AutomationProperties.SetName(chip, Loaders[index].Name);
                 chip.Click += (_, _) => ChooseLoader(at);
                 chips.Children.Add(chip);
@@ -781,8 +779,7 @@ internal sealed partial class GlassOnboardingFlow
         content.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Text(title, 14, FontWeights.SemiBold), line } });
         var surface = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 8, 12, 8), Margin = new Thickness(0, 0, 0, 4), BorderThickness = new Thickness(1.5), Child = content };
         Highlight(surface, false);
-        var row = new Button { Content = surface, Template = Kit.PlainTemplate, Background = Brushes.Transparent, Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        row.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
+        var row = new Button { Content = surface, Style = GlassControls.ChoiceTile, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         row.MouseEnter += (_, _) => { if (surface.Tag is not true) surface.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHover"); };
         row.MouseLeave += (_, _) => { if (surface.Tag is not true) surface.Background = Brushes.Transparent; };
         AutomationProperties.SetName(row, title);

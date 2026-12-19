@@ -136,8 +136,7 @@ internal static class OnboardingKit
                 var label = new TextBlock { Text = options[index], FontSize = 13.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 label.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
                 _labels.Add(label);
-                var cell = new Button { Content = label, Template = PlainTemplate, Padding = new Thickness(18, 7, 18, 7), Cursor = Cursors.Hand, Background = Brushes.Transparent };
-                cell.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
+                var cell = new Button { Content = label, Style = GlassControls.ChoiceTile, Padding = new Thickness(18, 7, 18, 7) };
                 AutomationProperties.SetName(cell, options[index]);
                 cell.Click += (_, _) => Select(at);
                 _cells.Children.Add(cell);
@@ -169,19 +168,6 @@ internal static class OnboardingKit
             if (!glide || !Animate) { _shift.BeginAnimation(TranslateTransform.XProperty, null); _shift.X = target; return; }
             _shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(300)) { EasingFunction = new BackEase { Amplitude = .3, EasingMode = EasingMode.EaseOut } });
         }
-    }
-
-    internal static readonly ControlTemplate PlainTemplate = BuildPlain();
-    private static ControlTemplate BuildPlain()
-    {
-        var chrome = new FrameworkElementFactory(typeof(Border));
-        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        chrome.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        chrome.AppendChild(presenter);
-        return new ControlTemplate(typeof(ButtonBase)) { VisualTree = chrome };
     }
 
     // ---------- Animated content ----------

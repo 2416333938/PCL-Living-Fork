@@ -53,10 +53,19 @@
     <Thickness x:Key="GlassCommandPadding">14,0</Thickness>
     <Thickness x:Key="GlassCompactPadding">10,0</Thickness>
     <Geometry x:Key="GlassCloseGlyph">M5,5 L19,19 M19,5 L5,19</Geometry>
+    <FontFamily x:Key="GlassMonoFont">Cascadia Mono, Consolas, Courier New, Microsoft YaHei UI, Segoe UI</FontFamily>
+    <CornerRadius x:Key="GlassSegmentRadius">14</CornerRadius>
+    <CornerRadius x:Key="GlassSegmentTrackRadius">17</CornerRadius>
+    <Thickness x:Key="GlassSegmentInset">3</Thickness>
+    <Thickness x:Key="GlassChoiceGap">0,0,10,10</Thickness>
     <FontFamily x:Key="GlassPresentationFont">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
     <FontFamily x:Key="GlassPresentationDisplayFont">Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI</FontFamily>
     <!-- Shared by native page builders and XAML page cards. Values are device-independent units. -->
     <Thickness x:Key="GlassCardContentPadding">20</Thickness>
+    <sys:Double x:Key="GlassSettingHeadingSize">15</sys:Double>
+    <Thickness x:Key="GlassSettingHeadingMargin">2,0,0,10</Thickness>
+    <Thickness x:Key="GlassSettingHeadingPadding">10,3,10,4</Thickness>
+    <Thickness x:Key="GlassSettingGroupMargin">0,0,0,22</Thickness>
     <CornerRadius x:Key="GlassSettingGroupRadius">12</CornerRadius>
     <Thickness x:Key="GlassSettingGroupPadding">16,2</Thickness>
     <Thickness x:Key="GlassSettingExpanderPadding">16,8</Thickness>
@@ -224,6 +233,78 @@
         <Setter Property="Padding" Value="0" />
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <!-- The owner paints its own face (swatch, login card, or onboarding option). -->
+    <Style x:Key="GlassChoiceTile" TargetType="ButtonBase">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource GlassPresentationFocus}" />
+        <Setter Property="motion:PressFeedback.IsEnabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ButtonBase">
+                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".8" /></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45" /><Setter Property="Cursor" Value="Arrow" /></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="GlassSegmentCommand" TargetType="Button" BasedOn="{StaticResource GlassPresentationIconButton}">
+        <Setter Property="Height" Value="{StaticResource GlassInlineHeight}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Segment" Background="Transparent" CornerRadius="{StaticResource GlassSegmentRadius}">
+                        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Segment" Property="Background" Value="{DynamicResource GlassPresentationHoverBand}" /></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Segment" Property="Background" Value="{DynamicResource GlassPresentationPressed}" /></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45" /><Setter Property="Cursor" Value="Arrow" /></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="GlassCircleCommand" TargetType="Button" BasedOn="{StaticResource GlassPresentationIconButton}">
+        <Setter Property="Width" Value="{StaticResource GlassInlineHeight}" />
+        <Setter Property="Height" Value="{StaticResource GlassInlineHeight}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Ellipse Fill="{TemplateBinding Background}" />
+                        <Ellipse x:Name="Interaction" Fill="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False" />
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Interaction" Property="Opacity" Value=".10" /></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Interaction" Property="Opacity" Value=".16" /></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45" /><Setter Property="Cursor" Value="Arrow" /></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="GlassSubtleCircleCommand" TargetType="Button" BasedOn="{StaticResource GlassCircleCommand}">
+        <Setter Property="Width" Value="{StaticResource GlassCompactHeight}" />
+        <Setter Property="Height" Value="{StaticResource GlassCompactHeight}" />
+        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationSecondary}" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /></Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="GlassPrimaryCircleCommand" TargetType="Button" BasedOn="{StaticResource GlassCircleCommand}">
+        <Setter Property="Width" Value="{StaticResource GlassSearchHeight}" />
+        <Setter Property="Height" Value="{StaticResource GlassSearchHeight}" />
+        <Setter Property="Background" Value="{DynamicResource GlassPresentationAccent}" />
+        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationOnAccent}" />
     </Style>
     <Style x:Key="GlassPresentationBandRow" TargetType="Button" BasedOn="{StaticResource GlassPresentationRowButton}"><Setter Property="MinHeight" Value="52" /><Setter Property="Padding" Value="8,6" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="ListRow" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" /></Border><ControlTemplate.Triggers><Trigger Property="IsPressed" Value="True"><Setter TargetName="ListRow" Property="Opacity" Value="0.76" /></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.42" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
     <Style x:Key="GlassPresentationListAction" TargetType="Button" BasedOn="{StaticResource GlassPresentationRowButton}"><Setter Property="MinHeight" Value="52" /><Setter Property="Padding" Value="8,6" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="ListRow" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="6"><ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" /></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ListRow" Property="Background" Value="{DynamicResource GlassPresentationSelected}" /></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="ListRow" Property="Opacity" Value="0.76" /></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.42" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>

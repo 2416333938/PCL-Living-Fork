@@ -73,6 +73,7 @@ internal abstract class GlassJavaRuntimePage : ContentControl
     {
         var tile = new Button { Content = content, Template = (ControlTemplate)FindResource("GlassPresentationPlainButtonTemplate"), Padding = new Thickness(14, 12, 14, 12),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top, BorderThickness = new Thickness(1.2), Cursor = Cursors.Hand };
+        GlassControls.ApplyButtonFeedback(tile);
         tile.SetResourceReference(Control.ForegroundProperty, "GlassPresentationText");
         SetTileChosen(tile, false);
         AutomationProperties.SetName(tile, name);
@@ -100,10 +101,8 @@ internal abstract class GlassJavaRuntimePage : ContentControl
     {
         var glyph = new Path { Data = Geometry.Parse(data), Stretch = Stretch.Uniform, Width = 16, Height = 16 };
         glyph.SetResourceReference(Shape.FillProperty, "GlassPresentationText");
-        var button = new Button { Content = glyph, Style = Theme.Style("GlassPresentationButton"), ToolTip = title,
-            Width = 36, Height = 35, MinHeight = 35, Padding = new Thickness(0), Margin = new Thickness(5, 0, 0, 0) };
-        AutomationProperties.SetName(button, title);
-        button.Click += (_, _) => run();
+        var button = GlassControls.Icon(glyph, title, 36, run);
+        button.Margin = new Thickness(5, 0, 0, 0);
         return button;
     }
 
@@ -587,6 +586,7 @@ internal sealed class GlassJavaDownloadPage : GlassJavaRuntimePage, IDisposable
         template.Triggers.Add(hover); template.Triggers.Add(disabled);
         var button = new Button { Content = text, Template = template, FontSize = 13, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 8, 8) };
         button.SetResourceReference(Control.FontFamilyProperty, "GlassPresentationFont");
+        GlassControls.ApplyButtonFeedback(button);
         SetChoiceChosen(button, false);
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => { invoke(); };

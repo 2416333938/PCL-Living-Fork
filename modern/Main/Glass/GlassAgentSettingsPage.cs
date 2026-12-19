@@ -576,18 +576,17 @@ internal sealed class GlassAgentSettingsPage : ContentControl
         status = _resources.Note("", 12.5);
         status.VerticalAlignment = VerticalAlignment.Center;
         status.TextTrimming = TextTrimming.CharacterEllipsis;
-        var reset = GlassDialogControls.Button("恢复默认");
+        var reset = _classic ? GlassDialogControls.Button("恢复默认")
+            : GlassControls.Command("恢复默认", tone: GlassControls.Tone.Caution);
         reset.MinWidth = 88;
         reset.Click += (_, _) => ResetToDefaults();
-        save = new Button
-        {
-            Content = "保存",
-            Style = _resources.Style("GlassPresentationAccentButton"),
-            MinWidth = 88,
-            Padding = new Thickness(18, 0, 18, 0),
-            Margin = new Thickness(8, 0, 0, 0)
-        };
-        save.Click += (_, _) => SaveCurrentForm();
+        save = GlassControls.Command("保存", SaveCurrentForm, GlassControls.Tone.Primary);
+        if (_classic) {
+            save.Style = _resources.Style("GlassPresentationAccentButton");
+            save.MinWidth = 88;
+            save.Padding = new Thickness(18, 0, 18, 0);
+        }
+        save.Margin = new Thickness(8, 0, 0, 0);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Children = { reset, save } };
         DockPanel.SetDock(actions, Dock.Right);
         var content = new DockPanel { Children = { actions, status } };
@@ -1461,7 +1460,6 @@ internal sealed class GlassAgentSettingsPage : ContentControl
     /// </summary>
     private sealed class SegmentBar : Decorator
     {
-        private static readonly ControlTemplate SegmentTemplate = CreateTemplate(14);
         private static readonly ControlTemplate ClassicTemplate = CreateTemplate(ClassicPageStyle.ControlRadius);
         private readonly TextBlock[] _captions;
         private readonly Ellipse[] _markers;
@@ -1478,45 +1476,27 @@ internal sealed class GlassAgentSettingsPage : ContentControl
             _width = width;
             HorizontalAlignment = HorizontalAlignment.Left;
             AutomationProperties.SetName(this, name);
-            var surface = new GlassSurface
-            {
-                CornerRadius = new CornerRadius(classic ? ClassicPageStyle.CardRadius : 17),
-                Padding = new Thickness(3),
-                BorderThickness = new Thickness(.8),
-                BlurRadius = 24,
-                TintOpacity = 1,
-                HighlightOpacity = 0
-            };
-            surface.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
-            surface.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
-
-            var thumb = new Border { Width = width, Height = 28, CornerRadius = new CornerRadius(classic ? ClassicPageStyle.ControlRadius : 14), BorderThickness = new Thickness(.8),
-                HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false, RenderTransform = _shift };
-            thumb.SetResourceReference(Border.BackgroundProperty, "GlassPresentationSelected");
-            thumb.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
-            var grid = new Grid { Height = 28 };
-            Grid.SetColumnSpan(thumb, labels.Count);
-            grid.Children.Add(thumb);
+            var surface = GlassControls.SegmentTrack(width, labels.Count, _shift, out var grid,
+                classic ? new CornerRadius(ClassicPageStyle.CardRadius) : null,
+                classic ? new CornerRadius(ClassicPageStyle.ControlRadius) : null);
             _captions = new TextBlock[labels.Count];
             _markers = new Ellipse[labels.Count];
             for (int index = 0; index < labels.Count; index++)
             {
                 int segment = index;
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
                 _captions[index] = new TextBlock { Text = labels[index], FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
                 _markers[index] = new Ellipse { Width = 5, Height = 5, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                     Visibility = Visibility.Collapsed };
                 _markers[index].SetResourceReference(Shape.FillProperty, "GlassPresentationAccent");
-                var button = new Button
+                var content = new StackPanel { Orientation = Orientation.Horizontal, Children = { _captions[index], _markers[index] } };
+                Button button;
+                if (classic)
                 {
-                    Template = classic ? ClassicTemplate : SegmentTemplate,
-                    Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { _captions[index], _markers[index] } },
-                    Height = 28,
-                    Cursor = Cursors.Hand,
-                    FocusVisualStyle = null
-                };
-                button.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
-                AutomationProperties.SetName(button, labels[index]);
+                    button = new Button { Template = ClassicTemplate, Content = content, Height = 28, Cursor = Cursors.Hand };
+                    button.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
+                    AutomationProperties.SetName(button, labels[index]);
+                }
+                else button = GlassControls.Segment(content, labels[index]);
                 button.Click += (_, _) =>
                 {
                     if (segment == SelectedIndex) return;
@@ -1526,7 +1506,6 @@ internal sealed class GlassAgentSettingsPage : ContentControl
                 Grid.SetColumn(button, index);
                 grid.Children.Add(button);
             }
-            surface.Child = grid;
             Child = surface;
             _motion = new SpringMotion(this, 0, x => _shift.X = x, MotionTokens.Toggle);
         }

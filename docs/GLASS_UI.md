@@ -85,6 +85,18 @@ XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文
 
 工具栏使用 `GlassControls.SearchHeight` 获取搜索框高度。外层容器控制间距，按钮的高度与最小高度由控件库配套设置。图标单独指定图形大小和点击范围。为纯图标操作提供可读名称。自定义模板如引导页和账号胶囊使用 `GlassControls.ApplyButtonFeedback`，已有按压反馈的样式只需使用样式本身。
 
+### 自绘内容与分段选择
+
+| 场景 | 公共入口 | 页面负责 |
+| --- | --- | --- |
+| 工具栏圆形按钮 | `GlassControls.Circle` | 提供路径和无障碍名称。默认直径 28 DIP，辅助操作 `Subtle` 为 30 DIP，主要操作 `Primary` 为 32 DIP。 |
+| 分段选择 | `GlassControls.SegmentTrack` 和 `GlassControls.Segment` | 传入单段宽度、段数、平移变换，设置每段内容和列索引，维护当前选项与滑动动画。 |
+| 登录方式、色板和选项卡片 | `GlassControls.ChoiceTile` | 在 `Button` 或 `RadioButton` 中放入自绘内容并提供无障碍名称。选中标记和悬停动画留给内容层。 |
+| 分组标题和间距 | `GlassSettingRows.Heading`、`HeadingPlate`、`HeadingMargin`、`GroupMargin` | 由同一套资源控制 C#、XAML 和适配后的设置页。 |
+| 等宽文字 | `GlassControls.MonoFont` | 用于颜色值、标识符、代码和诊断详情。 |
+
+圆形按钮模板绑定当前前景色，主要操作使用强调色和对应文字色。自绘内容若有悬停位移，先设置变换再应用样式，或把位移放在子元素上，避免覆盖按压缩放。设置页的分段控件保留经典宿主的圆角和专用模板。经典界面通过 `ClassicAgentSession` 复用部分 LivingAgent 视图，回归时也要检查该入口。
+
 普通列表行在定义完列后调用 `GlassControls.AddHoverBand(row)`。控件会在最底层放置跨列背景，不参与点击检测。资源搜索、本地模组、资源包、安装和历史列表共用这套反馈。截图行选中后需要持续高亮，保留独立的选中逻辑。
 
 ### 复用现有染色与回归检查
@@ -102,10 +114,12 @@ XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文
 
 新增语义画刷时，在默认字典、普通调色和高对比度分支同时提供该资源。使用 `DynamicResource` 或 `SetResourceReference` 使现有控件同步更新。成对检查背景与前景，例如 `GlassPresentationDanger` 和 `GlassPresentationOnDanger`。保留品牌图标原色，并单独验证图表系列之间的可辨识度。
 
-Windows 上运行以下用例，检查主题切换、尺寸、焦点、通知、搜索栏和经典界面兼容性。
+运行 `python scripts/Check-GlassControls.py` 可检查默认画刷和两个运行分支是否配套、按钮样式是否继承焦点及按压反馈、标准控件的最小高度是否引用公共资源。脚本还检查一种常见的重复写法，即在按钮初始化器里直接指定纯文字和基础样式。它只检查源码和资源字典，布局与交互需要运行 WPF 用例。该脚本已接入 `python scripts/Test-LocalCi.py --suite quick` 和仓库的构建流程。
+
+Windows 上运行以下用例，检查主题切换、尺寸、焦点、通知、搜索栏、聊天控件和经典界面兼容性。
 
 ```powershell
-dotnet run --project tests/PCLLF.Native.Facade.Tests -c Release -- --groups glass-presentation,resource-filter-defaults,glass-toast-reading,glass-onboarding-contrast,glass-low-opacity-contrast,classic-shell
+dotnet run --project tests/PCLLF.Native.Facade.Tests -c Release -- --groups glass-presentation,resource-filter-defaults,glass-toast-reading,glass-onboarding-contrast,glass-low-opacity-contrast,agent-chat-ui,classic-shell
 ```
 
 手动复核浅色、深色、系统高对比度、亮暗壁纸和性能模式。将缩放分别设为 100%、125% 和 150%，检查窄窗口的搜索和筛选、可折叠设置、危险操作、通知以及打开的菜单。在不重建页面的情况下切换明暗模式、更换壁纸、将染色强度调至零，再次打开菜单与提示，确认颜色复原，焦点、输入和滚动位置保留。

@@ -107,7 +107,7 @@ internal sealed class GlassSidebarColorEditor : StackPanel
             Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
         _valueDot.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationControlStroke");
         _value = resources.Note("", 12);
-        _value.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+        _value.FontFamily = GlassControls.MonoFont;
         _value.VerticalAlignment = VerticalAlignment.Center;
         var valueChip = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 10, 3), BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 0),
@@ -117,9 +117,10 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         _detail = resources.Note("", 12);
         _detail.Margin = new Thickness(0, 8, 0, 0);
         _detail.TextWrapping = TextWrapping.Wrap;
-        _undo = new Button { Content = "撤销", Style = resources.Style("GlassPresentationButton"), Padding = new Thickness(12, 0, 12, 0),
-            MinHeight = 30, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
-            ToolTip = "回到这次调整之前的配色" };
+        _undo = GlassControls.Command("撤销", size: GlassControls.Size.Compact);
+        _undo.VerticalAlignment = VerticalAlignment.Top;
+        _undo.Visibility = Visibility.Collapsed;
+        _undo.ToolTip = "回到这次调整之前的配色";
         AutomationProperties.SetName(_undo, "撤销更改");
         _undo.Click += (_, _) => Undo();
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 12, 0), Children = { _title, valueChip, _detail } };
@@ -172,7 +173,7 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         _hex = GlassDialogControls.TextBox();
         _hex.Width = 116;
         _hex.MaxLength = 7;
-        _hex.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+        _hex.FontFamily = GlassControls.MonoFont;
         var input = GlassDialogControls.WithPlaceholder(_hex, "#RRGGBB");
         if (input is FrameworkElement field) field.HorizontalAlignment = HorizontalAlignment.Left;
         AutomationProperties.SetName(_hex, "自定义颜色色值");
@@ -590,27 +591,16 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         return row;
     }
 
-    private static readonly ControlTemplate PlainTemplate = BuildPlainTemplate();
-    private static ControlTemplate BuildPlainTemplate()
-    {
-        var chrome = new FrameworkElementFactory(typeof(Border));
-        chrome.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        chrome.AppendChild(presenter);
-        return new ControlTemplate(typeof(ButtonBase)) { VisualTree = chrome };
-    }
-
     // One segment of the mode switch: a glyph and a word; the chosen one sits on a raised plate.
     private RadioButton Mode(string text, string glyph, bool filled, string tip)
     {
         var mark = new Path { Data = Geometry.Parse(glyph), Width = 13, Height = 13, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 7, 0),
             VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        var plate = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 7, 14, 7), BorderThickness = new Thickness(1),
+        var plate = new Border { CornerRadius = GlassControls.ControlRadius, Padding = new Thickness(14, 7, 14, 7), BorderThickness = new Thickness(1),
             Child = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { mark, label } } };
-        var button = new RadioButton { GroupName = _modeGroup, Content = plate, Template = PlainTemplate, Cursor = Cursors.Hand, ToolTip = tip,
+        var button = new RadioButton { GroupName = _modeGroup, Content = plate, Style = GlassControls.ChoiceTile, ToolTip = tip,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        button.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
         AutomationProperties.SetName(button, text);
         void Paint()
         {
@@ -654,9 +644,8 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         };
         var grow = new ScaleTransform(1, 1);
         var face = new Grid { Width = SwatchSize, Height = SwatchSize, RenderTransformOrigin = new Point(.5, .5), RenderTransform = grow, Children = { ring, chip, check } };
-        var swatch = new RadioButton { GroupName = _group, Tag = hex, Content = face, Template = PlainTemplate, Margin = new Thickness(0, 0, 10, 10),
-            Cursor = Cursors.Hand, ToolTip = $"{name} {hex}" };
-        swatch.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
+        var swatch = new RadioButton { GroupName = _group, Tag = hex, Content = face, Style = GlassControls.ChoiceTile, Margin = GlassControls.ChoiceGap,
+            ToolTip = $"{name} {hex}" };
         AutomationProperties.SetName(swatch, $"选择颜色 {hex}");
         check.SetBinding(VisibilityProperty, new Binding(nameof(RadioButton.IsChecked)) { Source = swatch, Converter = new BooleanToVisibilityConverter() });
         ring.SetBinding(OpacityProperty, new Binding(nameof(RadioButton.IsChecked)) { Source = swatch, Converter = CheckedOpacity.Instance });
@@ -686,9 +675,8 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         var grow = new ScaleTransform(1, 1);
         var content = new Grid { Width = SwatchSize, Height = SwatchSize, RenderTransformOrigin = new Point(.5, .5), RenderTransform = grow,
             Background = Brushes.Transparent, Children = { dashes, face, plus } };
-        var tile = new Button { Content = content, Template = PlainTemplate, Margin = new Thickness(0, 0, 10, 10), Cursor = Cursors.Hand,
+        var tile = new Button { Content = content, Style = GlassControls.ChoiceTile, Margin = GlassControls.ChoiceGap,
             ToolTip = "新建颜色：调一个自己的颜色" };
-        tile.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
         AutomationProperties.SetName(tile, "新建颜色");
         tile.MouseEnter += (_, _) => Swell(grow, 1.08);
         tile.MouseLeave += (_, _) => Swell(grow, 1);

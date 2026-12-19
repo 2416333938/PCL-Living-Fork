@@ -223,7 +223,7 @@ internal static class GlassPageLayout
             // A collapsed section is a single 40 px header row, like a Fluent expander.
             SetCardFrame(surface, CardRole.Expander);
             if (surface.Margin.Bottom > 0) surface.Margin = new Thickness(surface.Margin.Left, surface.Margin.Top, surface.Margin.Right, CardGap(CardRole.Expander, mode));
-            if (expander.Header is string title) expander.Header = Heading(title, 15);
+            if (expander.Header is string title) expander.Header = GlassSettingRows.Heading(title);
             else if (expander.Header is TextBlock heading) { heading.FontSize = 15; heading.FontWeight = FontWeights.SemiBold; }
             return;
         }
@@ -236,14 +236,14 @@ internal static class GlassPageLayout
         // Settings sections: the title sits above a compact card instead of inside it.
         UIElement lead = body.Children[0];
         body.Children.RemoveAt(0);
-        header.FontSize = 16;
+        header.FontSize = GlassSettingRows.HeadingSize;
         header.FontWeight = FontWeights.SemiBold;
-        if (lead is FrameworkElement leadElement) leadElement.Margin = new Thickness(0, 0, 0, 12);
+        if (lead is FrameworkElement leadElement) leadElement.Margin = GlassSettingRows.HeadingMargin;
         if (!ReferenceEquals(lead, header)) header.Margin = new Thickness();
 
         int index = sections.Children.IndexOf(surface);
         sections.Children.RemoveAt(index);
-        var section = new StackPanel { Margin = new Thickness(0, 0, 0, CardGap(CardRole.SettingsSection)),
+        var section = new StackPanel { Margin = GlassSettingRows.GroupMargin,
             Children = { lead is FrameworkElement leadTitle ? GlassSettingRows.HeadingPlate(leadTitle) : lead, surface } };
         // The card's own visibility (set by its page) hides the whole section, title included.
         section.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(Visibility)) { Source = surface });
@@ -306,25 +306,14 @@ internal static class GlassPageLayout
         return true;
     }
 
-    private static TextBlock Heading(string text, double size)
-    {
-        var heading = new TextBlock { Text = text, FontSize = size, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
-        heading.SetResourceReference(FrameworkElement.StyleProperty, "GlassPresentationTextStyle");
-        heading.FontSize = size;
-        heading.FontWeight = FontWeights.SemiBold;
-        heading.TextWrapping = TextWrapping.NoWrap;
-        return heading;
-    }
-
     internal static FrameworkElement TitledSettingsCard(string title, UIElement content)
     {
-        var header = Heading(title, 16);
-        header.Margin = new Thickness(0, 0, 0, 12);
+        var header = GlassSettingRows.Heading(title);
+        header.Margin = GlassSettingRows.HeadingMargin;
         var inset = new Border { Padding = new Thickness(0, 4, 0, 0), Child = content };
         var surface = GlassPageResources.Card(inset, CardRole.SettingsSection);
         surface.Margin = new Thickness();
-        var group = new StackPanel { Margin = new Thickness(0, 0, 0, CardGap(CardRole.SettingsSection)), Children = { header, surface } };
+        var group = new StackPanel { Margin = GlassSettingRows.GroupMargin, Children = { GlassSettingRows.HeadingPlate(header), surface } };
         AutomationProperties.SetName(group, title);
         return group;
     }

@@ -6,16 +6,13 @@
 #nullable enable
 using System;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shapes;
 using PCLLF.Presentation.Foundation;
 using PCLLF.Wpf.Glass;
 using PCLLF.Wpf.Motion;
-using WpfPath = System.Windows.Shapes.Path;
 
 namespace PCL;
 
@@ -36,7 +33,6 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
     private readonly SpringMotion _depthTransitionSpring;
     private readonly Grid _topBar;
     private readonly GlassSurface _modeSwitcherBar;
-    private readonly Border _activePillThumb;
     private readonly TranslateTransform _activePillTransform;
     private readonly SpringMotion _activePillSpring;
     private readonly Button _homeTabButton;
@@ -128,49 +124,18 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
 
         // Top centered Codex-style frosted pill switcher: 「主页 | AI」
         _activePillTransform = new TranslateTransform();
-        _activePillThumb = new Border
-        {
-            Width = SegmentWidth,
-            Height = 28,
-            CornerRadius = new CornerRadius(14),
-            BorderThickness = new Thickness(0.8),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            RenderTransform = _activePillTransform
-        };
-        _activePillThumb.SetResourceReference(Border.BackgroundProperty, "GlassPresentationSelected");
-        _activePillThumb.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
-
+        _modeSwitcherBar = GlassControls.SegmentTrack(SegmentWidth, 2, _activePillTransform, out var pillGrid,
+            trackRadius: _classic ? new CornerRadius(18) : null);
+        _modeSwitcherBar.HorizontalAlignment = HorizontalAlignment.Center;
+        _modeSwitcherBar.VerticalAlignment = VerticalAlignment.Center;
         _homeTabButton = CreatePillSegmentButton("主页");
         _homeTabButton.Click += (_, _) => SetActiveMode(showAi: false);
         _aiTabButton = CreatePillSegmentButton("Living");
         _aiTabButton.Click += (_, _) => SetActiveMode(showAi: true);
 
-        var pillGrid = new Grid { Width = SegmentWidth * 2, Height = 28 };
-        pillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SegmentWidth) });
-        pillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SegmentWidth) });
-        Grid.SetColumnSpan(_activePillThumb, 2);
-        Grid.SetColumn(_homeTabButton, 0);
         Grid.SetColumn(_aiTabButton, 1);
-        pillGrid.Children.Add(_activePillThumb);
         pillGrid.Children.Add(_homeTabButton);
         pillGrid.Children.Add(_aiTabButton);
-
-        _modeSwitcherBar = new GlassSurface
-        {
-            Child = pillGrid,
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(3),
-            BorderThickness = new Thickness(0.8),
-            BlurRadius = 24,
-            TintOpacity = 1,
-            HighlightOpacity = 0,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _modeSwitcherBar.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
-        _modeSwitcherBar.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
 
         _activePillSpring = new SpringMotion(
             _modeSwitcherBar,
@@ -179,7 +144,7 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
             MotionTokens.Toggle);
 
         // Top-right minimal frosted pill for AI actions
-        _undoSettingsButton = CreateHeaderIconButton(UndoGlyph, "撤销 LivingAgent 上次修改的设置");
+        _undoSettingsButton = GlassControls.Circle(UndoGlyph, "撤销 LivingAgent 上次修改的设置");
         _undoSettingsButton.Visibility = Visibility.Collapsed;
         _undoSettingsButton.Margin = new Thickness(0, 0, 2, 0);
         _undoSettingsButton.Click += async (_, _) =>
@@ -187,11 +152,11 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
             if (_agentChatView is not null) await _agentChatView.UndoLastSettingsAsync();
         };
 
-        _newChatButton = CreateHeaderIconButton(NewChatGlyph, "新建对话");
+        _newChatButton = GlassControls.Circle(NewChatGlyph, "新建对话");
         _newChatButton.Margin = new Thickness(0, 0, 2, 0);
         _newChatButton.Click += (_, _) => _agentChatView?.StartNewThread();
 
-        _historyToggleButton = CreateHeaderIconButton(HistorySidebarGlyph, "聊天记录");
+        _historyToggleButton = GlassControls.Circle(HistorySidebarGlyph, "聊天记录");
         _historyToggleButton.Click += (_, _) => _agentChatView?.ToggleHistoryDrawer();
 
         var actionsRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -199,21 +164,10 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
         actionsRow.Children.Add(_newChatButton);
         actionsRow.Children.Add(_historyToggleButton);
 
-        _aiHeaderActionsPlate = new GlassSurface
-        {
-            Child = actionsRow,
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(3),
-            BorderThickness = new Thickness(0.8),
-            BlurRadius = 24,
-            TintOpacity = 1,
-            HighlightOpacity = 0,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
-        _aiHeaderActionsPlate.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
-        _aiHeaderActionsPlate.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
+        _aiHeaderActionsPlate = GlassControls.Pill(actionsRow, _classic ? new CornerRadius(18) : null);
+        _aiHeaderActionsPlate.HorizontalAlignment = HorizontalAlignment.Right;
+        _aiHeaderActionsPlate.VerticalAlignment = VerticalAlignment.Center;
+        _aiHeaderActionsPlate.Visibility = Visibility.Collapsed;
 
         _topBar = new Grid
         {
@@ -415,115 +369,12 @@ internal sealed class GlassHomePage : ContentControl, IDisposable
 
     private static Button CreatePillSegmentButton(string label)
     {
-        var surface = new FrameworkElementFactory(typeof(Border), "HoverLayer");
-        surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
-        surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-
-        var root = new FrameworkElementFactory(typeof(Grid));
-        root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
-        root.AppendChild(surface);
-        root.AppendChild(presenter);
-
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("GlassPresentationHoverBand"), "HoverLayer"));
-        template.Triggers.Add(hover);
-
         var caption = new TextBlock { Text = label };
         caption.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
         {
             RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
         });
-        var btn = new Button
-        {
-            Content = caption,
-            Template = template,
-            Height = 28,
-            FontSize = 13,
-            Cursor = Cursors.Hand,
-            Focusable = true,
-            FocusVisualStyle = null
-        };
-        btn.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
-        btn.SetResourceReference(Control.FontFamilyProperty, "GlassPresentationFont");
-        AutomationProperties.SetName(btn, label);
-        return btn;
-    }
-
-    private static Button CreateHeaderIconButton(string glyphData, string tooltip)
-    {
-        var icon = new WpfPath
-        {
-            Data = Geometry.Parse(glyphData),
-            Width = 14.5,
-            Height = 14.5,
-            Stretch = Stretch.Uniform,
-            StrokeThickness = 1.65,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        icon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
-        {
-            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
-        });
-
-        var surface = new FrameworkElementFactory(typeof(Border), "Surface");
-        surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
-        surface.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(Control.Background))
-        {
-            RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent
-        });
-
-        var hoverLayer = new FrameworkElementFactory(typeof(Border), "HoverLayer");
-        hoverLayer.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
-        hoverLayer.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("GlassPresentationText"));
-        hoverLayer.SetValue(UIElement.OpacityProperty, 0d);
-        hoverLayer.SetValue(UIElement.IsHitTestVisibleProperty, false);
-
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-
-        var root = new FrameworkElementFactory(typeof(Grid));
-        root.AppendChild(surface);
-        root.AppendChild(hoverLayer);
-        root.AppendChild(presenter);
-
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.10d, "HoverLayer"));
-        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
-        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.16d, "HoverLayer"));
-        template.Triggers.Add(hover);
-        template.Triggers.Add(pressed);
-        var disabled = new Trigger { Property = IsEnabledProperty, Value = false };
-        disabled.Setters.Add(new Setter(OpacityProperty, .45));
-        template.Triggers.Add(disabled);
-
-        var btn = new Button
-        {
-            Content = icon,
-            Template = template,
-            Width = 28,
-            Height = 28,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Cursor = Cursors.Hand,
-            ToolTip = tooltip,
-            FocusVisualStyle = null
-        };
-        btn.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
-        btn.SetResourceReference(Control.ForegroundProperty, "GlassPresentationText");
-        PressFeedback.SetIsEnabled(btn, true);
-        AutomationProperties.SetName(btn, tooltip);
-        return btn;
+        return GlassControls.Segment(caption, label);
     }
 
     private void UpdateModeButtonStyles(bool animate)

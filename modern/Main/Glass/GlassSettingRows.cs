@@ -19,11 +19,14 @@ namespace PCL;
 internal static class GlassSettingRows
 {
     internal const double ControlWidth = 220;
-    internal static readonly Thickness GroupMargin = new(0, 0, 0, 22);
+    private static ResourceDictionary Resources => GlassPageResources.GetSharedResources();
+    internal static Thickness GroupMargin => (Thickness)Resources["GlassSettingGroupMargin"];
+    internal static Thickness HeadingMargin => (Thickness)Resources["GlassSettingHeadingMargin"];
+    internal static double HeadingSize => (double)Resources["GlassSettingHeadingSize"];
 
     internal static TextBlock Heading(string title, bool danger = false)
     {
-        var label = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold,
+        var label = new TextBlock { Text = title, FontFamily = GlassControls.BodyFont, FontSize = HeadingSize, FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         label.SetResourceReference(TextBlock.ForegroundProperty, danger ? "GlassPresentationDangerText" : "GlassPresentationText");
         return label;
@@ -33,7 +36,7 @@ internal static class GlassSettingRows
     internal static GlassSettingRowStack Group(Panel sections, string title, out TextBlock heading)
     {
         heading = Heading(title);
-        heading.Margin = new Thickness(2, 0, 0, 10);
+        heading.Margin = HeadingMargin;
         var rows = new GlassSettingRowStack();
         var card = Card(collapsible: false);
         card.Child = rows;
@@ -53,7 +56,7 @@ internal static class GlassSettingRows
     {
         Thickness margin = heading.Margin;
         heading.Margin = new Thickness();
-        var plate = new GlassSurface { Child = heading, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 3, 10, 4),
+        var plate = new GlassSurface { Child = heading, CornerRadius = GlassControls.ControlRadius, Padding = (Thickness)Resources["GlassSettingHeadingPadding"],
             BorderThickness = new Thickness(0), BlurRadius = 20, TintOpacity = 1, HighlightOpacity = 0,
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(Math.Max(0, margin.Left - 2), margin.Top, margin.Right, margin.Bottom - 2) };
         plate.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
@@ -225,7 +228,7 @@ public sealed class GlassSettingGroup : StackPanel
         }
         else
         {
-            _heading.Margin = new Thickness(2, 0, 0, 10);
+            _heading.Margin = GlassSettingRows.HeadingMargin;
             if (IsDanger)
             {
                 // A faint danger wash under the rows, on top of the card's frosted fill.

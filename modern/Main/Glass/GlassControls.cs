@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using PCLLF.Wpf.Glass;
 using Path = System.Windows.Shapes.Path;
 
 namespace PCL;
@@ -19,6 +20,9 @@ internal static class GlassControls
     private static ResourceDictionary Resources => GlassPageResources.GetSharedResources();
     internal static FontFamily BodyFont => (FontFamily)Resources["GlassPresentationFont"];
     internal static FontFamily DisplayFont => (FontFamily)Resources["GlassPresentationDisplayFont"];
+    internal static FontFamily MonoFont => (FontFamily)Resources["GlassMonoFont"];
+    internal static Style ChoiceTile => (Style)Resources["GlassChoiceTile"];
+    internal static Thickness ChoiceGap => (Thickness)Resources["GlassChoiceGap"];
     internal static double ControlHeight => (double)Resources["GlassControlHeight"];
     internal static double SearchHeight => (double)Resources["GlassSearchHeight"];
     internal static CornerRadius ControlRadius => (CornerRadius)Resources["GlassControlRadius"];
@@ -81,6 +85,65 @@ internal static class GlassControls
         AutomationProperties.SetName(button, label);
         if (invoke != null) button.Click += (_, _) => invoke();
         return button;
+    }
+
+    internal enum CircleKind { Toolbar, Subtle, Primary }
+
+    internal static Button Circle(string geometry, string label, CircleKind kind = CircleKind.Toolbar)
+    {
+        var glyph = new Path {
+            Data = Geometry.Parse(geometry), Stretch = Stretch.Uniform,
+            Width = kind == CircleKind.Primary ? 14 : 14.5, Height = kind == CircleKind.Primary ? 14 : 14.5,
+            StrokeThickness = kind switch { CircleKind.Primary => 2, CircleKind.Subtle => 1.75, _ => 1.65 },
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
+        };
+        var button = new Button { Content = glyph, ToolTip = label, Style = (Style)Resources[kind switch {
+            CircleKind.Toolbar => "GlassCircleCommand",
+            CircleKind.Subtle => "GlassSubtleCircleCommand",
+            CircleKind.Primary => "GlassPrimaryCircleCommand",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        }] };
+        glyph.SetBinding(Path.StrokeProperty, new System.Windows.Data.Binding(nameof(Button.Foreground)) { Source = button });
+        AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    internal static Button Segment(UIElement content, string label)
+    {
+        var button = new Button { Content = content, Style = (Style)Resources["GlassSegmentCommand"] };
+        AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    // The owner drives the selected index and motion. The highlight spans all columns so it can slide freely.
+    internal static GlassSurface SegmentTrack(double width, int count, TranslateTransform shift, out Grid cells,
+        CornerRadius? trackRadius = null, CornerRadius? thumbRadius = null)
+    {
+        cells = new Grid { Height = (double)Resources["GlassInlineHeight"] };
+        for (int index = 0; index < count; index++)
+            cells.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
+        var thumb = new Border {
+            Width = width, CornerRadius = thumbRadius ?? (CornerRadius)Resources["GlassSegmentRadius"],
+            HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false, RenderTransform = shift,
+            BorderThickness = new Thickness(.8)
+        };
+        thumb.SetResourceReference(Border.BackgroundProperty, "GlassPresentationSelected");
+        thumb.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
+        Grid.SetColumnSpan(thumb, count);
+        cells.Children.Add(thumb);
+        return Pill(cells, trackRadius);
+    }
+
+    internal static GlassSurface Pill(UIElement child, CornerRadius? radius = null)
+    {
+        var track = new GlassSurface {
+            Child = child, CornerRadius = radius ?? (CornerRadius)Resources["GlassSegmentTrackRadius"],
+            Padding = (Thickness)Resources["GlassSegmentInset"], BorderThickness = new Thickness(.8),
+            BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0
+        };
+        track.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
+        track.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
+        return track;
     }
 
     internal static Button Close(string label, double size, double glyphSize, Action? invoke = null)

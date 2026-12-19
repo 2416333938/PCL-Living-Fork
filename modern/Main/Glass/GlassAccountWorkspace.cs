@@ -1231,7 +1231,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
         if (AccountCardPictures.ShortUuid(uuid) is { } shortUuid)
         {
             // The profile UUID, shortened, at the bottom left; hover shows it whole.
-            var uuidText = new TextBlock { Text = "UUID  " + shortUuid, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+            var uuidText = new TextBlock { Text = "UUID  " + shortUuid, FontSize = 11, FontFamily = GlassControls.MonoFont,
                 ToolTip = uuid, Background = Brushes.Transparent };
             if (picture is not null) uuidText.Foreground = new SolidColorBrush(Color.FromArgb(0xB3, 255, 255, 255));
             else uuidText.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
