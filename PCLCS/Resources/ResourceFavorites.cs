@@ -139,6 +139,7 @@ public sealed class ResourceFavorite {
             new[] { "Slug", "Description", "Website", "LogoUrl", "FavoriteDisplayName" }.Any(key => metadata[key] is { Type: not (JTokenType.String or JTokenType.Null) }) ||
             ((JArray)metadata["Tags"]!).Any(value => value.Type != JTokenType.String) ||
             metadata["ModLoaders"] is { Type: not JTokenType.Integer } || metadata["CurseForgeFileIds"] is not (null or JArray) ||
+            metadata["CurseForgeFileIdsV2"] is not (null or JArray) ||
             metadata["KnownGameVersions"] is not (null or JArray) || metadata["KnownGameVersions"] is JArray known && known.Any(value => value.Type != JTokenType.String) ||
             metadata["KnownVersionLoaders"] is not (null or JObject) ||
             metadata["KnownVersionLoadersPartial"] is { Type: not (JTokenType.Boolean or JTokenType.Null) })
@@ -146,11 +147,12 @@ public sealed class ResourceFavorite {
         _ = metadata["LastUpdate"]!.ToObject<DateTime>();
         _ = metadata["DownloadCount"]!.ToObject<int>();
         if (metadata["ModLoaders"] is not null) _ = ReadLoaderMask(metadata["ModLoaders"]!);
-        foreach (string field in new[] { "Drops", "CurseForgeFileIds" }) {
+        foreach (string field in new[] { "Drops", "CurseForgeFileIds", "CurseForgeFileIdsV2" }) {
             if (metadata[field] is not JArray numbers) continue;
             foreach (JToken number in numbers) {
                 if (number.Type != JTokenType.Integer) throw new InvalidDataException("收藏项目的版本信息损坏。");
-                _ = number.ToObject<int>();
+                if (field == "Drops") _ = number.ToObject<int>();
+                else _ = ResourceVersionRules.CurseForgeFileId(number.ToString());
             }
         }
         if (metadata["KnownVersionLoaders"] is JObject versionLoaders) {

@@ -6,6 +6,7 @@ internal static class ResourceFavoriteTests {
         yield return ("resource favorites retain every supported resource category and offline metadata", Metadata);
         yield return ("resource favorites combine source tag exact cached version and loader filters without guessing Drops", Filters);
         yield return ("resource favorites verify version-loader pairs and flag unverified project-level tags", VersionLoaderCompatibility);
+        yield return ("CurseForge fallback URLs split file IDs at the last three digits", CurseForgeDownloadUrls);
         yield return ("Modrinth datapack detection preserves dual categories across search, batch projects and single project payloads", ModrinthDataPackCategories);
         yield return ("resource favorites persist one project across versions and never rewrite legacy settings", Persistence);
         yield return ("resource favorites preserve the snapshot for unchanged reloads and see updated metadata", ReloadSameSnapshot);
@@ -21,6 +22,37 @@ internal static class ResourceFavoriteTests {
             ["Description"] = "Offline fixture description", ["LastUpdate"] = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), ["DownloadCount"] = 123,
             ["Tags"] = new JArray("fixture"), ["Drops"] = new JArray(21), ["Website"] = "https://example.invalid/project"
         }, new DateTime(2024, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+    private static void CurseForgeDownloadUrls() {
+        var services = new ResourceVersionServices { MirrorUrl = value => value, DebugMode = () => false, ImageRoot = () => "" };
+        var file = new JObject {
+            ["gameId"] = 432, ["modId"] = 306612, ["displayName"] = "Fixture", ["fileName"] = "test.jar",
+            ["fileDate"] = "2026-01-01T00:00:00Z", ["releaseType"] = 1, ["downloadCount"] = 1,
+            ["fileLength"] = 1, ["hashes"] = new JArray(), ["gameVersions"] = new JArray("1.20.1")
+        };
+        foreach (var (id, url, expected) in new[] {
+            ("9999999", "", "https://edge.forgecdn.net/files/9999/999/test.jar"),
+            ("10000000", "", "https://edge.forgecdn.net/files/10000/0/test.jar"),
+            ("10000007", "", "https://edge.forgecdn.net/files/10000/7/test.jar"),
+            ("10406712", (string?)null, "https://edge.forgecdn.net/files/10406/712/test.jar"),
+            ("123456789", "  \t", "https://edge.forgecdn.net/files/123456/789/test.jar"),
+            ("9999999999", "", "https://edge.forgecdn.net/files/9999999/999/test.jar"),
+            ("12345678901234567001", "", "https://edge.forgecdn.net/files/12345678901234567/1/test.jar"),
+            (new string('9', 64), "", $"https://edge.forgecdn.net/files/{new string('9', 61)}/999/test.jar"),
+            ("10406712", "https://example.invalid/test.jar", "https://example.invalid/test.jar")
+        }) {
+            file["id"] = JToken.Parse(id);
+            file["downloadUrl"] = url;
+            var version = ResourceVersionRules.FromPlatformJson(file, ResourceTypes.Mod, () => new ResourceVersionModel(services));
+            Check(version.DownloadUrls!.Contains(expected), $"Expected {expected} for CurseForge file {id}");
+        }
+        file["downloadUrl"] = null;
+        foreach (string invalid in new[] { new string('9', 65), new string('0', 10000), "1234/567" }) {
+            file["id"] = invalid;
+            try { ResourceVersionRules.FromPlatformJson(file, ResourceTypes.Mod, () => new ResourceVersionModel(services)); }
+            catch (FormatException) { continue; }
+            throw new InvalidOperationException("Invalid CurseForge file ID accepted");
+        }
+    }
     private static void Identity() {
         Check(ResourceFavoriteIdentity.TryCreate(ResourcePlatforms.Modrinth, "AbCd1234", out var mixed), "Valid project rejected");
         Check(ResourceFavoriteIdentity.TryCreate(ResourcePlatforms.Modrinth, "abcd1234", out var lower) && mixed != lower, "Modrinth IDs lost case");

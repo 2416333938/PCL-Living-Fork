@@ -1,7 +1,7 @@
 using System;
+using System.Numerics;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.VisualBasic.CompilerServices;
 using MeloongCore;
 using MeloongCore.Extensions;
 using Newtonsoft.Json.Linq;
@@ -12,6 +12,17 @@ namespace PCLCS;
 // Plain Craft Launcher 2/Modules/Minecraft/ModComp.cs (CompFile), CE Plain Craft Launcher 2/LICENCE; LF LICENCE.
 // LF ResourceVersion.vb and its historical Newtonsoft/JArray schema remain the behavior source.
 public static class ResourceVersionRules {
+    // 整合包清单可用字符串提供 ID。在大整数转换和构建批量请求前限制单个 ID 的长度。
+    internal static BigInteger CurseForgeFileId(string id) {
+        if (string.IsNullOrEmpty(id) || id.Length > 64 || id.Any(c => c < '0' || c > '9'))
+            throw new FormatException("CurseForge 文件 ID 必须由 1 到 64 位十进制数字组成。");
+        return BigInteger.Parse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // 自动更新和依赖补全要求 API 提供下载地址，不能用解析版本时的备用地址替代。
+    internal static bool HasCurseForgeDownload(JToken file) =>
+        (bool?)file["isAvailable"] != false && !string.IsNullOrWhiteSpace((string?)file["downloadUrl"]);
+
     private static bool Same(string? left, string? right) => string.Equals(left ?? "", right ?? "", StringComparison.Ordinal);
 
     public static TVersion FromPlatformJson<TVersion>(JObject data, ResourceTypes expectedResourceType, Func<TVersion> create)
@@ -34,8 +45,11 @@ public static class ResourceVersionRules {
             if (result.Size == 0) result.Size = -1;
             result.Hash = ((JArray)data["hashes"]!).ToList().FirstOrDefault(value => value["algo"]!.ToObject<int>() == 1)?["value"]?.ToString().ToLowerInvariant();
             result.Hash ??= ((JArray)data["hashes"]!).ToList().FirstOrDefault(value => value["algo"]!.ToObject<int>() == 2)?["value"]?.ToString().ToLowerInvariant();
-            string url = data["downloadUrl"]!.ToString();
-            if (url == "") url = $"https://edge.forgecdn.net/files/{Conversions.ToInteger(result.Id!.Substring(0, 4))}/{Conversions.ToInteger(result.Id.Substring(4))}/{result.FileName}";
+            string url = (string?)data["downloadUrl"] ?? "";
+            if (string.IsNullOrWhiteSpace(url)) {
+                BigInteger fileId = CurseForgeFileId(result.Id!);
+                url = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{result.FileName}";
+            }
             result.DownloadUrls = ParseCurseForgeDownloadUrls(url.Replace(result.FileName!, StringUtils.UrlEscape(result.FileName!)));
             result.DownloadUrls.Add(result.Services.MirrorUrl(url));
             result.DownloadUrls = result.DownloadUrls.Distinct().ToList();

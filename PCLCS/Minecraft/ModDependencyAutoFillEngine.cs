@@ -80,7 +80,7 @@ public sealed partial class ModDependencyAutoFillEngine<TContext, TMod, TDepende
     }
     private TVersion? ParseVersion(JObject raw, string platform) {
         if (SameText(platform, "CurseForge")) {
-            if (!SameText(S(raw["gameId"]), "432") || SameText(S(raw["downloadUrl"]), "") || SameText(S(raw["isAvailable"]), "False")) return null;
+            if (!SameText(S(raw["gameId"]), "432") || !ResourceVersionRules.HasCurseForgeDownload(raw)) return null;
         } else {
             List<JObject> files = A(raw["files"]).OfType<JObject>().ToList();
             JObject? primary = files.FirstOrDefault(value => value["primary"]?.ToObject<bool>() == true);

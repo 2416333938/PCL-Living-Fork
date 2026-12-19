@@ -169,7 +169,7 @@ public sealed partial class PackUpdateEngine<TFile, TPackage, TChange, TPlan, TN
                 var files = ((json["files"] as JArray) ?? new JArray()).ToList();
                 if (files.Any()) {
                     JArray response = (JArray)request("https://api.curseforge.com/v1/mods/files", HttpMethod.Post,
-                        new JObject(new JProperty("fileIds", new JArray(files.Select(item => (int)item["fileID"]!)))).ToString())["data"]!;
+                        new JObject(new JProperty("fileIds", new JArray(files.Select(item => ResourceVersionRules.CurseForgeFileId(item["fileID"]!.ToString()))))).ToString())["data"]!;
                     foreach (JToken item in files) {
                         token.ThrowIfCancellationRequested();
                         JToken? data = response.FirstOrDefault(value => value["id"]!.ToString() == item["fileID"]!.ToString());

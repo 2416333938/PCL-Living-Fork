@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
@@ -27,7 +28,10 @@ public partial class ResourceProjectModelData {
     public readonly ResourcePlatforms Platform;
     public readonly ResourceTypes Types;
     public readonly string? Slug, Id;
+    /// <summary>兼容旧调用方，仅包含能用 Int32 表示的 ID。需要完整列表时请改用 <see cref="AllCurseForgeFileIds"/>。</summary>
     public readonly List<int>? CurseForgeFileIds;
+    /// <summary>项目元数据中列出的全部 CurseForge 文件 ID，包含超过 Int32 范围的值。</summary>
+    [JsonIgnore] public IReadOnlyList<BigInteger>? AllCurseForgeFileIds { get; }
     public readonly string? RawName, Description, Website;
     public readonly DateTime LastUpdate;
     public readonly int DownloadCount;
@@ -65,7 +69,8 @@ public partial class ResourceProjectModelData {
             Platform = (ResourcePlatforms)data["Platform"]!.ToObject<int>();
             Types = (ResourceTypes)data["Types"]!.ToObject<int>();
             Slug = (string?)data["Slug"]; Id = (string?)data["Id"];
-            if (data.ContainsKey("CurseForgeFileIds")) CurseForgeFileIds = ((JArray)data["CurseForgeFileIds"]!).Select(value => value.ToObject<int>()).ToList();
+            if ((data["CurseForgeFileIdsV2"] ?? data["CurseForgeFileIds"]) is JArray fileIds)
+                AllCurseForgeFileIds = fileIds.Select(value => ResourceVersionRules.CurseForgeFileId(value.ToString())).ToList();
             RawName = (string?)data["RawName"]; Description = (string?)data["Description"]; Website = (string?)data["Website"];
             LastUpdate = (DateTime)data["LastUpdate"]!; DownloadCount = (int)data["DownloadCount"]!;
             if (TryReadValidLoaders(data["ModLoaders"], out ModLoaders cachedLoaders)) ModLoaders = cachedLoaders;
@@ -95,9 +100,9 @@ public partial class ResourceProjectModelData {
                 else if (Website.Contains("/worlds/") || Website.Contains("/maps/") || data["classId"]?.ToObject<int>() == 17) Types = ResourceTypes.Map;
                 else Types = ResourceTypes.DataPack;
                 ModLoaders = ModLoaders.None;
-                List<KeyValuePair<int, List<string>>> files = new();
+                List<KeyValuePair<BigInteger, List<string>>> files = new();
                 KnownVersionLoaders = new Dictionary<string, ModLoaders>(StringComparer.Ordinal);
-                Dictionary<int, ModLoaders> fileLoaders = new();
+                Dictionary<BigInteger, ModLoaders> fileLoaders = new();
                 bool hasUnattributedVersion = false;
                 foreach (JToken file in data["latestFiles"] ?? new JArray()) {
                     ResourceVersionModelData newFile = services.ReadVersion((JObject)file, Types);
@@ -105,8 +110,8 @@ public partial class ResourceProjectModelData {
                     ModLoaders |= newFile.ModLoaders;
                     List<string> gameVersions = file["gameVersions"]!.ToObject<List<string>>()!;
                     if (!gameVersions.Any(McVersion.IsStandardFormat)) continue;
-                    int fileId = (int)file["id"]!;
-                    files.Add(new KeyValuePair<int, List<string>>(fileId, gameVersions));
+                    BigInteger fileId = ResourceVersionRules.CurseForgeFileId(file["id"]!.ToString());
+                    files.Add(new KeyValuePair<BigInteger, List<string>>(fileId, gameVersions));
                     if ((Types & ResourceTypes.Mod) != 0) {
                         string[] labels = gameVersions.Where(ResourceFavoriteFilter.IsGameVersionLabel).ToArray();
                         if (newFile.ModLoaders != ModLoaders.None) {
@@ -118,8 +123,8 @@ public partial class ResourceProjectModelData {
                 foreach (JToken file in data["latestFilesIndexes"] ?? new JArray()) {
                     string? gameVersion = (string?)file["gameVersion"];
                     if (!McVersion.IsStandardFormat(gameVersion)) continue;
-                    int fileId = (int)file["fileId"]!;
-                    files.Add(new KeyValuePair<int, List<string>>(fileId, new List<string> { gameVersion! }));
+                    BigInteger fileId = ResourceVersionRules.CurseForgeFileId(file["fileId"]!.ToString());
+                    files.Add(new KeyValuePair<BigInteger, List<string>>(fileId, new List<string> { gameVersion! }));
                     if ((Types & ResourceTypes.Mod) != 0 && ResourceFavoriteFilter.IsGameVersionLabel(gameVersion!)) {
                         ModLoaders indexLoader = file["modLoader"]?.Type == JTokenType.Integer
                             ? Resource.FromCurseForgeModLoaderType(file["modLoader"]!.ToObject<int>())
@@ -132,7 +137,7 @@ public partial class ResourceProjectModelData {
                         } else hasUnattributedVersion = true;
                     }
                 }
-                CurseForgeFileIds = files.Select(file => file.Key).Distinct().ToList();
+                AllCurseForgeFileIds = files.Select(file => file.Key).Distinct().ToList();
                 KnownGameVersions = ReadKnownGameVersions(new JArray(files.SelectMany(file => file.Value)), KnownVersionLoaders.Keys);
                 // CurseForge project payloads only expose latestFiles/latestFilesIndexes, which are not exhaustive
                 // and can omit older compatible files; only a full /files fetch in ProjectFilesCache is authoritative.
@@ -183,12 +188,18 @@ public partial class ResourceProjectModelData {
             if (!Tags.Any()) Tags.Add("其他");
             Tags.Sort();
         }
+        CurseForgeFileIds = AllCurseForgeFileIds?.Where(id => id <= int.MaxValue).Select(id => (int)id).ToList();
         services.StoreCache(this);
     }
 
     public JObject ToJson() {
         JObject json = new() { ["Platform"] = (int)Platform, ["Types"] = (int)Types, ["Slug"] = Slug, ["Id"] = Id };
-        if (CurseForgeFileIds is not null) json["CurseForgeFileIds"] = new JArray(CurseForgeFileIds);
+        // 旧版会把原字段逐项转成 Int32。只有超出范围时才额外保存按原顺序排列的完整列表。
+        if (CurseForgeFileIds is not null) {
+            json["CurseForgeFileIds"] = new JArray(CurseForgeFileIds);
+            if (AllCurseForgeFileIds!.Count != CurseForgeFileIds.Count)
+                json["CurseForgeFileIdsV2"] = new JArray(AllCurseForgeFileIds);
+        }
         json["RawName"] = RawName; json["Description"] = Description; json["Website"] = Website; json["LastUpdate"] = LastUpdate; json["DownloadCount"] = DownloadCount;
         if (ModLoaders != ModLoaders.None) json["ModLoaders"] = (int)ModLoaders;
         json["Tags"] = new JArray(Tags);

@@ -32,8 +32,9 @@ public sealed class LegacyLocalModFiles<TMod,TProject,TVersion,TDownload>
         stage = Path.Combine(tempPath(), "mods", Guid.NewGuid().ToString("N"));
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(TMod entry in mods){
-            TVersion version=entry.UpdateFile!;if(!version.DownloadAvailable)continue;
-            string current=PathUtils.GetFileNameWithoutExtension(entry.ProjectVersion!.FileName!),newest=PathUtils.GetFileNameWithoutExtension(entry.UpdateFile!.FileName!);
+            TVersion version = entry.UpdateFile ?? throw new IOException("更新信息已变化，请重新检查更新：" + entry.File.Name);
+            if (!version.DownloadAvailable) continue;
+            string current=PathUtils.GetFileNameWithoutExtension(entry.ProjectVersion!.FileName!),newest=PathUtils.GetFileNameWithoutExtension(version.FileName!);
             List<string> currentParts=current.Split('-').ToList(),newParts=newest.Split('-').ToList();bool shortened=false;
             while(true){if(!currentParts.Any()||!newParts.Any())break;if(currentParts.First()!=newParts.First())break;currentParts.RemoveAt(0);newParts.RemoveAt(0);shortened=true;}
             while(true){if(!currentParts.Any()||!newParts.Any())break;if(currentParts.Last()!=newParts.Last())break;currentParts.RemoveAt(currentParts.Count-1);newParts.RemoveAt(newParts.Count-1);shortened=true;}
@@ -174,10 +175,12 @@ public sealed class LegacyLocalModFiles<TMod,TProject,TVersion,TDownload>
 public static class LegacyLocalModText {
     public static string Compare<TMod,TProject,TVersion>(TMod entry,Func<TimeSpan,bool,string> formatTime)
         where TMod : LocalResourceFileData<TProject,TVersion> where TProject : ResourceProjectModelData where TVersion : ResourceVersionModelData {
-        string current=(entry.ProjectVersion!.Version??entry.ProjectVersion.Display)!.Replace(".jar","");string newest=(entry.UpdateFile!.Version??entry.UpdateFile.Display)!.Replace(".jar","");
+        var update = entry.UpdateFile;
+        if (update is null) return "更新信息已变化，请重新检查更新。";
+        string current=(entry.ProjectVersion!.Version??entry.ProjectVersion.Display)!.Replace(".jar","");string newest=(update.Version??update.Display)!.Replace(".jar","");
         List<string> currentSegments=current.Split("-_+ ".ToCharArray()).ToList(),newSegments=newest.Split("-_+ ".ToCharArray()).ToList();bool shortened=false;
         foreach(string segment in currentSegments.ToList()){if(!newSegments.Contains(segment))continue;currentSegments.Remove(segment);newSegments.Remove(segment);shortened=true;}
         if(shortened&&currentSegments.Any()&&newSegments.Any()){current=string.Join("-",currentSegments);newest=string.Join("-",newSegments);entry._Version=current;}
-        return $"当前版本：{current}（{formatTime(entry.ProjectVersion.ReleaseDate-DateTime.Now,false)}）\r\n最新版本：{newest}（{formatTime(entry.UpdateFile.ReleaseDate-DateTime.Now,false)}）";
+        return $"当前版本：{current}（{formatTime(entry.ProjectVersion.ReleaseDate-DateTime.Now,false)}）\r\n最新版本：{newest}（{formatTime(update.ReleaseDate-DateTime.Now,false)}）";
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -56,11 +57,12 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
                 CopyOverrideDirectory(overridesFolder, versionFolder, null!);
             }, new MinecraftDownloadLoaderSettings { ProgressWeight = ExtractWeight(fileAddress), Block = false }));
         }
-        List<int> modList = new(), modOptionalList = new();
+        List<BigInteger> modList = new(), modOptionalList = new();
         foreach (JToken modEntry in Values(json["files"])) {
             if (modEntry["projectID"] is null || modEntry["fileID"] is null) { host.Hint("某项 Mod 缺少必要信息，已跳过：" + modEntry, false); continue; }
-            modList.Add((int)modEntry["fileID"]!);
-            if (modEntry["required"] is not null && !modEntry["required"]!.ToObject<bool>()) modOptionalList.Add((int)modEntry["fileID"]!);
+            BigInteger fileId = ResourceVersionRules.CurseForgeFileId(modEntry["fileID"]!.ToString());
+            modList.Add(fileId);
+            if (modEntry["required"] is not null && !modEntry["required"]!.ToObject<bool>()) modOptionalList.Add(fileId);
         }
         if (modList.Any()) {
             List<TLoader> modDownloadLoaders = new();
@@ -68,9 +70,9 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
                 JArray output = (JArray)host.ModRequest("https://api.curseforge.com/v1/mods/files", HttpMethod.Post, "{\"fileIds\": [" + string.Join(",", modList) + "]}", "application/json")!["data"]!;
                 task.Output(output);
                 if (modList.Count == output.Count) return;
-                List<int> missingIds = modList.Except(output.Select(value => value["id"]!.ToObject<int>())).ToList();
+                List<BigInteger> missingIds = modList.Except(output.Select(value => ResourceVersionRules.CurseForgeFileId(value["id"]!.ToString()))).ToList();
                 Logger.Info("缺失的 fileIds：" + string.Join("、", missingIds));
-                List<(int ProjectId, int FileId)> missings = missingIds.Select(id => (((JObject)json["files"]!.AsEnumerable().First(value => value["fileID"]!.ToObject<int>() == id))["projectID"]!.ToObject<int>(), id)).ToList();
+                List<(int ProjectId, BigInteger FileId)> missings = missingIds.Select(id => (((JObject)json["files"]!.AsEnumerable().First(value => ResourceVersionRules.CurseForgeFileId(value["fileID"]!.ToString()) == id))["projectID"]!.ToObject<int>(), id)).ToList();
                 Logger.Info("缺失项：" + string.Join("、", missings));
                 List<TProject> projects = new();
                 try { projects = host.CurseForgeProjects(missings.Select(entry => entry.ProjectId.ToString())).ToList(); }
@@ -84,9 +86,9 @@ public sealed partial class ModpackInstallEngine<TLoader, TNetFile, TVersion, TP
                     "整合包内容缺失", "继续", "取消", true) == 2) task.Cancel();
             }, new MinecraftDownloadLoaderSettings { ProgressWeight = modList.Count / 10.0 }));
             modDownloadLoaders.Add(host.JsonFilesTask("构造 Mod 下载信息", task => {
-                Dictionary<int, TNetFile> files = new();
+                Dictionary<BigInteger, TNetFile> files = new();
                 foreach (JToken modJson in task.Input()) {
-                    int id = modJson["id"]!.ToObject<int>();
+                    BigInteger id = ResourceVersionRules.CurseForgeFileId(modJson["id"]!.ToString());
                     if (files.ContainsKey(id)) continue;
                     if (modOptionalList.Contains(id) && Message("是否要下载整合包中的可选文件 " + modJson["displayName"] + "？", "下载可选文件", "是", "否") == 2) continue;
                     string targetFolder; ResourceTypes type;
