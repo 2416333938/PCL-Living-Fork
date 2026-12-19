@@ -478,9 +478,8 @@ internal sealed class GlassResourceVersionRow : Grid
         {
             var icon = new Path { Data = SaveIcon, Width = 16, Height = 16, Stretch = Stretch.Uniform };
             icon.SetResourceReference(Shape.FillProperty, "GlassPresentationText");
-            var button = new Button { Content = icon, ToolTip = "另存为", Style = _resources.Style("GlassPresentationIconButton"),
-                Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(button, "另存为");
+            var button = GlassControls.Icon(icon, "另存为", 36);
+            button.VerticalAlignment = VerticalAlignment.Center;
             SetColumn(button, 1);
             button.Click += (_, e) => _saveAction?.Invoke(button, e);
             _saveButton = button;

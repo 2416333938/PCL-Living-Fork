@@ -31,6 +31,7 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
     private readonly TranslateTransform _placement = new();
     private double _messageHeight = MaxMessageHeight;
     private bool _dark = true;
+    private GlassPanelTint _tint;
     private bool _contrast = SystemParameters.HighContrast;
     private bool _disposed;
 
@@ -73,10 +74,12 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
     }
 
     internal void SetTheme(bool dark) {
-        if (_dark == dark && _contrast == SystemParameters.HighContrast) return;
+        var tint = GlassPanelTint.From(this);
+        if (_dark == dark && _tint == tint && _contrast == SystemParameters.HighContrast) return;
+        _tint = tint;
         _contrast = SystemParameters.HighContrast;
         _dark = dark;
-        foreach (Hint hint in _hints.Values) hint.Current?.ApplyTheme(dark);
+        foreach (Hint hint in _hints.Values) hint.Current?.ApplyTheme(dark, tint);
     }
 
     internal void Show(string text, GlassToastKind kind) {
@@ -104,7 +107,7 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
         foreach ((string text, Hint hint) in _hints) {
             if (shown >= MaxToasts) break;
             if (hint.Current is not null) continue;
-            hint.Current = new Toast(text, hint.Kind, _dark, _messageHeight, Remove, () => Dismiss(text, hint));
+            hint.Current = new Toast(text, hint.Kind, _dark, _tint, _messageHeight, Remove, () => Dismiss(text, hint));
             Children.Add(hint.Current.View);
             hint.Current.Enter();
             shown++;
@@ -151,7 +154,7 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
         internal bool IsReading => _card.IsMouseOver || _card.IsKeyboardFocusWithin;
         internal double MessageHeight { set => _scroll.MaxHeight = value; }
 
-        internal Toast(string text, GlassToastKind kind, bool dark, double messageHeight, Action<FrameworkElement> removed, Action dismiss) {
+        internal Toast(string text, GlassToastKind kind, bool dark, GlassPanelTint tint, double messageHeight, Action<FrameworkElement> removed, Action dismiss) {
             _removed = removed;
             Color tone = kind switch {
                 GlassToastKind.Success => Color.FromRgb(48, 209, 88),
@@ -189,14 +192,14 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
                 Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = .28, Color = Colors.Black, RenderingBias = RenderingBias.Performance },
             };
             AutomationProperties.SetName(_card, text);
-            ApplyTheme(dark);
+            ApplyTheme(dark, tint);
             _motion = new SpringMotion(_card, 0, Apply, new SpringParameters(.42, .72));
         }
 
-        internal void ApplyTheme(bool dark) {
+        internal void ApplyTheme(bool dark, GlassPanelTint tint) {
             var palette = GlassTheme.For(dark);
             bool contrast = SystemParameters.HighContrast;
-            _card.Background = contrast ? SystemColors.WindowBrush : new SolidColorBrush(palette.ToastFill);
+            _card.Background = contrast ? SystemColors.WindowBrush : new SolidColorBrush(tint.Apply(palette.ToastFill));
             _card.BorderBrush = contrast ? SystemColors.WindowTextBrush : new SolidColorBrush(palette.ToastEdge);
             _text.Foreground = contrast ? SystemColors.WindowTextBrush : new SolidColorBrush(palette.ToastText);
             _scroll.Foreground = _close.Foreground = _text.Foreground;

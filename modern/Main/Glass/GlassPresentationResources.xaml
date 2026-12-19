@@ -119,7 +119,7 @@
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
     </Style>
-    <!-- Prominent action: system-blue fill with a white label (at most one per view). -->
+    <!-- Prominent actions pair the current accent with its contrasting label. -->
     <Style x:Key="GlassPresentationAccentButton" TargetType="Button" BasedOn="{StaticResource GlassPresentationButton}">
         <!-- Primary action: a brighter pane of the same glass with a bold label (no opaque slab). -->
         <Setter Property="Background" Value="{DynamicResource GlassPresentationPrimaryFill}" /><Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" />

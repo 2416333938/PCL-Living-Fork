@@ -24,6 +24,7 @@ internal static class GlassPresentationChecks
     internal static void Run(FixtureEnvironment environment)
     {
         WorkbenchControls();
+        WorkbenchTint();
         HomepageCards();
         ModalFocusEffects();
         NativeInstallStart(environment);
@@ -83,6 +84,52 @@ internal static class GlassPresentationChecks
                 "Command lost focus or press feedback.");
         close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Native.Check(clicks == 1 && AutomationProperties.GetName(close) == "关闭提示", "Close command lost its name or handler.");
+    }
+
+    private static void WorkbenchTint()
+    {
+        var page = new Grid();
+        page.Resources.MergedDictionaries.Add(GlassPageResources.GetSharedResources());
+        var resources = new GlassPageResources(page);
+        var theme = GlassTheme.For(false);
+        page.Resources[GlassTheme.ResourceKey] = theme;
+        page.ColumnDefinitions.Add(new ColumnDefinition());
+        page.ColumnDefinitions.Add(new ColumnDefinition());
+        var icon = GlassControls.Icon(new Border(), "下一页", 38, GlassControls.ControlHeight);
+        page.Children.Add(icon);
+        GlassControls.AddHoverBand(page);
+        resources.ApplyPalette();
+        var band = (Border)page.Children[0];
+        Native.Check(Grid.GetColumnSpan(band) == 2 && !band.IsHitTestVisible && band.Opacity == 0 &&
+            ReferenceEquals(band.Background, page.FindResource("GlassPresentationHoverBand")) &&
+            icon.Width == 38 && icon.Height == GlassControls.ControlHeight && AutomationProperties.GetName(icon) == "下一页",
+            "Row hover or icon geometry interfered with row actions.");
+
+        var menu = new GlassActionMenu(icon, useDarkText: false);
+        var tooltip = GlassCommandChrome.ToolTip(icon, darkText: false);
+        menu.ApplyTemplate();
+        tooltip.ApplyTemplate();
+        var popup = Descendants(menu).OfType<GlassSurface>().Single();
+        var tip = Descendants(tooltip).OfType<GlassSurface>().Single();
+        foreach (double share in new[] { 0, .25, 0 })
+        {
+            page.Resources[GlassPanelTint.ResourceKey] = new SolidColorBrush(Colors.SeaGreen) { Opacity = share };
+            resources.ApplyPalette();
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            tooltip.RaiseEvent(new RoutedEventArgs(ToolTip.OpenedEvent));
+            var tint = GlassPanelTint.From(icon);
+            bool contrast = SystemParameters.HighContrast;
+            Color expected = contrast ? SystemColors.WindowColor : tint.Apply(theme.PopupFill);
+            Native.Check(((SolidColorBrush)popup.Background).Color == expected && ((SolidColorBrush)tip.Background).Color == expected &&
+                ((SolidColorBrush)menu.Foreground).Color == (contrast ? SystemColors.WindowTextColor : theme.PopupText),
+                "Reopened popups lost the page tint or the native high-contrast colours.");
+            if (!contrast)
+            {
+                var fill = ((SolidColorBrush)page.FindResource("GlassPresentationFill")).Color;
+                Native.Check(fill == tint.Apply(theme.Card) && expected.A == theme.PopupFill.A &&
+                    (expected == theme.PopupFill) == (share == 0), "Tint did not preserve opacity or reset with the wallpaper.");
+            }
+        }
     }
 
     private static void HomepageCards()

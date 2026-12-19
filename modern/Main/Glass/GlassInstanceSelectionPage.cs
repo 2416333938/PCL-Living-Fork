@@ -153,12 +153,8 @@ internal sealed class GlassInstanceSelectionPage : ContentControl, IDisposable
     {
         var glyph = new Path { Data = Geometry.Parse(data), Width = 16, Height = 16, Stretch = Stretch.Uniform };
         glyph.SetResourceReference(Shape.FillProperty, "GlassPresentationText");
-        var button = Button("", () => SetView(compact), "GlassPresentationIconButton");
-        button.Content = glyph;
-        button.Width = 35;
-        button.Height = 30;
-        button.ToolTip = label;
-        AutomationProperties.SetName(button, label);
+        var button = GlassControls.Icon(glyph, label, 35, 30, () => SetView(compact));
+        button.HorizontalAlignment = HorizontalAlignment.Center;
         return button;
     }
 
@@ -319,18 +315,14 @@ internal sealed class GlassInstanceSelectionPage : ContentControl, IDisposable
         }
         var icon = new Path { Data = geometry, Stretch = Stretch.Uniform, Width = 14 * scale, Height = 14 * scale };
         icon.SetResourceReference(Shape.FillProperty, kind == "like-fill" ? "GlassPresentationAccent" : "GlassPresentationText");
-        var button = Button("", invoke, "GlassPresentationIconButton");
-        button.Content = icon;
+        var button = GlassControls.Icon(icon, label, 30, invoke);
+        button.HorizontalAlignment = HorizontalAlignment.Center;
         if (kind == "delete") {
             icon.SetResourceReference(Shape.FillProperty, "GlassPresentationSecondary");
             button.MouseEnter += (_, _) => icon.SetResourceReference(Shape.FillProperty, "GlassPresentationDanger");
             button.MouseLeave += (_, _) => icon.SetResourceReference(Shape.FillProperty, "GlassPresentationSecondary");
         }
-        button.ToolTip = label;
         button.Visibility = visibility;
-        button.Width = 30;
-        button.Height = 30;
-        AutomationProperties.SetName(button, label);
         return button;
     }
 

@@ -237,18 +237,28 @@ internal static class GlassCommandChrome {
             if (current is FrameworkElement candidate && GlassMaterial.GetWallpaperSource(candidate) is not null) return candidate;
         return element;
     }
-    internal static FrameworkElementFactory PopupRoot(FrameworkElementFactory content, bool darkText, double radius, Thickness padding,
+    // Popup windows do not inherit the page's resource scope. Refresh their local brushes
+    // from the placement target on every opening, including after a wallpaper change.
+    private static readonly object PopupBaseKey = new(), PopupFillKey = new();
+    internal static readonly object PopupTextKey = new(), PopupEdgeKey = new();
+    internal static void SetPopupColors(ResourceDictionary resources, GlassTheme theme, GlassPanelTint tint) {
+        bool contrast = SystemParameters.HighContrast;
+        resources[PopupBaseKey] = contrast ? SystemColors.WindowColor : tint.Apply(theme.PopupBase);
+        resources[PopupFillKey] = contrast ? SystemColors.WindowBrush : Brush(tint.Apply(theme.PopupFill));
+        resources[PopupEdgeKey] = contrast ? SystemColors.WindowTextBrush : Brush(theme.PopupEdge);
+        resources[PopupTextKey] = contrast ? SystemColors.WindowTextBrush : Brush(theme.PopupText);
+    }
+    internal static FrameworkElementFactory PopupRoot(FrameworkElementFactory content, double radius, Thickness padding,
         bool allowDesktopBackdrop = false, bool extendWallpaper = false) {
         var root = new FrameworkElementFactory(typeof(Grid));
         root.SetValue(GlassPopupBackdrop.EnableProperty, true);
         root.SetValue(GlassPopupBackdrop.CornerRadiusProperty, radius);
-        var palette = GlassTheme.For(!darkText);
-        root.SetValue(GlassMaterial.FallbackColorProperty, palette.PopupBase);
+        root.SetResourceReference(GlassMaterial.FallbackColorProperty, PopupBaseKey);
         var surface = new FrameworkElementFactory(typeof(GlassSurface));
         surface.SetValue(GlassSurface.CornerRadiusProperty, new CornerRadius(radius));
         // Light enough a tint that the sampled wallpaper blur reads through (a frosted pane, not a solid card).
-        surface.SetValue(GlassSurface.BackgroundProperty, Brush(palette.PopupFill));
-        surface.SetValue(GlassSurface.BorderBrushProperty, Brush(palette.PopupEdge));
+        surface.SetResourceReference(GlassSurface.BackgroundProperty, PopupFillKey);
+        surface.SetResourceReference(GlassSurface.BorderBrushProperty, PopupEdgeKey);
         surface.SetValue(GlassSurface.BorderThicknessProperty, new Thickness(.8));
         surface.SetValue(GlassSurface.PaddingProperty, padding);
         surface.SetValue(GlassSurface.HighlightOpacityProperty, 0d);
@@ -268,21 +278,20 @@ internal static class GlassCommandChrome {
         style.Setters.Add(normalPlacement);
         DefaultToolTipPlacements.Add(style, normalPlacement);
         style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, Brush(GlassTheme.For(!darkText).PopupText)));
+        var theme = GlassTheme.For(!darkText);
+        style.Resources[GlassTheme.ResourceKey] = theme;
+        SetPopupColors(style.Resources, theme, default);
+        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(PopupTextKey)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness()));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness()));
         style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 360d));
         style.Setters.Add(new Setter(Control.FontFamilyProperty, GlassControls.BodyFont));
         style.Setters.Add(new Setter(Control.FontSizeProperty, 12d));
         style.Setters.Add(new Setter(System.Windows.Controls.ToolTip.HasDropShadowProperty, false));
-        if (SystemParameters.HighContrast) {
-            RefreshContrastResources(style.Resources);
-            style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(ContrastTextKey)));
-        }
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
         presenter.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
         var template = new ControlTemplate(typeof(ToolTip)) {
-            VisualTree = PopupRoot(presenter, darkText, 10, new Thickness(11, 7, 11, 8), allowDesktopBackdrop: true, extendWallpaper: true)
+            VisualTree = PopupRoot(presenter, 10, new Thickness(11, 7, 11, 8), allowDesktopBackdrop: true, extendWallpaper: true)
         };
         // Give plain strings their own layout before the popup measures them.
         var text = new FrameworkElementFactory(typeof(TextBlock));
@@ -298,8 +307,11 @@ internal static class GlassCommandChrome {
     }
     private static void OnToolTipOpened(object sender, RoutedEventArgs args) {
         if (sender is not ToolTip tooltip) return;
-        if (SystemParameters.HighContrast) RefreshContrastResources(tooltip.Resources);
-        if (tooltip.PlacementTarget is FrameworkElement owner) CopyMaterial(owner, tooltip, allowDesktopBackdrop: true);
+        if (tooltip.PlacementTarget is not FrameworkElement owner) return;
+        var theme = owner.TryFindResource(GlassTheme.ResourceKey) as GlassTheme
+            ?? tooltip.TryFindResource(GlassTheme.ResourceKey) as GlassTheme ?? GlassTheme.For(ModTheme.IsDarkTheme);
+        SetPopupColors(tooltip.Resources, theme, GlassPanelTint.From(owner));
+        CopyMaterial(owner, tooltip, allowDesktopBackdrop: true);
     }
 
     private sealed class ToolTipScrollScope {

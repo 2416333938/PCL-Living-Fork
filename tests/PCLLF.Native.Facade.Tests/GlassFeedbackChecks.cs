@@ -69,6 +69,17 @@ internal static class GlassFeedbackChecks
             window.UpdateLayout();
             var card = (Border)host.Children[0];
             var other = host.Children[1];
+            if (!SystemParameters.HighContrast) {
+                var tint = new GlassPanelTint(Colors.SeaGreen, .25);
+                var original = ((SolidColorBrush)card.Background).Color;
+                frame.Resources[GlassPanelTint.ResourceKey] = new SolidColorBrush(tint.Tone) { Opacity = tint.Share };
+                host.SetTheme(true);
+                Native.Check(((SolidColorBrush)card.Background).Color == tint.Apply(original),
+                    "An existing toast ignored the new panel tint.");
+                frame.Resources.Remove(GlassPanelTint.ResourceKey);
+                host.SetTheme(true);
+                Native.Check(((SolidColorBrush)card.Background).Color == original, "Toast retained the previous wallpaper tint.");
+            }
             var text = Visuals(card).OfType<TextBlock>().Single(block => block.Text == message);
             var fullText = new TextBlock { Text = message, FontFamily = text.FontFamily, FontSize = text.FontSize,
                 TextWrapping = TextWrapping.Wrap };

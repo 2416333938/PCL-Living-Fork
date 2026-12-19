@@ -108,7 +108,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
     // The body's notch under the window buttons (BodyFrame coordinates); the splash cuts it too, so the buttons' own
     // frosted slice looks the same during the splash and after it (no jump when the normal clip takes over).
     private (Rect Rect, double Radius)? _controlsCutout;
-    private (bool DarkText, bool Wallpaper, bool Desktop, bool SystemWallpaper, bool AlphaFallback, bool RailTranslucent, double Density, bool HighContrast, bool IsHome)? _lastPalette;
+    private (bool DarkText, bool Wallpaper, bool Desktop, bool SystemWallpaper, bool AlphaFallback, bool RailTranslucent, double Density, bool HighContrast, bool IsHome, bool Performance)? _lastPalette;
 
     public event EventHandler StartRequested;
     public event EventHandler CancelRequested;
@@ -998,7 +998,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
             PanelTint = (tone, share);
             var panelTint = new SolidColorBrush(tone) { Opacity = share };
             panelTint.Freeze();
-            Resources["GlassPanelTintBrush"] = panelTint;
+            Resources[global::PCL.GlassPanelTint.ResourceKey] = panelTint;
             PanelTintRevision++;
         }
     }
@@ -1283,7 +1283,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         bool controlsFrost = translucent && !highContrast && WindowControlsChrome.IsTransparencyActive;
         WindowControlsWallpaperFrost.Visibility = controlsFrost ? Visibility.Visible : Visibility.Collapsed;
         double density = translucent ? Math.Clamp(GlassMaterial.GetOpacityMultiplier(this), 0, 1) : 1;
-        var paletteKey = (darkText, wallpaper, desktop, systemWallpaper, alphaFallback, RailTranslucent, density, highContrast, _state.IsHome);
+        var paletteKey = (darkText, wallpaper, desktop, systemWallpaper, alphaFallback, RailTranslucent, density, highContrast, _state.IsHome, performance);
         if (_lastPalette == paletteKey) return;
         _blendPalette = _lastPalette is { HighContrast: false } old && old.DarkText != darkText && !highContrast &&
             !ShouldSnapMotion && IsVisible && !HoldsBackdrop && !IsClosing && ThemeTransition.CanBlendPalette;
@@ -1312,7 +1312,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         if (highContrast)
         {
             foreach (string name in new[] { "GlassWindowBrush", "GlassMainBrush", "GlassSplashBrush", "GlassCardBrush", "GlassChromeBrush" }) SetBrush(name, SystemColors.WindowColor);
-            foreach (string name in new[] { "GlassTextBrush", "GlassSecondaryTextBrush", "HomeTextBrush", "HomeSecondaryTextBrush" }) SetBrush(name, SystemColors.WindowTextColor);
+            foreach (string name in new[] { "GlassTextBrush", "GlassSecondaryTextBrush", "GlassDangerTextBrush", "HomeTextBrush", "HomeSecondaryTextBrush" }) SetBrush(name, SystemColors.WindowTextColor);
             SetBrush("GlassControlBrush", SystemColors.ControlColor);
             SetBrush("GlassHoverBrush", SystemColors.ControlDarkColor);
             SetBrush("GlassSelectedBrush", SystemColors.HighlightColor);
@@ -1351,6 +1351,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         SetBrush("GlassWindowBrush", desktop || systemWallpaper || alphaFallback ? Color.FromArgb(1, 0, 0, 0) : theme.Window);
         SetBrush("GlassSplashBrush", darkText ? Color.FromArgb(0xC8, 0xF4, 0xF5, 0xF8) : Color.FromArgb(0xB8, 0x14, 0x14, 0x16));
         SetBrush("GlassTextBrush", theme.ShellText);
+        SetBrush("GlassDangerTextBrush", theme.DangerText);
         SetBrush("GlassSecondaryTextBrush", theme.Secondary);
         Color mainBase = theme.Main;
         SetBrush("GlassMainBrush", wallpaper ? Colors.Transparent : mainBase);

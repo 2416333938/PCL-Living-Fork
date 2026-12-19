@@ -621,7 +621,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
             {
                 armed = true;
                 detail.Text = "再次点击 × 删除这个服务器";
-                detail.Foreground = new SolidColorBrush(DarkText ? Color.FromRgb(196, 43, 28) : Color.FromRgb(255, 128, 118));
+                detail.SetResourceReference(TextBlock.ForegroundProperty, "GlassDangerTextBrush");
                 disarm.Start();
                 return;
             }
@@ -1282,7 +1282,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
     {
         var icon = IconButton(TrashGlyph, "删除账号", () => { }, 32);
         var confirm = Pill("确认删除", PillKind.Plain, () => { });
-        ((TextBlock)confirm.Content).Foreground = new SolidColorBrush(DarkText ? Color.FromRgb(196, 43, 28) : Color.FromRgb(255, 128, 118));
+        ((TextBlock)confirm.Content).SetResourceReference(TextBlock.ForegroundProperty, "GlassDangerTextBrush");
         confirm.Height = 30; confirm.Opacity = 0; confirm.IsHitTestVisible = false;
         var stretch = new ScaleTransform(.3, 1);
         confirm.RenderTransformOrigin = new Point(1, .5); confirm.RenderTransform = stretch;
@@ -1423,7 +1423,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
         };
         form.Children.Add(remember);
         var error = Text("", 12, FontWeights.Normal);
-        error.Foreground = new SolidColorBrush(DarkText ? Color.FromRgb(196, 43, 28) : Color.FromRgb(255, 128, 118));
+        error.SetResourceReference(TextBlock.ForegroundProperty, "GlassDangerTextBrush");
         error.TextWrapping = TextWrapping.Wrap; error.Margin = new Thickness(2, 2, 2, 0); error.Visibility = Visibility.Collapsed;
         form.Children.Add(error);
         var login = Pill("登录", PillKind.Primary, () => { });

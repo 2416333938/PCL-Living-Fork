@@ -48,9 +48,9 @@ Windows 10 x64 会尝试系统自带的 DWM 模糊。每块圆角面板的原生
 
 | 入口 | 用途 |
 | --- | --- |
-| `GlassTheme.cs` | 定义明暗主题的主窗口、页面、菜单、提示和通知颜色。 |
+| `GlassTheme.cs` | 集中维护现有明暗模式的窗口、页面、菜单、提示、通知与性能图表颜色。`GlassPanelTint` 复用侧栏提供的面板染色。 |
 | `GlassPresentationResources.xaml` | 定义共享控件模板、字体、尺寸、间距、图标以及离开宿主时的默认画刷。 |
-| `GlassControls.cs` | 创建有操作语义的文字按钮和带无障碍名称的图标按钮，为独立模板接入统一焦点与按压反馈。 |
+| `GlassControls.cs` | 创建有操作语义的文字按钮和带无障碍名称的图标按钮，为独立模板接入统一焦点与按压反馈，并统一列表行悬停。 |
 | `GlassPageResources.cs` | 把当前主题、壁纸、材质密度和高对比度状态转换成页面画刷。 |
 | `GlassSettingRows.cs` | C# 和 XAML 共同使用的设置分组、折叠卡片、标题、分隔线和编辑列。 |
 | `GlassPageLayout.cs` | 为旧页面适配尺寸。新控件使用明确的样式，设置卡片保留自己的边距。 |
@@ -62,6 +62,7 @@ var save = GlassControls.Command("保存", Save, GlassControls.Tone.Primary);
 var restore = GlassControls.Command("还原", Restore, GlassControls.Tone.Caution);
 var remove = GlassControls.Command("删除", Remove, GlassControls.Tone.Danger, GlassControls.Size.Inline);
 var close = GlassControls.Close("关闭提醒", 30, 12, Dismiss);
+var next = GlassControls.Icon(arrow, "下一页", 38, GlassControls.ControlHeight, NextPage);
 var rows = GlassSettingRows.Group(sections, "下载");
 GlassSettingRows.Row(rows, "下载来源", "选择默认来源", sourceComboBox);
 ```
@@ -84,19 +85,20 @@ XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文
 
 工具栏使用 `GlassControls.SearchHeight` 获取搜索框高度。外层容器控制间距，按钮的高度与最小高度由控件库配套设置。图标单独指定图形大小和点击范围。为纯图标操作提供可读名称。自定义模板如引导页和账号胶囊使用 `GlassControls.ApplyButtonFeedback`，已有按压反馈的样式只需使用样式本身。
 
-### 新增主题与回归检查
+普通列表行在定义完列后调用 `GlassControls.AddHoverBand(row)`。控件会在最底层放置跨列背景，不参与点击检测。资源搜索、本地模组、资源包、安装和历史列表共用这套反馈。截图行选中后需要持续高亮，保留独立的选中逻辑。
 
-工作台从 `GlassTheme.For` 获取现有浅色和深色预设，向页面发布 `GlassTheme.ResourceKey`。普通页面可以在自己的资源范围内预览另一套配色。以下代码以已经持有 `GlassPageResources` 的页面为例。
+### 复用现有染色与回归检查
 
-```csharp
-page.Resources[GlassTheme.ResourceKey] = GlassTheme.For(true) with {
-    Text = Color.FromRgb(226, 237, 246),
-    Card = Color.FromRgb(35, 48, 60)
-};
-resources.ApplyPalette();
-```
+明暗模式沿用 `UiLauncherColorMode`。侧栏从壁纸或已有的侧栏颜色设置中取得色调，按强度计算面板染色比例，发布到 `GlassPanelTintBrush`。普通页面通过 `GlassPageResources.ApplyPalette()` 生成画刷，控件直接使用动态资源。页面不需要重复计算染色，也不需要新增设置。
 
-移除局部资源并再次调用 `ApplyPalette()` 可恢复跟随宿主。页面缓存比较整套配色，能区分两套同为深色的预设。侧栏染色、壁纸、不透明度及外层强调色仍由宿主管理。独立菜单与通知当前从内置明暗预设取色，局部页面预览不会切换这些窗口。将来接入完整主题选择器时，需要把选中的预设同步给这些宿主和主窗口缓存。保留两套界面共用的 `UiLauncherColorMode` 明暗设置。
+| 场景 | 刷新方式 |
+| --- | --- |
+| 页面、对话框及输入框 | 读取宿主的面板染色，保留各自的透明度。对话框所在的独立图层由宿主同步染色资源。 |
+| 菜单、子菜单及工具提示 | 每次打开时从所属控件读取面板染色，更新弹出窗口的局部画刷。 |
+| 通知 | 宿主将当前面板染色传给通知容器，已显示的通知同步更新。 |
+| 日志窗口 | 面板跟随启动器刷新，CPU、GPU 和内存曲线沿用各自的明暗颜色，避免受壁纸影响。 |
+
+新建独立浮层时，通过 `GlassPanelTint.From(owner)` 读取现有染色，调用 `Apply(baseColor)` 一次。始终从原始背景色计算，以免重复叠色。无染色时返回原色。系统高对比度下正文和底色使用系统画刷。
 
 新增语义画刷时，在默认字典、普通调色和高对比度分支同时提供该资源。使用 `DynamicResource` 或 `SetResourceReference` 使现有控件同步更新。成对检查背景与前景，例如 `GlassPresentationDanger` 和 `GlassPresentationOnDanger`。保留品牌图标原色，并单独验证图表系列之间的可辨识度。
 
@@ -106,7 +108,7 @@ Windows 上运行以下用例，检查主题切换、尺寸、焦点、通知、
 dotnet run --project tests/PCLLF.Native.Facade.Tests -c Release -- --groups glass-presentation,resource-filter-defaults,glass-toast-reading,glass-onboarding-contrast,glass-low-opacity-contrast,classic-shell
 ```
 
-手动复核浅色、深色、系统高对比度、亮暗壁纸和性能模式。将缩放分别设为 100%、125% 和 150%，检查窄窗口的搜索和筛选、可折叠设置、危险操作、通知以及打开的菜单。在不重建页面的情况下切换配色，确认焦点、输入和滚动位置保留。
+手动复核浅色、深色、系统高对比度、亮暗壁纸和性能模式。将缩放分别设为 100%、125% 和 150%，检查窄窗口的搜索和筛选、可折叠设置、危险操作、通知以及打开的菜单。在不重建页面的情况下切换明暗模式、更换壁纸、将染色强度调至零，再次打开菜单与提示，确认颜色复原，焦点、输入和滚动位置保留。
 
 ## 导航与首页
 

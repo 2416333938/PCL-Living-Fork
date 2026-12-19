@@ -55,11 +55,28 @@ internal static class GlassControls
         return button;
     }
 
-    internal static Button Icon(UIElement glyph, string label, double size, Action? invoke = null)
+    // Add after defining the columns. Keep the hover layer behind selection and actions.
+    internal static void AddHoverBand(Grid row)
+    {
+        var band = new Border { IsHitTestVisible = false, Opacity = 0 };
+        band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
+        Grid.SetColumnSpan(band, Math.Max(1, row.ColumnDefinitions.Count));
+        row.Children.Insert(0, band);
+        var hover = new PCLLF.Wpf.Motion.SpringMotion(row, 0, value => band.Opacity = Math.Clamp(value, 0, 1),
+            new PCLLF.Wpf.Motion.SpringParameters(.18, 1));
+        row.MouseEnter += (_, _) => hover.Retarget(1);
+        row.MouseLeave += (_, _) => hover.Retarget(0);
+        row.Unloaded += (_, _) => hover.Snap(0);
+    }
+
+    internal static Button Icon(UIElement glyph, string label, double size, Action? invoke = null) =>
+        Icon(glyph, label, size, size, invoke);
+
+    internal static Button Icon(UIElement glyph, string label, double width, double height, Action? invoke = null)
     {
         var button = new Button {
             Style = (Style)Resources["GlassPresentationIconButton"], Content = glyph,
-            Width = size, Height = size, ToolTip = label
+            Width = width, Height = height, ToolTip = label
         };
         AutomationProperties.SetName(button, label);
         if (invoke != null) button.Click += (_, _) => invoke();

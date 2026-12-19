@@ -29,13 +29,7 @@ internal sealed class GlassHistoryRow : Grid, IEnvironmentHistoryPageRow
         ColumnDefinitions.Add(new ColumnDefinition());
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // Edge-to-edge hover band, like the other resource lists.
-        var band = new Border { IsHitTestVisible = false, Opacity = 0 };
-        band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
-        SetColumnSpan(band, 3);
-        Children.Add(band);
-        var hover = new PCLLF.Wpf.Motion.SpringMotion(this, 0, value => band.Opacity = Math.Clamp(value, 0, 1), new PCLLF.Wpf.Motion.SpringParameters(.18, 1));
-        MouseEnter += (_, _) => hover.Retarget(1);
-        MouseLeave += (_, _) => hover.Retarget(0);
+        GlassControls.AddHoverBand(this);
         var separator = new Border { Height = .7, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(32, 0, 8, 0), IsHitTestVisible = false };
         separator.SetResourceReference(Border.BackgroundProperty, "GlassPresentationSeparator");
         SetColumnSpan(separator, 3);

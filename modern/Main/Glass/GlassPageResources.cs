@@ -244,7 +244,7 @@ internal sealed class GlassPageResources {
 
     private (bool HighContrast, GlassTheme? Theme, bool Material, double Density, Color? Accent, Color? OnAccent, bool Performance)? _lastPalette;
     // The slight tint of the rail's colour the shell gives the body's panels over a wallpaper (GlassPanelTintBrush).
-    private (Color Tone, double Share) _lastPanelTint;
+    private GlassPanelTint _lastPanelTint;
     private bool _blendPalette;
     private bool _wasLoaded;
 
@@ -324,8 +324,7 @@ internal sealed class GlassPageResources {
         Color? accentColor = ThemeTransition.PaletteTarget(root.TryFindResource("GlassAccentBrush") as Brush);
         Color? onAccentColor = ThemeTransition.PaletteTarget(root.TryFindResource("GlassAccentTextBrush") as Brush);
         var paletteKey = (false, palette, material, density, accentColor, onAccentColor, GlassPerformance.Enabled);
-        var panelTint = root.TryFindResource("GlassPanelTintBrush") is SolidColorBrush { Opacity: > 0 } tintBrush
-            ? (tintBrush.Color, Math.Clamp(tintBrush.Opacity, 0, 1)) : (default(Color), 0d);
+        var panelTint = GlassPanelTint.From(root);
         if (_lastPalette == paletteKey && _lastPanelTint == panelTint) return;
         _lastPanelTint = panelTint;
         _blendPalette = _lastPalette is { HighContrast: false } old && old.Theme != palette &&
@@ -335,31 +334,21 @@ internal sealed class GlassPageResources {
         byte Alpha(int value) => material ? (byte)Math.Clamp((int)Math.Round(value * density), 0, 255) : (byte)255;
         // A touch lighter than the shell's main surface so cards and setting groups read as separate panes even on the
         // default (non-wallpaper) background, where both sit on the same dark acrylic.
-        Color fill = palette.Card;
-        // Over a wallpaper the cards take the shell's slight panel tint (a share of the rail's colour).
-        Color Tint(Color basis)
-        {
-            if (panelTint.Item2 <= 0) return basis;
-            Color tone = panelTint.Item1;
-            double share = panelTint.Item2;
-            byte Mix(byte from, byte to) => (byte)Math.Round(from + (to - from) * share);
-            return Color.FromArgb(basis.A, Mix(basis.R, tone.R), Mix(basis.G, tone.G), Mix(basis.B, tone.B));
-        }
-        fill = Tint(fill);
+        Color fill = panelTint.Apply(palette.Card);
         // The shell owns frost. These ordinary borders reveal that layer rather than
         // repainting an almost-opaque card; density is applied once, never to text.
         // Over a frosted wallpaper the card still needs enough body for text to read comfortably.
         if (dark && GlassPerformance.Enabled && material && !dialog) {
-            fill = Tint(Color.FromRgb(31, 31, 34));
+            fill = panelTint.Apply(Color.FromRgb(31, 31, 34));
             fill.A = Alpha(212);
         } else fill.A = Alpha(170);
         SetBrush("GlassPresentationText", palette.Text);
         SetBrush("GlassPresentationSecondary", palette.Secondary);
         SetBrush("GlassPresentationFill", fill);
         // Message dialogs: a denser frosted sheet with a lit top edge. Warnings use the same sheet tinted red.
-        SetBrush("GlassPresentationDialogFill", Tint(dark ? Color.FromArgb(206, 34, 34, 37) : Color.FromArgb(214, 250, 250, 251)));
+        SetBrush("GlassPresentationDialogFill", panelTint.Apply(dark ? Color.FromArgb(206, 34, 34, 37) : Color.FromArgb(214, 250, 250, 251)));
         SetGradient("GlassPresentationDialogEdge", dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(200, 255, 255, 255), dark ? Color.FromArgb(14, 255, 255, 255) : Color.FromArgb(30, 0, 0, 0));
-        SetBrush("GlassPresentationWarnFill", Tint(dark ? Color.FromArgb(214, 54, 24, 27) : Color.FromArgb(222, 253, 237, 237)));
+        SetBrush("GlassPresentationWarnFill", panelTint.Apply(dark ? Color.FromArgb(214, 54, 24, 27) : Color.FromArgb(222, 253, 237, 237)));
         SetGradient("GlassPresentationWarnEdge", dark ? Color.FromArgb(120, 255, 110, 105) : Color.FromArgb(120, 226, 84, 80), dark ? Color.FromArgb(40, 255, 110, 105) : Color.FromArgb(70, 200, 60, 60));
         SetBrush("GlassPresentationWarnText", dark ? Color.FromRgb(255, 133, 126) : Color.FromRgb(196, 48, 46));
         // Controls have their own neutral filled surface, distinct from the section card.
@@ -371,7 +360,7 @@ internal sealed class GlassPageResources {
             // layer) rather than opaque grey slabs. The card already carries the blur, so fields add none of their own.
             // Dark mode recesses controls with a translucent black: a white tint lifted bright wallpapers to mid grey,
             // where the light label lost its contrast.
-            SetBrush("GlassPresentationField", Tint(dark ? Color.FromArgb(72, 0, 0, 0) : Color.FromArgb(140, 255, 255, 255)));
+            SetBrush("GlassPresentationField", panelTint.Apply(dark ? Color.FromArgb(72, 0, 0, 0) : Color.FromArgb(140, 255, 255, 255)));
             SetBrush("GlassPresentationHover", dark ? Color.FromArgb(52, 0, 0, 0) : Color.FromArgb(185, 255, 255, 255));
             SetBrush("GlassPresentationPressed", dark ? Color.FromArgb(96, 0, 0, 0) : Color.FromArgb(110, 255, 255, 255));
             SetBrush("GlassPresentationFieldFocused", dark ? Color.FromArgb(90, 16, 16, 16) : Color.FromArgb(215, 255, 255, 255));
@@ -393,7 +382,7 @@ internal sealed class GlassPageResources {
         // Neutral selection and strokes keep the accent available for text and glyphs.
         SetBrush("GlassPresentationSelected", dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(22, 0, 0, 0));
         SetBrush("GlassPresentationEdge", dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(30, 0, 0, 0));
-        SetBrush("GlassPresentationPopup", Tint(dark ? Color.FromRgb(43, 43, 43) : Color.FromRgb(247, 247, 248)));
+        SetBrush("GlassPresentationPopup", panelTint.Apply(dark ? Color.FromRgb(43, 43, 43) : Color.FromRgb(247, 247, 248)));
         SetBrush("GlassPresentationSeparator", dark ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0));
         SetBrush("GlassPresentationThumbFill", dark ? Color.FromRgb(232, 238, 245) : Colors.White);
         Color effectiveAccent = accentColor ?? palette.Accent;
@@ -403,7 +392,7 @@ internal sealed class GlassPageResources {
         SetBrush("GlassPresentationDanger", Color.FromRgb(196, 80, 79));
         SetBrush("GlassPresentationOnDanger", Colors.White);
         // Action tones: a tinted glass fill and edge per warning level (danger = destructive, caution = rewrites data).
-        SetBrush("GlassPresentationPrimaryFill", Tint(dark ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(182, 255, 255, 255)));
+        SetBrush("GlassPresentationPrimaryFill", panelTint.Apply(dark ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(182, 255, 255, 255)));
         SetBrush("GlassPresentationPrimaryEdge", dark ? Color.FromArgb(70, 255, 255, 255) : Color.FromArgb(40, 0, 0, 0));
         SetBrush("GlassPresentationDangerText", palette.DangerText);
         SetBrush("GlassPresentationDangerFill", dark ? Color.FromArgb(30, 255, 69, 58) : Color.FromArgb(20, 255, 59, 48));

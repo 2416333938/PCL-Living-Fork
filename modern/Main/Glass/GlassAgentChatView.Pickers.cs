@@ -359,9 +359,9 @@ internal sealed partial class GlassAgentChatView
         ring.Children.Add(track);
         ring.Children.Add(_usageArc);
         _usageLabel.Margin = new Thickness(5, 0, 0, 0);
-        var button = new Button { Style = _resources.Style("GlassPresentationIconButton"),
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { ring, _usageLabel } },
-            Width = 30, Height = 30, Padding = new Thickness(), HorizontalAlignment = HorizontalAlignment.Right };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Children = { ring, _usageLabel } };
+        var button = GlassControls.Icon(content, "上下文窗口", 30);
+        button.HorizontalAlignment = HorizontalAlignment.Right;
         ToolTipService.SetInitialShowDelay(button, 100);
         button.Click += (_, _) => OpenPicker(button, ContextMenu);
         return button;

@@ -280,7 +280,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
 
     private void InitializeModalLayer() {
         var layer = _modalLayer = new Grid();
-        SyncModalTint();
+        SyncOverlayTint();
         _modalView = layer;
         Panel.SetZIndex(layer, 30);
         _root.Children.Add(layer);
@@ -293,12 +293,12 @@ internal sealed partial class GlassShellIntegration : IDisposable {
         layer.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(OnModalAction), true);
     }
 
-    // The overlay is a sibling of the workspace, so it cannot inherit resources defined on the view.
-    private void SyncModalTint() {
-        if (_modalLayer is null) return;
-        if (View.TryFindResource("GlassPanelTintBrush") is SolidColorBrush tint)
-            _modalLayer.Resources["GlassPanelTintBrush"] = tint;
-        else _modalLayer.Resources.Remove("GlassPanelTintBrush");
+    // Dialogs, toasts and floating actions are siblings of View. Share the same frozen
+    // brush through their common parent, reading only View's own resources to avoid a loop.
+    private void SyncOverlayTint() {
+        if (View.Resources[GlassPanelTint.ResourceKey] is SolidColorBrush tint)
+            _root.Resources[GlassPanelTint.ResourceKey] = tint;
+        else _root.Resources.Remove(GlassPanelTint.ResourceKey);
     }
     internal static void EnsureContentPortal(UIElement content, ContentControl target) {
         if (ReferenceEquals(target.Content, content)) return;
@@ -410,8 +410,10 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 _backdrop?.SetDarkTheme(darkTheme);
             }
             // Every plain tooltip in the shell and its pages is a frosted pane matching the theme.
-            if (_toolTipDark != darkTheme) {
-                _toolTipDark = darkTheme;
+            var toolTipMode = (darkTheme, SystemParameters.HighContrast);
+            if (_toolTipMode != toolTipMode) {
+                _toolTipMode = toolTipMode;
+                paletteChanged = true;
                 // Tooltips opened by ToolTipService have no logical parent, so they resolve implicit styles from the
                 // application, not from this shell: replace the application-wide tooltip style while the shell is active.
                 Style tipStyle = GlassCommandChrome.ToolTipStyle(!darkTheme);
@@ -432,7 +434,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
             // theme change.
             if (View.PanelTintRevision != _panelTintRevision) {
                 _panelTintRevision = View.PanelTintRevision;
-                SyncModalTint();
+                SyncOverlayTint();
                 paletteChanged = true;
             }
             RefreshNavigation();
@@ -1334,7 +1336,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
     private void OnClosed(object? sender, EventArgs args) => Dispose();
     // React to the displayed page changing right away instead of waiting for the next 200 ms tick.
     private bool _pageRefreshQueued;
-    private bool? _toolTipDark;
+    private (bool Dark, bool Contrast)? _toolTipMode;
     private ResourceDictionary? _appToolTipResources;
     private bool _hadOriginalAppToolTip;
     private object? _originalAppToolTip;

@@ -9,7 +9,6 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using MeloongCore;
 using PCLCS;
-using PCLLF.Wpf.Motion;
 using Path = System.Windows.Shapes.Path;
 
 namespace PCL;
@@ -35,13 +34,7 @@ internal sealed class GlassResourceProjectRow : Grid
         Background = Brushes.Transparent;
         ColumnDefinitions.Add(new ColumnDefinition());
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var band = new Border { IsHitTestVisible = false, Opacity = 0 };
-        band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
-        SetColumnSpan(band, 2);
-        Children.Add(band);
-        var hover = new SpringMotion(this, 0, value => band.Opacity = Math.Clamp(value, 0, 1), new SpringParameters(.18, 1));
-        MouseEnter += (_, _) => hover.Retarget(1);
-        MouseLeave += (_, _) => hover.Retarget(0);
+        GlassControls.AddHoverBand(this);
 
         var contents = new Grid();
         contents.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -105,10 +98,10 @@ internal sealed class GlassResourceProjectRow : Grid
 
         _heart = new Path { Data = Heart, Width = 17, Height = 17, Stretch = Stretch.Uniform };
         _heart.SetResourceReference(Shape.FillProperty, "GlassPresentationText");
-        _favorite = new Button { Content = _heart, Width = 42, Height = 36, VerticalAlignment = VerticalAlignment.Center,
-            Style = resources.Style("GlassPresentationIconButton"), Visibility = ResourceFavorites.CanFavorite(project) ? Visibility.Visible : Visibility.Collapsed };
+        _favorite = GlassControls.Icon(_heart, "收藏", 42, 36, () => ResourceFavorites.Toggle(project));
+        _favorite.VerticalAlignment = VerticalAlignment.Center;
+        _favorite.Visibility = ResourceFavorites.CanFavorite(project) ? Visibility.Visible : Visibility.Collapsed;
         SetColumn(_favorite, 1);
-        _favorite.Click += (_, _) => ResourceFavorites.Toggle(project);
         Children.Add(_favorite);
         var separator = new Border { Height = .7, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(52, 0, 0, 0),
             IsHitTestVisible = false };

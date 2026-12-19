@@ -495,14 +495,15 @@ internal sealed partial class MinecraftLaunchLogWindow
 
     // ---------- Colours and state ----------
 
-    private (int Revision, Color Text, bool Performance)? _glassTheme;
+    private (int Revision, Color Text, bool Performance, GlassTheme? Palette, bool Contrast)? _glassTheme;
 
     private void SyncGlassTheme(FrameworkElement root, bool force)
     {
         if (_closed || _glassResources is null) return;
         var view = _launcher.GlassView;
         Color text = root.TryFindResource("GlassTextBrush") is Brush brush ? ThemeTransition.PaletteTarget(brush) ?? default : default;
-        var theme = (view.PanelTintRevision, text, view.PerformanceMode);
+        var theme = (view.PanelTintRevision, text, view.PerformanceMode,
+            root.TryFindResource(GlassTheme.ResourceKey) as GlassTheme, SystemParameters.HighContrast);
         if (!force && _glassTheme == theme) return;
         bool performanceChanged = _glassTheme is { } previous && previous.Performance != theme.PerformanceMode;
         _glassTheme = theme;
@@ -517,11 +518,13 @@ internal sealed partial class MinecraftLaunchLogWindow
     {
         Color text = Target(root, "GlassTextBrush") ?? Color.FromRgb(244, 244, 244);
         Color secondary = Target(root, "GlassSecondaryTextBrush") ?? Color.FromRgb(184, 184, 184);
-        bool dark = text.R + text.G + text.B > 480;
-        _palette.Apply(dark, text, secondary, dark ? Color.FromRgb(0x8A, 0xB4, 0xF8) : Color.FromRgb(0x25, 0x63, 0xEB));
-        Tint(_cpuMeter, dark ? Color.FromRgb(0x5A, 0xAE, 0xFA) : Color.FromRgb(0x1F, 0x7A, 0xE0));
-        Tint(_gpuMeter, dark ? Color.FromRgb(0xB3, 0x96, 0xFB) : Color.FromRgb(0x7C, 0x5C, 0xE0));
-        Tint(_memoryMeter, dark ? Color.FromRgb(0x4C, 0xCB, 0x94) : Color.FromRgb(0x18, 0x9C, 0x6A));
+        bool darkBackground = text.R + text.G + text.B > 480;
+        var theme = SystemParameters.HighContrast ? GlassTheme.For(darkBackground)
+            : root.TryFindResource(GlassTheme.ResourceKey) as GlassTheme ?? GlassTheme.For(darkBackground);
+        _palette.Apply(theme.IsDark, text, secondary, theme.LogInfo);
+        Tint(_cpuMeter, theme.Cpu);
+        Tint(_gpuMeter, theme.Gpu);
+        Tint(_memoryMeter, theme.Memory);
         ShowStopArmed(_stopArmed);
 
         static Color? Target(FrameworkElement root, string key) =>

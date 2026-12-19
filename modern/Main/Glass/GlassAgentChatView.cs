@@ -1676,19 +1676,11 @@ internal sealed partial class GlassAgentChatView : ContentControl, IDisposable
             Grid.SetColumn(selectBtn, 0);
             rowGrid.Children.Add(selectBtn);
 
-            var delBtn = new Button
-            {
-                Content = Icon("M4,4 L16,16 M16,4 L4,16", 11, "GlassPresentationSecondary", 0),
-                Style = _resources.Style("GlassPresentationIconButton"),
-                Width = 24,
-                Height = 24,
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(2, 0, 0, 2),
-                ToolTip = "删除该对话"
-            };
+            var delBtn = GlassControls.Close("删除该对话", 24, 11, () => DeleteThread(captured));
+            delBtn.SetResourceReference(Control.ForegroundProperty, "GlassPresentationSecondary");
+            delBtn.VerticalAlignment = VerticalAlignment.Center;
+            delBtn.Margin = new Thickness(2, 0, 0, 2);
             AutomationProperties.SetName(delBtn, "删除对话 " + thread.Title);
-            delBtn.Click += (_, _) => DeleteThread(captured);
             Grid.SetColumn(delBtn, 1);
             rowGrid.Children.Add(delBtn);
 

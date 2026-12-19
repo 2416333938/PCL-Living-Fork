@@ -6,7 +6,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Extensions.AI;
@@ -211,15 +210,11 @@ internal sealed partial class GlassAgentChatView
         if (scrollToEnd) _steeringBar.ScrollToEnd();
     }
 
-    private Button QueueButton(string path, string label)
+    private static Button QueueButton(string path, string label)
     {
-        var button = new Button {
-            Style = _resources.Style("GlassPresentationIconButton"), Width = 28, Height = 28,
-            Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = label, Content = Icon(path, 14, "GlassPresentationText", 0)
-        };
+        var button = GlassControls.Icon(Icon(path, 14, "GlassPresentationText", 0), label, 28);
+        button.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetInitialShowDelay(button, 150);
-        AutomationProperties.SetName(button, label);
         return button;
     }
 }
