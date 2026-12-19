@@ -56,4 +56,8 @@ dotnet build tests/PCLLF.Native.Facade.Tests/PCLLF.Native.Facade.Tests.csproj -c
 
 验证用例使用生成的 PNG 和模拟玩家，覆盖导入、改名、删除、模型、WPF 预览、签名纹理、进程生命周期。联调页面时可以用两个离线名称分别分配纹理，再进入单人游戏看皮肤和披风。正版账号需用有授权的账号验证上传和披风切换。
 
-文件格式和功能参照用户提供的 PCL Symbio Edition `2.17.16-beta.7` 皮肤库源文件包（`49a2864033e254daec4d55662ef2f768577d6d16`）。本地协议遵循 [Authlib-Injector Yggdrasil 服务端规范](https://github.com/yushijinhun/authlib-injector/blob/develop/wiki/src/en/yggdrasil-server-technical-specification.md)。
+## 参考来源
+
+新版 WPF 皮肤库的文件格式和功能设计参考了过氧化氢（@Hydrogen-Peroxide）的独立项目 [Symbio Skin Library](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library)，该项目采用 [MPL-2.0](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library/blob/main/LICENSE)。
+
+本地协议遵循 [Authlib-Injector Yggdrasil 服务端规范](https://github.com/yushijinhun/authlib-injector/blob/develop/wiki/src/en/yggdrasil-server-technical-specification.md)。

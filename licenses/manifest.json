@@ -416,6 +416,16 @@
       ]
     }
   ],
+  "designReferences": [
+    {
+      "id": "Symbio Skin Library",
+      "author": "过氧化氢（@Hydrogen-Peroxide）",
+      "scope": "WPF 皮肤库的文件格式和功能设计",
+      "source": "https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library",
+      "license": "MPL-2.0",
+      "licenseUrl": "https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library/blob/main/LICENSE"
+    }
+  ],
   "unresolved": [
     {
       "id": "Forge installer bootstrapper",

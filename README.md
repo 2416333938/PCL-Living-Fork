@@ -166,7 +166,8 @@ dotnet restore .\PCL-Living-Fork.Modern.slnx
 
 - **原作与上游**：原作作者为 **龙腾猫跃** 及 PCL 原项目贡献者，原作版权归 **成都瓜皮龙科技有限公司** 所有。本项目以 [Plain Craft Launcher (PCL)](https://github.com/Meloong-Git/PCL) `2.14.0.0` 为起点独立演进。
 - **同源迁移参考**：在完成全量 **C# / .NET 10** 现代化迁移与部分兼容实现的过程中，参考了 [PCL-CE (PCL Community Edition)](https://github.com/PCL-Community/PCL-CE) 的工程示例与局部结构，感谢 **PCL-Community** 及各位贡献者的开源付出。
-- **PCLSE 协力与参考**：新版 WPF 皮肤库参考 [PCL Symbio Edition (PCLSE)](https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition) 实现，来自 PCLSE 并按 **CC BY-NC（署名-非商业性使用）** 提供的内容适用该许可；投影预览的解析与 3D 预览初版由 PCLSE 开发者协助开发（详见 [SchematicKit 引入记录](https://github.com/DDZmumo/PCL-Living-Fork/commit/09085cea99dde87502df9b8a636951ee146d311b)）。
+- **皮肤库参考**：新版 WPF 皮肤库参考了[过氧化氢（@Hydrogen-Peroxide）](https://github.com/Hydrogen-Peroxide) 的独立项目 [Symbio Skin Library](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library)。该项目采用 [Mozilla Public License 2.0（MPL-2.0）](https://github.com/Hydrogen-Peroxide/Sybmio-Skin-Library/blob/main/LICENSE)。
+- **PCLSE 协力**：感谢 [PCL Symbio Edition（PCLSE）](https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition) 开发者协助实现投影文件解析和初版 3D 预览（详见 [SchematicKit 引入记录](https://github.com/DDZmumo/PCL-Living-Fork/commit/09085cea99dde87502df9b8a636951ee146d311b)）。
 - **许可范围**：PCLLF 确认原创的独立源码采用 **[Mozilla Public License 2.0（MPL-2.0）](LICENSE)**，覆盖范围见 [文件清单](licenses/MPL-COVERED-FILES.txt)。PCL 继承代码、混合来源及第三方组件完整保留各自署名与许可，详见 [原 PCL 许可](LICENCE)、[来源与版权声明](NOTICE.md)、[第三方声明](THIRD-PARTY-NOTICES.md) 与 [许可审计](docs/licensing-audit.md)。
 
 <div align="center">

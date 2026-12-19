@@ -26,6 +26,14 @@ def render(root: Path) -> tuple[str, str]:
         offline.append(f"\n{name}\n{component['license']}\n{label}\n{component['scope']}\n来源：{component['source']}\n")
         if component.get("pending"):
             offline.append("待确认：" + component["pending"] + "\n")
+    references = manifest.get("designReferences", [])
+    if references:
+        index += ["", "## 设计参考", ""]
+        for ref in references:
+            index.append(
+                f"- {ref['scope']}参考了{ref['author']}的独立项目 "
+                f"[{ref['id']}]({ref['source']})，该项目采用 [{ref['license']}]({ref['licenseUrl']})。"
+            )
     index += ["", "完整范围、核实方法与未确认项目见 [许可审计](docs/licensing-audit.md)。", "", "## 待核实的出处／授权", ""]
     offline.append("\n待核实的出处／授权\n")
     for item in manifest["unresolved"]:
