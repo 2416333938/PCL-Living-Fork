@@ -150,7 +150,7 @@ internal sealed class GlassTaskManagerPage : ContentControl
 
             _error = owner.PlainText(string.Empty); _error.TextWrapping = TextWrapping.Wrap; _error.Margin = new Thickness(0, 12, 0, 0); _error.Cursor = System.Windows.Input.Cursors.Hand;
             _error.ToolTip = "单击复制错误详情";
-            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
             _error.MouseLeftButtonDown += (_, _) => { ModBase.ClipboardSet(_error.Text, false); ModMain.Hint("已复制错误详情！", ModMain.HintType.Green); };
 
             var stack = new StackPanel();

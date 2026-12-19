@@ -67,7 +67,7 @@ internal static partial class DependencyCases<TContext,TMod,TDependency,TEdge,TI
                                 "An affected mod was duplicated or lost its reason text.");
                         }
                         var buttons = (Button[])Native.Get(dialog, "_buttons")!;
-                        G(278, Equals(buttons[0].Foreground, buttons[0].FindResource("GlassPresentationDanger")) &&
+                        G(278, Equals(buttons[0].Foreground, buttons[0].FindResource("GlassPresentationDangerText")) &&
                             Equals(buttons[0].Content, "继续" + action) && Equals(buttons[1].Content, "取消") &&
                             buttons[1].Visibility == Visibility.Visible && buttons[1].ActualHeight > 0 && request.Result is null);
                         buttons[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent, buttons[1]));

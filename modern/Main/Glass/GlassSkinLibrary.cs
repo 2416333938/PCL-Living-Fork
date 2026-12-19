@@ -416,14 +416,11 @@ internal sealed class GlassSkinLibrary : IDisposable
     {
         if (name.Parent is not StackPanel stack) return;
         int index = stack.Children.IndexOf(name);
-        var box = new TextBox
-        {
-            Text = entry.Name, FontSize = 13.5, HorizontalContentAlignment = HorizontalAlignment.Center, Margin = name.Margin, Padding = new Thickness(4, 2, 4, 2),
-            BorderThickness = new Thickness(1), Background = Brushes.Transparent
+        var box = new TextBox {
+            Text = entry.Name, Style = GlassDialogControls.Style("GlassInlineTextBox"),
+            TextAlignment = TextAlignment.Center, Margin = name.Margin
         };
-        box.SetResourceReference(Control.ForegroundProperty, "GlassTextBrush");
-        box.SetResourceReference(Control.BorderBrushProperty, "GlassOutlineBrush");
-        box.SetResourceReference(TextBoxBase.CaretBrushProperty, "GlassTextBrush");
+        AutomationProperties.SetName(box, entry.Kind == SkinTextureKind.Skin ? "皮肤名称" : "披风名称");
         stack.Children.RemoveAt(index); stack.Children.Insert(index, box);
         bool done = false;
         void Finish(bool commit)

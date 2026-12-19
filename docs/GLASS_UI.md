@@ -78,12 +78,16 @@ XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文
 
 | 使用场景 | 高度（DIP） | 选择 |
 | --- | ---: | --- |
-| 普通命令、单行输入与下拉框 | 34 起 | `Standard`、`GlassPresentationTextBox`、`GlassPresentationComboBox` |
+| 普通命令、单行输入、密码与下拉框 | 34 起 | `Standard`、`GlassPresentationTextBox`、`GlassPresentationPasswordBox`、`GlassPresentationComboBox` |
 | 搜索与同排操作 | 32 | `GlassSearchField` 与 `Search` |
 | 横幅提示 | 30 | `Compact` |
-| 列表行内操作 | 28 | `Inline` |
+| 列表行内操作、皮肤与披风重命名 | 28 | `Inline`、`GlassInlineTextBox` |
 
 工具栏使用 `GlassControls.SearchHeight` 获取搜索框高度。外层容器控制间距，按钮的高度与最小高度由控件库配套设置。图标单独指定图形大小和点击范围。为纯图标操作提供可读名称。自定义模板如引导页和账号胶囊使用 `GlassControls.ApplyButtonFeedback`，已有按压反馈的样式只需使用样式本身。
+
+普通输入框和密码框共用 `GlassPresentationInput` 的边框、内容区和交互状态，各自保留原生控件的输入行为。引导页使用 `GlassSearchField.Debounced`，停止输入 350 毫秒后搜索。回车或切换筛选时调用 `Submit()` 立即搜索并取消待执行的请求。清空后重新加载完整列表。
+
+在“我的颜色”中，键盘聚焦色块后可按 Delete 移除收藏，焦点移至相邻色块或新建按钮。该操作保留当前应用的颜色和撤销记录。
 
 ### 自绘内容与分段选择
 
@@ -112,9 +116,9 @@ XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文
 
 新建独立浮层时，通过 `GlassPanelTint.From(owner)` 读取现有染色，调用 `Apply(baseColor)` 一次。始终从原始背景色计算，以免重复叠色。无染色时返回原色。系统高对比度下正文和底色使用系统画刷。
 
-新增语义画刷时，在默认字典、普通调色和高对比度分支同时提供该资源。使用 `DynamicResource` 或 `SetResourceReference` 使现有控件同步更新。成对检查背景与前景，例如 `GlassPresentationDanger` 和 `GlassPresentationOnDanger`。保留品牌图标原色，并单独验证图表系列之间的可辨识度。
+新增语义画刷时，在默认字典、普通调色和高对比度分支同时提供该资源。使用 `DynamicResource` 或 `SetResourceReference` 使现有控件同步更新。错误提示和危险操作文字使用 `GlassPresentationDangerText`。危险图标和实心底色使用 `GlassPresentationDanger`，实心底色上的文字使用 `GlassPresentationOnDanger`。保留品牌图标原色，并单独验证图表系列之间的可辨识度。
 
-运行 `python scripts/Check-GlassControls.py` 可检查默认画刷和两个运行分支是否配套、按钮样式是否继承焦点及按压反馈、标准控件的最小高度是否引用公共资源。脚本还检查一种常见的重复写法，即在按钮初始化器里直接指定纯文字和基础样式。它只检查源码和资源字典，布局与交互需要运行 WPF 用例。该脚本已接入 `python scripts/Test-LocalCi.py --suite quick` 和仓库的构建流程。
+运行 `python scripts/Check-GlassControls.py` 可检查默认画刷和两个运行分支是否配套、按钮样式是否继承焦点及按压反馈、标准控件的最小高度是否引用公共资源。脚本也检查输入框模板、搜索框样式的直接引用、危险文字画刷及纯文字按钮的常见重复写法。它只检查源码和资源字典，布局与交互需要运行 WPF 用例。该脚本已接入 `python scripts/Test-LocalCi.py --suite quick` 和仓库的构建流程。
 
 Windows 上运行以下用例，检查主题切换、尺寸、焦点、通知、搜索栏、聊天控件和经典界面兼容性。
 

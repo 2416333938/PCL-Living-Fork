@@ -292,7 +292,7 @@ internal sealed class GlassAgentSettingsPage : ContentControl
             GlassDialogControls.WithPlaceholder(_baseUrlBox, "https://api.deepseek.com/v1"), wide: true);
 
         (_apiKeyBox, _apiKeyPlaceholder, Grid apiKeyField) = PasswordField("API Key");
-        _clearApiKeyBtn = InlineButton("清除");
+        _clearApiKeyBtn = FieldAction("清除", GlassControls.Tone.Danger, paired: true);
         _clearApiKeyBtn.ToolTip = "清除本机保存的模型 API Key";
         _clearApiKeyBtn.Click += (_, _) => ClearSavedKey(search: false);
         _apiKeyRow = GlassSettingRows.Row(connection, "API Key", null, WithTrailing(apiKeyField, _clearApiKeyBtn), wide: true);
@@ -307,7 +307,7 @@ internal sealed class GlassAgentSettingsPage : ContentControl
             ItemTemplate = GlassAgentBrandIcons.CreateModelItemTemplate(() => (_baseUrlBox.Text, ModelProvider), 14)
         };
         AutomationProperties.SetName(_modelIdCombo, "模型");
-        _fetchModelsBtn = InlineButton("获取模型列表");
+        _fetchModelsBtn = FieldAction("获取模型列表", paired: true);
         _fetchModelsBtn.Click += async (_, _) => await FetchModelsFromEndpointAsync(silent: false);
         _modelRow = GlassSettingRows.Row(connection, "模型", null, WithTrailing(_modelIdCombo, _fetchModelsBtn), wide: true);
 
@@ -364,7 +364,7 @@ internal sealed class GlassAgentSettingsPage : ContentControl
         _searchUrlPlaceholder = searchUrlField.Children.OfType<TextBlock>().Single();
         _searchUrlRow = GlassSettingRows.Row(search, "搜索接口地址", null, searchUrlField, wide: true);
         (_searchApiKeyBox, _searchKeyPlaceholder, Grid searchKeyField) = PasswordField("搜索 API Key");
-        _clearSearchKeyBtn = InlineButton("清除");
+        _clearSearchKeyBtn = FieldAction("清除", GlassControls.Tone.Danger, paired: true);
         _clearSearchKeyBtn.ToolTip = "清除本机保存的搜索 API Key";
         _clearSearchKeyBtn.Click += (_, _) => ClearSavedKey(search: true);
         _searchKeyRow = GlassSettingRows.Row(search, "搜索 API Key", null, WithTrailing(searchKeyField, _clearSearchKeyBtn), wide: true);
@@ -376,9 +376,9 @@ internal sealed class GlassAgentSettingsPage : ContentControl
         _skillsSwitch = GlassSettingRows.Switch(null);
         GlassSettingRows.Row(skills, "启用 Skills",
             "按需加载排错指南（崩溃诊断、Mod 与光影冲突、性能调优）和你自己写的 SKILL.md。只读取 Markdown，不会运行脚本。", _skillsSwitch);
-        var openSkills = GlassDialogControls.Button("打开文件夹");
+        var openSkills = FieldAction("打开文件夹");
         openSkills.Click += (_, _) => OpenSkillsDirectory();
-        var refreshSkills = GlassDialogControls.Button("刷新");
+        var refreshSkills = FieldAction("刷新");
         refreshSkills.Margin = new Thickness(8, 0, 0, 0);
         refreshSkills.Click += async (_, _) => await RefreshSkillsAsync();
         _skillsRow = GlassSettingRows.Row(skills, "已发现的技能", "正在读取…",
@@ -389,9 +389,9 @@ internal sealed class GlassAgentSettingsPage : ContentControl
         _mcpSwitch = GlassSettingRows.Switch(null);
         GlassSettingRows.Row(mcp, "启用外部 MCP 服务器",
             "读取与 Claude、Codex 兼容的 mcp.json（stdio 与 HTTP）。外部工具每次执行前都会请你确认。", _mcpSwitch);
-        var openMcp = GlassDialogControls.Button("打开 mcp.json");
+        var openMcp = FieldAction("打开 mcp.json");
         openMcp.Click += (_, _) => OpenMcpConfigFile();
-        _probeMcpBtn = GlassDialogControls.Button("检测连接");
+        _probeMcpBtn = FieldAction("检测连接");
         _probeMcpBtn.Margin = new Thickness(8, 0, 0, 0);
         _probeMcpBtn.Click += async (_, _) => await ProbeMcpServersAsync();
         _mcpRow = GlassSettingRows.Row(mcp, "服务器", null,
@@ -426,9 +426,10 @@ internal sealed class GlassAgentSettingsPage : ContentControl
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.Children.Add(BuildHeader());
-        var clear = GlassDialogControls.Button("清除全部对话");
+        var clear = _classic ? GlassDialogControls.Button("清除全部对话")
+            : GlassControls.Command("清除全部对话", tone: GlassControls.Tone.Danger);
         clear.Margin = new Thickness(0);
-        clear.MinHeight = 32;
+        if (_classic) clear.MinHeight = 32;
         var clearPlate = new GlassSurface {
             Child = clear, Margin = new Thickness(10, 0, 0, 0), BlurRadius = 24,
             BorderThickness = new Thickness(.8), CornerRadius = new CornerRadius(_classic ? ClassicPageStyle.ControlRadius : 10), IsBackdropSurface = true
@@ -642,10 +643,16 @@ internal sealed class GlassAgentSettingsPage : ContentControl
         return box;
     }
 
-    private static Button InlineButton(string text)
+    private Button FieldAction(string text, GlassControls.Tone tone = GlassControls.Tone.Normal, bool paired = false)
     {
+        if (!_classic)
+        {
+            var command = GlassControls.Command(text, tone: tone);
+            command.MinWidth = 0;
+            return command;
+        }
         Button button = GlassDialogControls.Button(text);
-        button.MinHeight = button.Height = 34;
+        if (paired) button.MinHeight = button.Height = 34;
         return button;
     }
 
@@ -693,35 +700,9 @@ internal sealed class GlassAgentSettingsPage : ContentControl
 
     private (PasswordBox Box, TextBlock Placeholder, Grid Host) PasswordField(string name)
     {
-        var box = new PasswordBox
-        {
-            Style = _resources.Style("GlassPresentationPasswordBox"),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Width = double.NaN,
-            MinHeight = 34,
-            Padding = new Thickness(12, 0, 12, 0),
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
-        AutomationProperties.SetName(box, name);
-
-        var placeholder = new TextBlock
-        {
-            IsHitTestVisible = false,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 12, 0),
-            FontSize = 14
-        };
-        placeholder.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
-
-        void SyncPlaceholder() => placeholder.Visibility = string.IsNullOrEmpty(box.Password) && !box.IsKeyboardFocusWithin
-            ? Visibility.Visible : Visibility.Hidden;
-        box.PasswordChanged += (_, _) => SyncPlaceholder();
-        box.GotKeyboardFocus += (_, _) => SyncPlaceholder();
-        box.LostKeyboardFocus += (_, _) => SyncPlaceholder();
-        SyncPlaceholder();
-
-        var host = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, Children = { box, placeholder } };
+        var box = GlassDialogControls.PasswordBox(name);
+        var host = GlassDialogControls.WithPlaceholder(box, "", out var placeholder);
+        placeholder.FontSize = 14;
         return (box, placeholder, host);
     }
 
@@ -1335,8 +1316,8 @@ internal sealed class GlassAgentSettingsPage : ContentControl
 
     private void AddFolder(string title, string path)
     {
-        Button open = GlassDialogControls.Button("打开");
-        open.MinHeight = 30;
+        var open = _classic ? GlassDialogControls.Button("打开") : GlassControls.Command("打开", size: GlassControls.Size.Inline);
+        if (_classic) open.MinHeight = 30;
         open.ToolTip = path;
         open.Click += (_, _) => ModBase.OpenExplorer(path);
         GlassSettingRows.Row(_workspaceRows, title, path, open);

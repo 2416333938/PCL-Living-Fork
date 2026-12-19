@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using PCLLF.Wpf.Glass;
 using Path = System.Windows.Shapes.Path;
 
@@ -19,10 +20,25 @@ internal sealed class GlassSearchField : Grid
     private const double ActionInset = 2;
     private readonly TextBox _input;
     private readonly TextBlock _hint;
+    private readonly Action _search;
+
+    // Text changes wait for typing to settle. Enter and filter toggles consume any pending search.
+    internal static GlassSearchField Debounced(TextBox input, string placeholder, Action search)
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, input.Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
+        var field = new GlassSearchField(input, placeholder, () => { timer.Stop(); search(); }, live: true);
+        timer.Tick += (_, _) => field.Submit();
+        input.TextChanged += (_, _) => { timer.Stop(); timer.Start(); };
+        input.Unloaded += (_, _) => timer.Stop();
+        return field;
+    }
+
+    internal void Submit() => _search();
 
     internal GlassSearchField(TextBox input, string placeholder, Action search, bool frosted = false, Action? afterClear = null, bool live = false)
     {
         _input = input;
+        _search = search;
         GlassPageLayout.PreserveRowSize(this);
         var resources = GlassPageResources.GetSharedResources();
         input.Style = (Style)resources["GlassPresentationSearchBox"];
@@ -73,12 +89,12 @@ internal sealed class GlassSearchField : Grid
             input.Focus();
             afterClear?.Invoke();
         };
-        submit.Click += (_, _) => { if (input.IsEnabled) search(); };
+        submit.Click += (_, _) => { if (input.IsEnabled) Submit(); };
         input.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None || !input.IsEnabled) return;
             e.Handled = true;
-            search();
+            Submit();
         };
 
         Children.Add(input);

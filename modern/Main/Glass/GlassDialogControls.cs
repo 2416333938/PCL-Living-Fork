@@ -26,6 +26,13 @@ internal static class GlassDialogControls
         Text = text, Style = Style("GlassPresentationTextBox")
     };
 
+    internal static PasswordBox PasswordBox(string name)
+    {
+        var field = new PasswordBox { Style = Style("GlassPresentationPasswordBox") };
+        AutomationProperties.SetName(field, name);
+        return field;
+    }
+
     internal static ScrollViewer Scroll()
     {
         var scroll = new ScrollViewer { Style = Style("GlassPresentationScrollViewer"),
@@ -37,13 +44,33 @@ internal static class GlassDialogControls
     internal static Grid WithPlaceholder(TextBox field, string text)
     {
         AutomationProperties.SetName(field, text);
+        var placeholder = Placeholder(text);
+        GlassPageResources.BindTextPlaceholder(field, placeholder);
+        return new Grid { Children = { field, placeholder } };
+    }
+
+    internal static Grid WithPlaceholder(PasswordBox field, string text, out TextBlock placeholder)
+    {
+        var hint = placeholder = Placeholder(text);
+        void SyncHint()
+        {
+            using var password = field.SecurePassword;
+            hint.Visibility = !field.IsKeyboardFocusWithin && password.Length == 0 ? Visibility.Visible : Visibility.Hidden;
+        }
+        field.PasswordChanged += (_, _) => SyncHint();
+        field.IsKeyboardFocusWithinChanged += (_, _) => SyncHint();
+        SyncHint();
+        return new Grid { Children = { field, hint } };
+    }
+
+    private static TextBlock Placeholder(string text)
+    {
         var placeholder = new TextBlock {
             Text = text, IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0)
         };
         placeholder.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
-        GlassPageResources.BindTextPlaceholder(field, placeholder);
-        return new Grid { Children = { field, placeholder } };
+        return placeholder;
     }
 
     internal static Border Section(string title, UIElement content)

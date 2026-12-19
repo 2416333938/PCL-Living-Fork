@@ -559,7 +559,7 @@ internal sealed partial class MinecraftLaunchLogWindow
         } else {
             _stopButton.ClearValue(BackgroundProperty);
             _stopButton.ClearValue(BorderBrushProperty);
-            _stopButton.SetResourceReference(ForegroundProperty, "GlassPresentationDanger");
+            _stopButton.SetResourceReference(ForegroundProperty, "GlassPresentationDangerText");
         }
     }
 

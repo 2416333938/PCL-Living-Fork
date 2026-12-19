@@ -48,7 +48,7 @@ internal sealed class GlassMemoryMeter : StackPanel
         Children.Add(legend);
         _warning.Text = "游戏分配超过了当前剩余可用内存，启动时可能需要使用虚拟内存。";
         _warning.Margin = new Thickness(0, 6, 0, 0);
-        _warning.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+        _warning.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
         Children.Add(_warning);
     }
 

@@ -461,6 +461,7 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 _help?.RefreshPalette();
                 _helpDetail?.RefreshPalette();
                 _agentSettings?.RefreshPalette();
+                _accountWorkspace?.RefreshPalette();
                 _activeJava?.ApplyPalette();
                 RefreshWorkspacePalette();
                 if (_directPage?.Page == FormMain.PageType.Launch) _homePage?.RefreshAppearance();

@@ -128,7 +128,6 @@
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
     </Style>
-    <!-- Prominent actions pair the current accent with its contrasting label. -->
     <Style x:Key="GlassPresentationAccentButton" TargetType="Button" BasedOn="{StaticResource GlassPresentationButton}">
         <!-- Primary action: a brighter pane of the same glass with a bold label (no opaque slab). -->
         <Setter Property="Background" Value="{DynamicResource GlassPresentationPrimaryFill}" /><Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" />
@@ -486,12 +485,11 @@
     <!-- TextBoxBase applies Padding to its own content host, so templates must not bind it again.
          An explicit (empty) style keeps the launcher-wide implicit ScrollViewer margins out of text inputs; Style="{x:Null}" would fall back to that implicit style. -->
     <Style x:Key="GlassPresentationInputHost" TargetType="ScrollViewer" />
-    <Style x:Key="GlassPresentationTextBox" TargetType="TextBox">
+    <Style x:Key="GlassPresentationInput" TargetType="Control">
         <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="Background" Value="{DynamicResource GlassPresentationField}" />
-        <Setter Property="CaretBrush" Value="{DynamicResource GlassPresentationText}" /><Setter Property="SelectionBrush" Value="{DynamicResource GlassPresentationAccent}" /><Setter Property="SelectionOpacity" Value="0.4" />
         <Setter Property="Padding" Value="12,0" /><Setter Property="MinHeight" Value="{StaticResource GlassControlHeight}" /><Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="FontSize" Value="14" /><Setter Property="FontFamily" Value="{StaticResource GlassPresentationFont}" /><Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
             <Grid>
                 <Border x:Name="FieldSurface" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1"><ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource GlassPresentationInputHost}" /></Border>
                 <Border x:Name="FocusLine" Height="2" Margin="6,0" CornerRadius="1" VerticalAlignment="Bottom" Background="{DynamicResource GlassPresentationAccent}" Opacity="0" IsHitTestVisible="False" />
@@ -502,6 +500,12 @@
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="GlassPresentationTextBox" TargetType="TextBox" BasedOn="{StaticResource GlassPresentationInput}">
+        <Setter Property="CaretBrush" Value="{DynamicResource GlassPresentationText}" /><Setter Property="SelectionBrush" Value="{DynamicResource GlassPresentationAccent}" /><Setter Property="SelectionOpacity" Value="0.4" />
+    </Style>
+    <Style x:Key="GlassPresentationPasswordBox" TargetType="PasswordBox" BasedOn="{StaticResource GlassPresentationInput}">
+        <Setter Property="CaretBrush" Value="{DynamicResource GlassPresentationText}" /><Setter Property="SelectionBrush" Value="{DynamicResource GlassPresentationAccent}" /><Setter Property="SelectionOpacity" Value="0.4" />
     </Style>
     <Style x:Key="GlassAuthoredTextBox" TargetType="local:LauncherMarkupTextBox" BasedOn="{StaticResource GlassPresentationTextBox}">
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="local:LauncherMarkupTextBox">
@@ -536,18 +540,11 @@
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
-    <Style x:Key="GlassPresentationSearchBox" TargetType="TextBox" BasedOn="{StaticResource GlassPresentationTextBox}"><Setter Property="Height" Value="{StaticResource GlassSearchHeight}" /><Setter Property="MinHeight" Value="{StaticResource GlassSearchHeight}" /><Setter Property="Padding" Value="32,0,32,0" /></Style>
-    <Style x:Key="GlassPresentationPasswordBox" TargetType="PasswordBox">
-        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="CaretBrush" Value="{DynamicResource GlassPresentationText}" /><Setter Property="SelectionBrush" Value="{DynamicResource GlassPresentationAccent}" /><Setter Property="SelectionOpacity" Value="0.4" /><Setter Property="Padding" Value="12,8" /><Setter Property="MinHeight" Value="36" /><Setter Property="FontSize" Value="14" /><Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox"><Grid>
-            <Border x:Name="FieldSurface" CornerRadius="8" Background="{DynamicResource GlassPresentationField}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1"><ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource GlassPresentationInputHost}" /></Border>
-            <Border x:Name="FocusLine" Height="2" Margin="6,0" CornerRadius="1" VerticalAlignment="Bottom" Background="{DynamicResource GlassPresentationAccent}" Opacity="0" IsHitTestVisible="False" />
-        </Grid><ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FieldSurface" Property="Background" Value="{DynamicResource GlassPresentationHover}" /></Trigger>
-            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FieldSurface" Property="Background" Value="{DynamicResource GlassPresentationFieldFocused}" /><Setter TargetName="FocusLine" Property="Opacity" Value="1" /></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.42" /></Trigger>
-        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    <Style x:Key="GlassInlineTextBox" TargetType="TextBox" BasedOn="{StaticResource GlassPresentationTextBox}">
+        <Setter Property="MinHeight" Value="{StaticResource GlassInlineHeight}" />
+        <Setter Property="Padding" Value="4,0" />
     </Style>
+    <Style x:Key="GlassPresentationSearchBox" TargetType="TextBox" BasedOn="{StaticResource GlassPresentationTextBox}"><Setter Property="Height" Value="{StaticResource GlassSearchHeight}" /><Setter Property="MinHeight" Value="{StaticResource GlassSearchHeight}" /><Setter Property="Padding" Value="32,0,32,0" /></Style>
     <Style x:Key="GlassPresentationComboBox" TargetType="ComboBox">
         <Setter Property="local:GlassComboDropDown.Enabled" Value="True" />
         <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="Background" Value="{DynamicResource GlassPresentationField}" />

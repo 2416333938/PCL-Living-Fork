@@ -147,7 +147,9 @@ internal sealed class GlassWorldBackupGroup : ContentControl, IResourcePageBacku
         _changed = changed;
         _beforeCreate = beforeCreate;
         _title = resources.Text("");
-        _create = Button("立即备份", Create);
+        _create = GlassControls.Command("立即备份", Create);
+        _create.MinWidth = 0;
+        _create.Margin = new Thickness(0, 0, 7, 0);
         _status = resources.Note("", 12);
         _status.Margin = new Thickness(0, 6, 0, 7);
         var content = new StackPanel { Children = { _create, _status, _entries } };
@@ -209,10 +211,10 @@ internal sealed class GlassWorldBackupGroup : ContentControl, IResourcePageBacku
                 Style = _resources.Style("GlassPresentationCheckBox"), Width = 181 };
             check.Click += (_, _) => { if (check.IsChecked == true) _selected.Add(id); else _selected.Remove(id); _changed(); };
             row.Children.Add(check);
-            row.Children.Add(Button("恢复", () => WorldBackupsUi.Start(_owner, RestoreId: id), GlassControls.Tone.Caution));
-            row.Children.Add(Button("详情", () => ShowPoint(point)));
-            row.Children.Add(Button("文件夹", () => OpenPoint(id)));
-            row.Children.Add(Button("删除", () => WorldBackupsUi.Start(_owner, DeleteIds: new[] { id }), GlassControls.Tone.Danger));
+            row.Children.Add(InlineButton("恢复", () => WorldBackupsUi.Start(_owner, RestoreId: id), GlassControls.Tone.Caution));
+            row.Children.Add(InlineButton("详情", () => ShowPoint(point)));
+            row.Children.Add(InlineButton("文件夹", () => OpenPoint(id)));
+            row.Children.Add(InlineButton("删除", () => WorldBackupsUi.Start(_owner, DeleteIds: new[] { id }), GlassControls.Tone.Danger));
             _entries.Children.Add(row);
         }
     }
@@ -244,10 +246,9 @@ internal sealed class GlassWorldBackupGroup : ContentControl, IResourcePageBacku
         catch (Exception error) { Logger.Warn(error, "打开存档备份目录失败"); ModMain.Hint(error.Message, ModMain.HintType.Red); }
     }
 
-    private static Button Button(string text, Action run, GlassControls.Tone tone = GlassControls.Tone.Normal)
+    private static Button InlineButton(string text, Action run, GlassControls.Tone tone = GlassControls.Tone.Normal)
     {
-        var button = GlassControls.Command(text, run, tone);
-        button.MinWidth = 0;
+        var button = GlassControls.Command(text, run, tone, GlassControls.Size.Inline);
         button.Margin = new Thickness(0, 0, 7, 0);
         return button;
     }

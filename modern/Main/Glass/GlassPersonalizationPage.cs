@@ -212,7 +212,7 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         var addressError = _resources.Note(string.Empty, 11);
         addressError.Margin = new Thickness(3, 6, 3, 0);
         addressError.Visibility = Visibility.Collapsed;
-        addressError.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+        addressError.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
         var validate = new ValidateHttp();
         address.TextChanged += (_, _) => {
             string error = address.Text.Length == 0 ? string.Empty : validate.Validate(address.Text) ?? string.Empty;

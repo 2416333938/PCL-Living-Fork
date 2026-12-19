@@ -246,7 +246,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
             _detail.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
             _error = owner.PlainText(""); _error.FontSize = 13; _error.TextAlignment = TextAlignment.Center; _error.TextWrapping = TextWrapping.Wrap;
             _error.Margin = new Thickness(24, 8, 24, 0); _error.MaxWidth = 520; _error.HorizontalAlignment = HorizontalAlignment.Center;
-            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
 
             // ---------- Share ticket ----------
             _ticket.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
@@ -261,7 +261,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
             var shareStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _shareLabel, _shareText } };
             ticket.Children.Add(shareStack);
             _copy = Action("复制", () => { if (_page.CopyShare()) _copiedAt = DateTime.UtcNow; });
-            _copy.MinWidth = 80; _copy.Height = 36; _copy.Margin = new Thickness(16, 0, 0, 0); _copy.VerticalAlignment = VerticalAlignment.Center;
+            _copy.MinWidth = 80; _copy.Margin = new Thickness(16, 0, 0, 0); _copy.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(_copy, 1); ticket.Children.Add(_copy);
             _ticket.Child = ticket;
 
@@ -662,7 +662,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
 
         private void SetHeadline(string text, bool danger)
         {
-            _title.SetResourceReference(TextBlock.ForegroundProperty, danger ? "GlassPresentationDanger" : "GlassPresentationText");
+            _title.SetResourceReference(TextBlock.ForegroundProperty, danger ? "GlassPresentationDangerText" : "GlassPresentationText");
             if (_headline == text) return;
             bool first = _headline is null;
             _headline = text;

@@ -454,7 +454,7 @@ internal sealed class GlassLauncherUpdatePage : ContentControl, IDisposable
                 _titles[_titleFront].Text = headline;
                 _titleMotion.Snap(0); _titleMotion.Retarget(1, snap);
             }
-            _titles[_titleFront].SetResourceReference(TextBlock.ForegroundProperty, state == State.Failed ? "GlassPresentationDanger" : "GlassPresentationText");
+            _titles[_titleFront].SetResourceReference(TextBlock.ForegroundProperty, state == State.Failed ? "GlassPresentationDangerText" : "GlassPresentationText");
 
             if (state == State.Checking)
             {

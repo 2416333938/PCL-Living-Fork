@@ -314,10 +314,11 @@ internal sealed class GlassSidebarColorEditor : StackPanel
                 ? GlassSidebarPalette.Default : GlassSidebarPalette.FollowWallpaper;
         // The other editor may have saved or removed a custom colour: keep the custom row in step.
         List<Color> saved = LoadSaved();
-        if (!saved.SequenceEqual(_saved)) { _saved.Clear(); _saved.AddRange(saved); RefreshRecent(); }
+        bool savedChanged = !saved.SequenceEqual(_saved);
+        if (savedChanged) { _saved.Clear(); _saved.AddRange(saved); RefreshRecent(); }
         // The previews' tones depend on light or dark as well.
         bool dark = ModTheme.IsDarkTheme;
-        if (ReferenceEquals(colors, _wallpaperColors) && _selection == selection && _previewDark == dark) return;
+        if (!savedChanged && ReferenceEquals(colors, _wallpaperColors) && _selection == selection && _previewDark == dark) return;
         _previewDark = dark;
         _syncing = true;
         try
@@ -480,14 +481,7 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         RefreshRecent();
     }
 
-    private void Forget(Color color)
-    {
-        if (!_saved.Remove(color)) return;
-        StoreSaved(_saved);
-        RefreshRecent();
-    }
-
-    // The player's own colours (each with a small cross on hover to delete it), then the "+" tile.
+    // The player's own colours (removable on hover or with Delete), then the "+" tile.
     private void RefreshRecent()
     {
         bool syncing = _syncing;
@@ -510,7 +504,29 @@ internal sealed class GlassSidebarColorEditor : StackPanel
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -6, -6, 0),
             Opacity = 0, IsHitTestVisible = false, ToolTip = "删除这个颜色", Template = CrossTemplate };
         AutomationProperties.SetName(cross, "删除颜色 " + GlassSidebarPalette.Hex(color));
-        cross.Click += (_, e) => { e.Handled = true; Forget(color); };
+        void Remove()
+        {
+            int index = _recent.Children.IndexOf(swatch);
+            if (index < 0 || !_saved.Remove(color)) return;
+            bool restoreFocus = swatch.IsKeyboardFocusWithin;
+            StoreSaved(_saved);
+            RefreshRecent();
+            if (_selection is string selected && Equals(swatch.Tag, selected))
+                Describe(selected, Swatches().FirstOrDefault(item => Equals(item.Tag, selected)), _wallpaperColors?.Count > 0);
+            // The last tile is always the add button.
+            if (restoreFocus) _recent.Children[index].Focus();
+        }
+        const string help = "按 Delete 从我的颜色中移除，保留当前染色";
+        swatch.ToolTip = $"{swatch.ToolTip} · {help}";
+        AutomationProperties.SetHelpText(swatch, help);
+        AutomationProperties.SetAcceleratorKey(swatch, "Delete");
+        swatch.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            if (!e.IsRepeat) Remove();
+        };
+        cross.Click += (_, e) => { e.Handled = true; Remove(); };
         if (swatch.Content is Grid face) face.Children.Add(cross);
         void Show(bool on)
         {
@@ -519,7 +535,8 @@ internal sealed class GlassSidebarColorEditor : StackPanel
             cross.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(120)));
         }
         swatch.MouseEnter += (_, _) => Show(true);
-        swatch.MouseLeave += (_, _) => Show(false);
+        swatch.MouseLeave += (_, _) => Show(swatch.IsKeyboardFocusWithin);
+        swatch.IsKeyboardFocusWithinChanged += (_, _) => Show(swatch.IsKeyboardFocusWithin || swatch.IsMouseOver);
         return swatch;
     }
 
@@ -548,7 +565,7 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
         var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(Shape.FillProperty, new DynamicResourceExtension("GlassPresentationDanger"), "Chrome"));
-        hover.Setters.Add(new Setter(Shape.StrokeProperty, Brushes.White, "Glyph"));
+        hover.Setters.Add(new Setter(Shape.StrokeProperty, new DynamicResourceExtension("GlassPresentationOnDanger"), "Glyph"));
         template.Triggers.Add(hover);
         return template;
     }

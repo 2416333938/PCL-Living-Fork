@@ -1472,6 +1472,16 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(Settings.Get<string>(GlassSidebarPalette.SettingKey) == "#19D750" &&
                 Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting).Split(',').Contains("#19D750"),
                 "The typed color did not save to the custom colors in its isolated setting.");
+            window.UpdateLayout();
+            var savedSwatch = Descendants<RadioButton>(editor).Single(item => Equals(item.Tag, "#19D750"));
+            var delete = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(savedSwatch)!, Environment.TickCount, Key.Delete) {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            savedSwatch.RaiseEvent(delete);
+            Native.Check(AutomationProperties.GetAcceleratorKey(savedSwatch) == "Delete" && delete.Handled &&
+                Settings.Get<string>(GlassSidebarPalette.SettingKey) == "#19D750" &&
+                !Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting).Split(',').Contains("#19D750"),
+                "Delete should remove only the saved swatch and keep the active tint.");
             Native.Check(undo.IsVisible, "Changing the color did not offer to undo it.");
             undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Native.Check(Settings.Get<string>(GlassSidebarPalette.SettingKey) == previousColor && !undo.IsVisible,

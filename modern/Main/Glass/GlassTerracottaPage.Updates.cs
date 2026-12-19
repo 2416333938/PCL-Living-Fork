@@ -105,7 +105,7 @@ internal sealed partial class GlassTerracottaPage
             _caution.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationCautionEdge");
             _newer.Children.Add(_caution);
             _unavailable = owner.PlainText(""); _unavailable.FontSize = 12.5; _unavailable.TextWrapping = TextWrapping.Wrap; _unavailable.Margin = new Thickness(0, 10, 0, 0);
-            _unavailable.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+            _unavailable.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
             _newer.Children.Add(_unavailable);
             var upstreamActions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
             _install = owner.ActionButton("安装并使用", () => _ = _page.InstallUpstreamAsync(), accent: true);
@@ -120,7 +120,7 @@ internal sealed partial class GlassTerracottaPage
 
             // ---------- Outcome of the last operation ----------
             _error = owner.PlainText(""); _error.FontSize = 13; _error.TextWrapping = TextWrapping.Wrap; _error.Margin = new Thickness(4, 0, 4, 8);
-            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
             _notice = owner.PlainText(""); _notice.FontSize = 13; _notice.TextWrapping = TextWrapping.Wrap; _notice.Margin = new Thickness(4, 0, 4, 8);
             _notice.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationAccent");
             Content.Children.Insert(0, _notice);

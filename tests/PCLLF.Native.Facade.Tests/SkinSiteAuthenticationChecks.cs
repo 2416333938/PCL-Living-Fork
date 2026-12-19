@@ -92,11 +92,14 @@ internal static class SkinSiteAuthenticationChecks {
                 Native.Check(drop.Handled && drop.Effects == DragDropEffects.Copy && view.IsAccountWorkspaceOpen && workspace is not null,
                     "The real window drop did not open the account workspace.");
                 var form = (Panel)Native.Get(workspace!, "_stageCurrent")!;
-                var fields = form.Children.OfType<Border>().SelectMany(border => ((Grid)border.Child).Children.OfType<Control>());
+                var fields = form.Children.OfType<Grid>().SelectMany(grid => grid.Children.OfType<Control>());
                 var server = fields.OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Yggdrasil 地址");
                 var user = fields.OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "账号 / 邮箱");
                 Native.Check(server.Text == api && user.Text.Length == 0 && fields.OfType<PasswordBox>().Single().Password.Length == 0,
                     "The dropped address did not reach a fresh external sign-in form.");
+                var passwordField = fields.OfType<PasswordBox>().Single();
+                Native.Check(ReferenceEquals(server.Template, passwordField.Template) && server.MinHeight == GlassControls.ControlHeight &&
+                    passwordField.MinHeight == server.MinHeight, "The account form lost its shared input style.");
                 user.Text = "unsubmitted";
                 fields.OfType<PasswordBox>().Single().Password = "unsubmitted";
             }

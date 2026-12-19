@@ -18,7 +18,6 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
-using System.Windows.Threading;
 using PCLLF.Wpf.Glass;
 using PCLLF.Wpf.Motion;
 using Kit = PCL.OnboardingKit;
@@ -39,7 +38,6 @@ internal sealed partial class GlassOnboardingFlow
     private const string MicrosoftGlyph = "M3,3 H11 V11 H3 Z M13,3 H21 V11 H13 Z M3,13 H11 V21 H3 Z M13,13 H21 V21 H13 Z";
     private const string OfflineGlyph = "M12,4 A4,4 0 1 1 11.99,4 M4.5,21 C4.5,16.5 8,14.5 12,14.5 C16,14.5 19.5,16.5 19.5,21";
     private const string ExternalGlyph = "M12,3 A9,9 0 1 1 11.99,3 M3,12 H21 M12,3 C8,7.5 8,16.5 12,21 M12,3 C16,7.5 16,16.5 12,21";
-    private const string SearchGlyph = "M9.5,15 A5.5,5.5 0 1 1 9.5,4 A5.5,5.5 0 0 1 9.5,15 M13.5,13.5 L19,19";
 
     private void CancelWork()
     {
@@ -192,7 +190,7 @@ internal sealed partial class GlassOnboardingFlow
                 hint.Text = value.Length is > 0 and < 3 ? "名字至少要 3 个字符。"
                     : value.Length > 0 && !ascii ? "含有中文或特殊字符的名字，在部分服务器上可能无法使用。"
                     : "3 到 16 个字符，建议只用英文字母、数字和下划线。";
-                hint.SetResourceReference(TextBlock.ForegroundProperty, value.Length is > 0 and < 3 || value.Length > 0 && !ascii ? "GlassPresentationDanger" : "GlassPresentationSecondary");
+                hint.SetResourceReference(TextBlock.ForegroundProperty, value.Length is > 0 and < 3 || value.Length > 0 && !ascii ? "GlassPresentationDangerText" : "GlassPresentationSecondary");
             };
             use.Click += async (_, _) => await Run(use, "正在设置离线账号…", token => _backend.SignInOfflineAsync(name.Text.Trim(), token));
             name.KeyDown += async (_, e) => { if (e.Key == Key.Enter && use.IsEnabled) await Run(use, "正在设置离线账号…", token => _backend.SignInOfflineAsync(name.Text.Trim(), token)); };
@@ -204,11 +202,9 @@ internal sealed partial class GlassOnboardingFlow
         {
             var server = GlassDialogControls.TextBox();
             var user = GlassDialogControls.TextBox();
-            var password = new PasswordBox { Height = 36 };
-            if (GlassDialogControls.Style("GlassPresentationPasswordBox") is { } passwordStyle) password.Style = passwordStyle;
+            var password = GlassDialogControls.PasswordBox("密码");
             AutomationProperties.SetName(server, "验证服务器地址");
             AutomationProperties.SetName(user, "账号");
-            AutomationProperties.SetName(password, "密码");
             Button login = Kit.Button("登录", Kit.Kind.Primary);
             login.HorizontalAlignment = HorizontalAlignment.Left;
             login.Margin = new Thickness(0, 14, 0, 0);
@@ -413,15 +409,12 @@ internal sealed partial class GlassOnboardingFlow
         // ---- Game versions with a loader ----
         FrameworkElement Versions()
         {
-            var (searchBox, search) = SearchField("搜索版本号，例如 1.20.1");
+            var search = new TextBox();
             var snapshots = new CheckBox { Style = GlassDialogControls.Style("GlassPresentationSwitch"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             AutomationProperties.SetName(snapshots, "显示快照");
             var snapshotLabel = Note("快照");
             snapshotLabel.VerticalAlignment = VerticalAlignment.Center;
             snapshotLabel.Margin = new Thickness(6, 0, 0, 0);
-            var searchRow = new DockPanel { Children = { snapshotLabel, snapshots, searchBox } };
-            DockPanel.SetDock(snapshotLabel, Dock.Right);
-            DockPanel.SetDock(snapshots, Dock.Right);
             var list = new StackPanel();
             var listNote = Note("");
             var scroll = Scroll(list, 252);
@@ -433,7 +426,7 @@ internal sealed partial class GlassOnboardingFlow
             var name = GlassDialogControls.TextBox();
             AutomationProperties.SetName(name, "实例名称");
             name.TextChanged += (_, _) => { if (name.IsKeyboardFocusWithin) nameEdited = true; };
-            var loaderVersions = new ComboBox { Height = 36, MaxDropDownHeight = 240 };
+            var loaderVersions = new ComboBox { MaxDropDownHeight = 240 };
             if (GlassDialogControls.Style("GlassPresentationComboBox") is { } comboStyle) loaderVersions.Style = comboStyle;
             AutomationProperties.SetName(loaderVersions, "加载器版本");
             var loaderNote = Note("");
@@ -470,7 +463,7 @@ internal sealed partial class GlassOnboardingFlow
                 foreach (OnboardingLoaderVersion item in found)
                     loaderVersions.Items.Add(new ComboBoxItem { Content = item.Version + (string.IsNullOrEmpty(item.Detail) ? "" : " · " + item.Detail), Tag = item });
                 loaderNote.Text = found.Count == 0 ? $"{Loaders.First(item => item.Loader == wanted).Name} 还不支持 {game}，换个版本或加载器试试。" : "";
-                loaderNote.SetResourceReference(TextBlock.ForegroundProperty, found.Count == 0 ? "GlassPresentationDanger" : "GlassPresentationSecondary");
+                loaderNote.SetResourceReference(TextBlock.ForegroundProperty, found.Count == 0 ? "GlassPresentationDangerText" : "GlassPresentationSecondary");
                 if (found.Count > 0) loaderVersions.SelectedIndex = 0;
                 else Refresh();
             }
@@ -546,9 +539,12 @@ internal sealed partial class GlassOnboardingFlow
                 if (changed) { nameEdited = false; _ = LoadLoaderVersions(); }
                 else Refresh();
             }
-            Debounce(search, () => _ = Load());
-            snapshots.Checked += (_, _) => _ = Load();
-            snapshots.Unchecked += (_, _) => _ = Load();
+            var searchBox = GlassSearchField.Debounced(search, "搜索版本号，例如 1.20.1", () => _ = Load());
+            var searchRow = new DockPanel { Children = { snapshotLabel, snapshots, searchBox } };
+            DockPanel.SetDock(snapshotLabel, Dock.Right);
+            DockPanel.SetDock(snapshots, Dock.Right);
+            snapshots.Checked += (_, _) => searchBox.Submit();
+            snapshots.Unchecked += (_, _) => searchBox.Submit();
 
             var left = new StackPanel { Children = { searchRow, Spaced(listNote, 10), Spaced(scroll, 10) } };
             var grid = new Grid();
@@ -566,7 +562,7 @@ internal sealed partial class GlassOnboardingFlow
         // ---- Modpacks ----
         FrameworkElement Modpacks()
         {
-            var (searchBox, search) = SearchField("搜索整合包，例如 优化、科技、RLCraft");
+            var search = new TextBox();
             var list = new StackPanel();
             var listNote = Note("");
             var rows = new List<(Border Surface, OnboardingModpack Item)>();
@@ -600,7 +596,7 @@ internal sealed partial class GlassOnboardingFlow
                 }
                 Kit.Stagger(list.Children.OfType<FrameworkElement>().Take(8), 0, 30);
             }
-            Debounce(search, () => _ = Load());
+            var searchBox = GlassSearchField.Debounced(search, "搜索整合包，例如 优化、科技、RLCraft", () => _ = Load());
             _ = Load();
             return new StackPanel { Children = { searchBox, Spaced(listNote, 10), Spaced(Scroll(list, 300), 10) } };
         }
@@ -801,36 +797,11 @@ internal sealed partial class GlassOnboardingFlow
         }
     }
 
-    private (FrameworkElement Box, TextBox Input) SearchField(string placeholder)
-    {
-        var input = new TextBox { Height = 38 };
-        if (GlassDialogControls.Style("GlassPresentationSearchBox") is { } searchStyle) input.Style = searchStyle;
-        AutomationProperties.SetName(input, placeholder);
-        var hint = Note(placeholder);
-        hint.Margin = new Thickness(34, 0, 0, 0);
-        hint.VerticalAlignment = VerticalAlignment.Center;
-        hint.IsHitTestVisible = false;
-        GlassPageResources.BindTextPlaceholder(input, hint);
-        var icon = new Path { Data = Geometry.Parse(SearchGlyph), Width = 14, Height = 14, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), IsHitTestVisible = false };
-        icon.SetResourceReference(Shape.StrokeProperty, "GlassPresentationSecondary");
-        return (new Grid { Children = { input, hint, icon } }, input);
-    }
-
     private static ScrollViewer Scroll(UIElement content, double height)
     {
         var scroll = new ScrollViewer { Content = content, MaxHeight = height, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         if (GlassDialogControls.Style("GlassPresentationScrollViewer") is { } scrollStyle) scroll.Style = scrollStyle;
         return scroll;
-    }
-
-    // Runs the action a moment after the last keystroke.
-    private void Debounce(TextBox input, Action action)
-    {
-        var timer = new DispatcherTimer(DispatcherPriority.Background, _owner.Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
-        timer.Tick += (_, _) => { timer.Stop(); action(); };
-        input.TextChanged += (_, _) => { timer.Stop(); timer.Start(); };
-        input.KeyDown += (_, e) => { if (e.Key == Key.Enter) { timer.Stop(); action(); } };
     }
 
     private TextBlock Heading(string text)

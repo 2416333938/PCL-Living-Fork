@@ -270,7 +270,7 @@ internal static class OnboardingKit
             Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
             _text.Text = text;
             string brush = tone switch { Tone.Success => "GlassPresentationAccent", Tone.Error => "GlassPresentationDanger", _ => "GlassPresentationSecondary" };
-            _text.SetResourceReference(TextBlock.ForegroundProperty, tone == Tone.Error ? "GlassPresentationDanger" : "GlassPresentationText");
+            _text.SetResourceReference(TextBlock.ForegroundProperty, tone == Tone.Error ? "GlassPresentationDangerText" : "GlassPresentationText");
             _icon.SetResourceReference(Shape.StrokeProperty, brush);
             _icon.Data = Geometry.Parse(tone switch {
                 Tone.Success => "M2,8 L6,12 L14,3",

@@ -75,10 +75,16 @@ def check(folder: Path) -> list[str]:
             errors.append(f"{key}: missing press feedback")
 
     for key in ("GlassCommand", "GlassPrimaryCommand", "GlassDangerCommand", "GlassCautionCommand",
-                "GlassPresentationTextBox", "GlassPresentationComboBox", "GlassPresentationSearchBox"):
-        expected = "GlassSearchHeight" if key == "GlassPresentationSearchBox" else "GlassControlHeight"
+                "GlassPresentationTextBox", "GlassPresentationPasswordBox", "GlassPresentationComboBox",
+                "GlassPresentationSearchBox", "GlassInlineTextBox"):
+        expected = {"GlassPresentationSearchBox": "GlassSearchHeight",
+                    "GlassInlineTextBox": "GlassInlineHeight"}.get(key, "GlassControlHeight")
         if setters(key).get("MinHeight") != "{StaticResource " + expected + "}":
             errors.append(f"{key}: MinHeight must use {expected}")
+
+    for key in ("GlassPresentationTextBox", "GlassPresentationPasswordBox"):
+        if key in resources and resources[key].get("BasedOn") != "{StaticResource GlassPresentationInput}":
+            errors.append(f"{key}: use the shared input template")
 
     for style in ("GlassCircleCommand", "GlassSubtleCircleCommand", "GlassPrimaryCircleCommand",
                   "GlassSegmentCommand", "GlassChoiceTile"):
@@ -87,6 +93,11 @@ def check(folder: Path) -> list[str]:
 
     for page in sorted(folder.rglob("*.cs")):
         code = page.read_text(encoding="utf-8-sig")
+        for match in re.finditer(r'\bForegroundProperty\s*,[^;]*?"GlassPresentationDanger"', code):
+            line = code.count("\n", 0, match.start()) + 1
+            errors.append(f"{page.name}:{line}: use GlassPresentationDangerText for danger labels")
+        if page.name != "GlassSearchField.cs" and '"GlassPresentationSearchBox"' in code:
+            errors.append(f"{page.name}: use GlassSearchField for search controls")
         for match in re.finditer(r'new Button\s*\{\s*Content\s*=\s*"[^"\n]*"\s*,\s*Style\s*=\s*'
                                  r'[\w.]+\("GlassPresentation(?:Accent)?Button"\)', code):
             line = code.count("\n", 0, match.start()) + 1

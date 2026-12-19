@@ -362,9 +362,10 @@ internal static class GlassPageLayout
     }
 
     private static Control? Editor(FrameworkElement element) => element switch {
-        ComboBox or Slider => (Control)element,
+        ComboBox or Slider or PasswordBox => (Control)element,
         TextBox { AcceptsReturn: false } text => text,
-        Grid { Children.Count: 2 } host when host.Children[0] is TextBox { AcceptsReturn: false } text && host.Children[1] is TextBlock => text,
+        Grid { Children.Count: 2 } host when host.Children[1] is TextBlock &&
+            host.Children[0] is TextBox { AcceptsReturn: false } or PasswordBox => (Control)host.Children[0],
         _ => null
     };
 

@@ -56,8 +56,11 @@ internal static class GlassPresentationChecks
         var compact = GlassControls.Command("全部更新", tone: GlassControls.Tone.Primary, size: GlassControls.Size.Compact);
         var inline = GlassControls.Command("编辑", size: GlassControls.Size.Inline);
         var field = GlassDialogControls.TextBox();
+        var rename = new TextBox { Style = (Style)shared["GlassInlineTextBox"], Text = "Name" };
+        var password = GlassDialogControls.PasswordBox("密码");
+        password.Password = "test";
         var choice = new ComboBox { Style = (Style)shared["GlassPresentationComboBox"] };
-        foreach (var control in new Control[] { ordinary, danger, search, compact, inline, close, field, choice })
+        foreach (var control in new Control[] { ordinary, danger, search, compact, inline, close, field, password, choice, rename })
             page.Children.Add(control);
 
         foreach (var theme in new[] { GlassTheme.For(false), GlassTheme.For(true),
@@ -69,8 +72,11 @@ internal static class GlassPresentationChecks
             page.Measure(new Size(600, 600));
             page.Arrange(new Rect(0, 0, 600, 600));
             Native.Check(ordinary.ActualHeight == field.ActualHeight && field.ActualHeight == choice.ActualHeight &&
+                field.ActualHeight == password.ActualHeight && field.Padding == password.Padding &&
+                ReferenceEquals(field.Template, password.Template) &&
                 ordinary.ActualHeight == GlassControls.ControlHeight && search.ActualHeight == GlassControls.SearchHeight &&
-                compact.ActualHeight == close.ActualHeight && compact.ActualHeight == 30 && inline.ActualHeight == 28,
+                compact.ActualHeight == close.ActualHeight && compact.ActualHeight == 30 && inline.ActualHeight == 28 &&
+                rename.ActualHeight == inline.ActualHeight && ReferenceEquals(field.Template, rename.Template),
                 "Page layout changed a workbench control's size.");
             Native.Check(ReferenceEquals(ordinary.Foreground, page.FindResource("GlassPresentationText")) &&
                 ReferenceEquals(danger.Foreground, page.FindResource("GlassPresentationDangerText")),

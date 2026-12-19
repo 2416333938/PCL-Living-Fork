@@ -373,7 +373,7 @@ internal sealed class GlassJavaManagementPage : GlassJavaRuntimePage
     {
         var button = GlassLocalModRow.CreateButton(title, icon);
         button.Width = 38;
-        button.Height = 36;
+        button.Height = GlassControls.ControlHeight;
         button.Click += (_, _) => action();
         return button;
     }
@@ -728,10 +728,10 @@ internal sealed class GlassJavaDownloadPage : GlassJavaRuntimePage, IDisposable
                 var installed = installations.Any(entry => entry.Package?.IsSameArchive(item) == true) ? "本机已有" :
                     installations.Any(entry => entry.Package is null && JavaRuntimeCatalog.MatchesLocalRuntime(item, entry.Runtime)) ? "本机同版本" : "";
                 var size = item.Size <= 0 ? "大小未知" : StringUtils.FormatByteSize(item.Size);
-                var download = Command("下载", () => JavaRuntimeDownloads.StartInstall(item), primary: true);
+                var download = GlassControls.Command("下载", () => JavaRuntimeDownloads.StartInstall(item),
+                    GlassControls.Tone.Primary, GlassControls.Size.Inline);
                 download.Margin = new Thickness(8, 0, 0, 0);
                 download.MinWidth = 72;
-                download.Height = 32;
                 _results.Children.Add(_results.Children.Count == 0 ? new Border { Height = 4 } : Divider());
                 _results.Children.Add(Row(item.Distribution, "Java " + item.Version, item.FileName,
                     [item.PackageType.ToUpperInvariant(), Graphics.ArchitectureLabel(item.Architecture), size, installed],

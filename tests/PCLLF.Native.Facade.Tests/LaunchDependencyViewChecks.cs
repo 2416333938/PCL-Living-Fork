@@ -98,7 +98,7 @@ internal static partial class DependencyCases<TContext, TMod, TDependency, TEdge
             Button3 = "仍然启动", IsWarn = true, WarningButton = 3, ContentFactory = () => view
         })) {
             var buttons = (Button[])Native.Get(modal, "_buttons")!;
-            var danger = (Brush)modal.FindResource("GlassPresentationDanger");
+            var danger = (Brush)modal.FindResource("GlassPresentationDangerText");
             LD(185, !Equals(buttons[0].Foreground, danger) && Equals(buttons[2].Foreground, danger));
         }
 
