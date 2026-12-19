@@ -447,10 +447,7 @@ internal sealed class GlassLocalResourcesPage : ContentControl, IDisposable
 
     private ResourcePageButton Action(string text, Action handler)
     {
-        // Compact toolbar commands, the same size as the mod page's.
-        var button = new Button { Content = text, Style = _resources.Style("GlassPresentationButton"), MinWidth = 88, Height = 34,
-            Padding = new Thickness(14, 0, 14, 0), FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center };
-        button.Click += (_, _) => handler();
+        var button = GlassControls.Command(text, () => handler());
         return new ResourcePageButton(button, () => button.Content?.ToString() ?? "", value => button.Content = value, logo => GlassSelectionDock.SetIcon(button, logo));
     }
 

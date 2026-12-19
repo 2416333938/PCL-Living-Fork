@@ -35,7 +35,7 @@
                 <glass:GlassSurface Margin="0,0,0,15" x:Name="CardOptions" MinHeight="39" Padding="{DynamicResource GlassCardSettingsPadding}" CornerRadius="{DynamicResource GlassCardSettingsRadius}" Background="{DynamicResource GlassPresentationFill}" BorderBrush="{DynamicResource GlassPresentationEdge}" BorderThickness="0.7" BlurRadius="24" TintOpacity="1" HighlightOpacity="0">
                     <StackPanel>
                     <DockPanel Margin="0,0,0,10">
-                    <Button x:Name="BtnOverrideCancel" DockPanel.Dock="Right" Content="重置" Height="31" Style="{DynamicResource GlassPresentationButton}" IsHitTestVisible="False" Opacity="0.5" />
+                    <Button x:Name="BtnOverrideCancel" DockPanel.Dock="Right" Content="重置" Height="31" Style="{DynamicResource GlassPresentationButton}" Foreground="{DynamicResource GlassPresentationCautionText}" IsHitTestVisible="False" Opacity="0.5" />
                         <TextBlock x:Name="LabOptionsTitle" Text="导出内容列表" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </DockPanel>
                     <StackPanel Name="PanOptions">

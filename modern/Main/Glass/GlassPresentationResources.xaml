@@ -15,7 +15,7 @@
     <SolidColorBrush x:Key="GlassPresentationInputEdge" Color="Transparent" />
     <SolidColorBrush x:Key="GlassPresentationFocusEdge" Color="#5A000000" />
     <SolidColorBrush x:Key="GlassPresentationPressed" Color="#FFCFD1D5" />
-    <SolidColorBrush x:Key="GlassPresentationDanger" Color="#FFC65251" />
+    <SolidColorBrush x:Key="GlassPresentationDanger" Color="#FFC4504F" />
     <SolidColorBrush x:Key="GlassPresentationTrack" Color="#4059687B" />
     <SolidColorBrush x:Key="GlassPresentationThumbFill" Color="#F4FFFFFF" />
     <SolidColorBrush x:Key="GlassPresentationAccent" Color="#FF2B2B2B" />
@@ -33,10 +33,33 @@
     <SolidColorBrush x:Key="GlassPresentationWarnFill" Color="#DEFDEDED" />
     <SolidColorBrush x:Key="GlassPresentationWarnEdge" Color="#78E25450" />
     <SolidColorBrush x:Key="GlassPresentationWarnText" Color="#FFC4302E" />
+    <!-- Defaults for detached controls, before their host applies its palette. -->
+    <SolidColorBrush x:Key="GlassPresentationPrimaryFill" Color="#B6FFFFFF" />
+    <SolidColorBrush x:Key="GlassPresentationPrimaryEdge" Color="#28000000" />
+    <SolidColorBrush x:Key="GlassPresentationDangerText" Color="#C42B1C" />
+    <SolidColorBrush x:Key="GlassPresentationDangerFill" Color="#14FF3B30" />
+    <SolidColorBrush x:Key="GlassPresentationDangerEdge" Color="#36D70015" />
+    <SolidColorBrush x:Key="GlassPresentationCautionText" Color="#9E6200" />
+    <SolidColorBrush x:Key="GlassPresentationCautionFill" Color="#16FF9F0A" />
+    <SolidColorBrush x:Key="GlassPresentationCautionEdge" Color="#32C97D00" />
+    <SolidColorBrush x:Key="GlassPresentationHoverBand" Color="#0E000000" />
+    <SolidColorBrush x:Key="GlassPresentationOnDanger" Color="#FFFFFF" />
+    <sys:Double x:Key="GlassControlHeight">34</sys:Double>
+    <sys:Double x:Key="GlassSearchHeight">32</sys:Double>
+    <sys:Double x:Key="GlassCompactHeight">30</sys:Double>
+    <sys:Double x:Key="GlassInlineHeight">28</sys:Double>
+    <sys:Double x:Key="GlassCommandFontSize">13.5</sys:Double>
+    <CornerRadius x:Key="GlassControlRadius">8</CornerRadius>
+    <Thickness x:Key="GlassCommandPadding">14,0</Thickness>
+    <Thickness x:Key="GlassCompactPadding">10,0</Thickness>
+    <Geometry x:Key="GlassCloseGlyph">M5,5 L19,19 M19,5 L5,19</Geometry>
     <FontFamily x:Key="GlassPresentationFont">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
     <FontFamily x:Key="GlassPresentationDisplayFont">Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI</FontFamily>
     <!-- Shared by native page builders and XAML page cards. Values are device-independent units. -->
     <Thickness x:Key="GlassCardContentPadding">20</Thickness>
+    <CornerRadius x:Key="GlassSettingGroupRadius">12</CornerRadius>
+    <Thickness x:Key="GlassSettingGroupPadding">16,2</Thickness>
+    <Thickness x:Key="GlassSettingExpanderPadding">16,8</Thickness>
     <Thickness x:Key="GlassCardSettingsPadding">16,14,16,14</Thickness>
     <Thickness x:Key="GlassLocalResourceListPadding">10,6</Thickness>
     <Thickness x:Key="GlassCardExpanderPadding">18,10,18,10</Thickness>
@@ -56,8 +79,8 @@
     </Style>
     <ControlTemplate x:Key="GlassPresentationPlainButtonTemplate" TargetType="Button">
         <Grid>
-            <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
-            <Border x:Name="Interaction" CornerRadius="8" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False" />
+            <Border x:Name="Surface" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
+            <Border x:Name="Interaction" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False" />
             <ContentPresenter x:Name="Label" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
         </Grid>
         <ControlTemplate.Triggers>
@@ -72,15 +95,15 @@
         <Setter Property="Background" Value="{DynamicResource GlassPresentationField}" />
         <Setter Property="BorderBrush" Value="{DynamicResource GlassPresentationControlStroke}" />
         <Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="16,6" />
-        <Setter Property="MinHeight" Value="34" /><Setter Property="FontSize" Value="14" /><Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="MinHeight" Value="{StaticResource GlassControlHeight}" /><Setter Property="FontSize" Value="14" /><Setter Property="FontWeight" Value="Normal" />
         <Setter Property="FontFamily" Value="{StaticResource GlassPresentationFont}" />
         <Setter Property="Cursor" Value="Hand" /><Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="FocusVisualStyle" Value="{StaticResource GlassPresentationFocus}" />
         <Setter Property="motion:PressFeedback.IsEnabled" Value="True" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
             <Grid>
-                <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
-                <Border x:Name="Interaction" CornerRadius="8" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False" />
+                <Border x:Name="Surface" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
+                <Border x:Name="Interaction" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False" />
                 <ContentPresenter x:Name="Label" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True">
                     <!-- Text content must inherit the button's Foreground. The application-wide TextBlock style forces the
                          original theme colour, which painted the accent button's label white on its light fill. -->
@@ -107,6 +130,24 @@
             <Setter Property="Background" Value="{DynamicResource GlassPresentationField}" /><Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" />
             <Setter Property="BorderBrush" Value="{DynamicResource GlassPresentationControlStroke}" />
         </Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="GlassCommand" TargetType="Button" BasedOn="{StaticResource GlassPresentationButton}">
+        <Setter Property="MinWidth" Value="88" />
+        <Setter Property="Padding" Value="{StaticResource GlassCommandPadding}" />
+        <Setter Property="FontSize" Value="{StaticResource GlassCommandFontSize}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="GlassPrimaryCommand" TargetType="Button" BasedOn="{StaticResource GlassPresentationAccentButton}">
+        <Setter Property="MinWidth" Value="88" />
+        <Setter Property="Padding" Value="{StaticResource GlassCommandPadding}" />
+        <Setter Property="FontSize" Value="{StaticResource GlassCommandFontSize}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="GlassCautionCommand" TargetType="Button" BasedOn="{StaticResource GlassCommand}">
+        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationCautionText}" />
+    </Style>
+    <Style x:Key="GlassDangerCommand" TargetType="Button" BasedOn="{StaticResource GlassCommand}">
+        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationDangerText}" />
     </Style>
     <DataTemplate x:Key="GlassResourceSelectionCommand">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -367,11 +408,11 @@
     <Style x:Key="GlassPresentationTextBox" TargetType="TextBox">
         <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="Background" Value="{DynamicResource GlassPresentationField}" />
         <Setter Property="CaretBrush" Value="{DynamicResource GlassPresentationText}" /><Setter Property="SelectionBrush" Value="{DynamicResource GlassPresentationAccent}" /><Setter Property="SelectionOpacity" Value="0.4" />
-        <Setter Property="Padding" Value="12,0" /><Setter Property="MinHeight" Value="34" /><Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Padding" Value="12,0" /><Setter Property="MinHeight" Value="{StaticResource GlassControlHeight}" /><Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="FontSize" Value="14" /><Setter Property="FontFamily" Value="{StaticResource GlassPresentationFont}" /><Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
             <Grid>
-                <Border x:Name="FieldSurface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1"><ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource GlassPresentationInputHost}" /></Border>
+                <Border x:Name="FieldSurface" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1"><ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource GlassPresentationInputHost}" /></Border>
                 <Border x:Name="FocusLine" Height="2" Margin="6,0" CornerRadius="1" VerticalAlignment="Bottom" Background="{DynamicResource GlassPresentationAccent}" Opacity="0" IsHitTestVisible="False" />
             </Grid>
             <ControlTemplate.Triggers>
@@ -384,7 +425,7 @@
     <Style x:Key="GlassAuthoredTextBox" TargetType="local:LauncherMarkupTextBox" BasedOn="{StaticResource GlassPresentationTextBox}">
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="local:LauncherMarkupTextBox">
             <Grid>
-                <Border x:Name="FieldSurface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1"><ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource GlassPresentationInputHost}" /></Border>
+                <Border x:Name="FieldSurface" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1"><ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource GlassPresentationInputHost}" /></Border>
                 <TextBlock x:Name="Hint" Text="{TemplateBinding HintText}" Margin="{TemplateBinding Padding}"
                            Foreground="{DynamicResource GlassPresentationSecondary}" FontSize="{TemplateBinding FontSize}"
                            VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
@@ -402,7 +443,7 @@
         </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="GlassPresentationComboItem" TargetType="ComboBoxItem">
-        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="Padding" Value="14,6,12,6" /><Setter Property="MinHeight" Value="34" /><Setter Property="Margin" Value="0,1" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="Padding" Value="14,6,12,6" /><Setter Property="MinHeight" Value="{StaticResource GlassControlHeight}" /><Setter Property="Margin" Value="0,1" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="FontWeight" Value="Normal" /><Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem"><Grid>
             <Border x:Name="ItemSurface" CornerRadius="6" Background="Transparent" />
@@ -414,7 +455,7 @@
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
-    <Style x:Key="GlassPresentationSearchBox" TargetType="TextBox" BasedOn="{StaticResource GlassPresentationTextBox}"><Setter Property="Height" Value="32" /><Setter Property="MinHeight" Value="32" /><Setter Property="Padding" Value="32,0,32,0" /></Style>
+    <Style x:Key="GlassPresentationSearchBox" TargetType="TextBox" BasedOn="{StaticResource GlassPresentationTextBox}"><Setter Property="Height" Value="{StaticResource GlassSearchHeight}" /><Setter Property="MinHeight" Value="{StaticResource GlassSearchHeight}" /><Setter Property="Padding" Value="32,0,32,0" /></Style>
     <Style x:Key="GlassPresentationPasswordBox" TargetType="PasswordBox">
         <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="CaretBrush" Value="{DynamicResource GlassPresentationText}" /><Setter Property="SelectionBrush" Value="{DynamicResource GlassPresentationAccent}" /><Setter Property="SelectionOpacity" Value="0.4" /><Setter Property="Padding" Value="12,8" /><Setter Property="MinHeight" Value="36" /><Setter Property="FontSize" Value="14" /><Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox"><Grid>
@@ -429,14 +470,14 @@
     <Style x:Key="GlassPresentationComboBox" TargetType="ComboBox">
         <Setter Property="local:GlassComboDropDown.Enabled" Value="True" />
         <Setter Property="Foreground" Value="{DynamicResource GlassPresentationText}" /><Setter Property="Background" Value="{DynamicResource GlassPresentationField}" />
-        <Setter Property="MinHeight" Value="34" /><Setter Property="Height" Value="34" /><Setter Property="FontSize" Value="14" /><Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="MinHeight" Value="{StaticResource GlassControlHeight}" /><Setter Property="Height" Value="{StaticResource GlassControlHeight}" /><Setter Property="FontSize" Value="14" /><Setter Property="FontWeight" Value="Normal" />
         <Setter Property="FontFamily" Value="{StaticResource GlassPresentationFont}" />
         <Setter Property="ItemContainerStyle" Value="{StaticResource GlassPresentationComboItem}" /><Setter Property="Padding" Value="12,0,36,0" />
         <Setter Property="MaxDropDownHeight" Value="300" /><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource GlassPresentationFocus}" /><Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox"><Grid>
-            <Border x:Name="ComboSurface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1" />
-            <Border x:Name="ComboInteraction" CornerRadius="8" Background="{DynamicResource GlassPresentationText}" Opacity="0" IsHitTestVisible="False" />
+            <Border x:Name="ComboSurface" CornerRadius="{StaticResource GlassControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource GlassPresentationControlStroke}" BorderThickness="1" />
+            <Border x:Name="ComboInteraction" CornerRadius="{StaticResource GlassControlRadius}" Background="{DynamicResource GlassPresentationText}" Opacity="0" IsHitTestVisible="False" />
             <ToggleButton x:Name="DropDownButton" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Background="Transparent" BorderThickness="0">
                 <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Grid Background="Transparent" /></ControlTemplate></ToggleButton.Template>
             </ToggleButton>

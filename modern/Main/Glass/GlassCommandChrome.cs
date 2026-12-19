@@ -28,7 +28,7 @@ internal sealed class GlassCommandButton : Button, IDisposable {
     internal bool ReduceMotion { get; set; }
     public GlassCommandButton() {
         RenderTransform = _press; RenderTransformOrigin = new Point(.5, .5);
-        _pressMotion = new SpringMotion(this, 1, value => _press.ScaleX = _press.ScaleY = value, new SpringParameters(.16, 1));
+        _pressMotion = new SpringMotion(this, 1, value => _press.ScaleX = _press.ScaleY = value, MotionTokens.Press);
         IsKeyboardFocusWithinChanged += (_, _) => UpdateMotion();
     }
     protected override void OnMouseEnter(MouseEventArgs args) { base.OnMouseEnter(args); UpdateMotion(); }
@@ -39,7 +39,7 @@ internal sealed class GlassCommandButton : Button, IDisposable {
     }
     private void UpdateMotion() {
         if (_disposed) return;
-        double scale = IsPressed ? .98 : 1;
+        double scale = IsPressed ? MotionTokens.PressedScale : 1;
         _pressMotion.Retarget(scale, ReduceMotion);
     }
     public void Dispose() { if (_disposed) return; _disposed = true; _pressMotion.Dispose(); }
@@ -189,8 +189,6 @@ internal static class GlassCommandChrome {
             scope.SuppressOpening()) args.Handled = true;
     }
 
-    internal static Color LightSecondaryTextColor => Color.FromRgb(38, 43, 52);
-    internal static Color DarkSecondaryTextColor => Color.FromRgb(214, 214, 214);
     internal static readonly ComponentResourceKey ContrastWindowKey = new(typeof(GlassCommandChrome), "NativeContrastWindow");
     internal static readonly ComponentResourceKey ContrastTextKey = new(typeof(GlassCommandChrome), "NativeContrastText");
     internal static readonly ComponentResourceKey ContrastGrayKey = new(typeof(GlassCommandChrome), "NativeContrastGray");
@@ -212,6 +210,11 @@ internal static class GlassCommandChrome {
         Put(ContrastGrayKey, SystemColors.GrayTextBrush);
         Put(ContrastHighlightKey, SystemColors.HighlightBrush);
         Put(ContrastHighlightTextKey, SystemColors.HighlightTextBrush);
+    }
+    internal static Brush Brush(Color color) {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
     internal static Brush Brush(string value) {
         var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(value)!; brush.Freeze(); return brush;
@@ -239,12 +242,13 @@ internal static class GlassCommandChrome {
         var root = new FrameworkElementFactory(typeof(Grid));
         root.SetValue(GlassPopupBackdrop.EnableProperty, true);
         root.SetValue(GlassPopupBackdrop.CornerRadiusProperty, radius);
-        root.SetValue(GlassMaterial.FallbackColorProperty, darkText ? Color.FromRgb(246, 248, 252) : Color.FromRgb(32, 32, 32));
+        var palette = GlassTheme.For(!darkText);
+        root.SetValue(GlassMaterial.FallbackColorProperty, palette.PopupBase);
         var surface = new FrameworkElementFactory(typeof(GlassSurface));
         surface.SetValue(GlassSurface.CornerRadiusProperty, new CornerRadius(radius));
         // Light enough a tint that the sampled wallpaper blur reads through (a frosted pane, not a solid card).
-        surface.SetValue(GlassSurface.BackgroundProperty, Brush(darkText ? "#C8F6F8FC" : "#B0202020"));
-        surface.SetValue(GlassSurface.BorderBrushProperty, Brush(darkText ? "#24172330" : "#20FFFFFF"));
+        surface.SetValue(GlassSurface.BackgroundProperty, Brush(palette.PopupFill));
+        surface.SetValue(GlassSurface.BorderBrushProperty, Brush(palette.PopupEdge));
         surface.SetValue(GlassSurface.BorderThicknessProperty, new Thickness(.8));
         surface.SetValue(GlassSurface.PaddingProperty, padding);
         surface.SetValue(GlassSurface.HighlightOpacityProperty, 0d);
@@ -264,11 +268,11 @@ internal static class GlassCommandChrome {
         style.Setters.Add(normalPlacement);
         DefaultToolTipPlacements.Add(style, normalPlacement);
         style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, Brush(darkText ? "#F21F2B33" : "#F8FFFFFF")));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, Brush(GlassTheme.For(!darkText).PopupText)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness()));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness()));
         style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 360d));
-        style.Setters.Add(new Setter(Control.FontFamilyProperty, new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI")));
+        style.Setters.Add(new Setter(Control.FontFamilyProperty, GlassControls.BodyFont));
         style.Setters.Add(new Setter(Control.FontSizeProperty, 12d));
         style.Setters.Add(new Setter(System.Windows.Controls.ToolTip.HasDropShadowProperty, false));
         if (SystemParameters.HighContrast) {
@@ -402,7 +406,7 @@ internal static class GlassCommandChrome {
         Brush fill = floating && darkText ? Brushes.Transparent : Brush(sceneFill ? "#78202020" : darkText ? "#EAF2F4F8" : "#D9232B38");
         style.Setters.Add(new Setter(Control.BackgroundProperty, fill));
         style.Setters.Add(new Setter(Control.ForegroundProperty, Brush(darkText ? "#EF25333C" : "#F5FFFFFF")));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, Brush(darkText ? "#24172330" : "#20FFFFFF")));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, Brush(GlassTheme.For(!darkText).PopupEdge)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(.7)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10)));
         style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));

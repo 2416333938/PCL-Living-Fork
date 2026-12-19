@@ -71,14 +71,12 @@ internal static class OnboardingKit
     /// <summary>A button whose label always fits: padded round ends, a press that gives a little.</summary>
     internal static Button Button(string text, Kind kind, Action? click = null)
     {
-        var scale = new ScaleTransform(1, 1);
         var button = new Button {
             Template = Template(kind), Content = text, Height = 40, MinWidth = kind == Kind.Quiet ? 0 : 92,
             Padding = new Thickness(kind == Kind.Quiet ? 14 : 22, 0, kind == Kind.Quiet ? 14 : 22, 0),
-            FontSize = 14, FontWeight = kind == Kind.Quiet ? FontWeights.Normal : FontWeights.SemiBold, Cursor = Cursors.Hand,
-            RenderTransformOrigin = new Point(.5, .5), RenderTransform = scale
+            FontSize = 14, FontWeight = kind == Kind.Quiet ? FontWeights.Normal : FontWeights.SemiBold, Cursor = Cursors.Hand
         };
-        button.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
+        GlassControls.ApplyButtonFeedback(button);
         button.SetResourceReference(Control.FontFamilyProperty, "GlassPresentationFont");
         switch (kind)
         {
@@ -97,16 +95,6 @@ internal static class OnboardingKit
                 button.SetResourceReference(Control.ForegroundProperty, "GlassPresentationSecondary");
                 break;
         }
-        void Press(double to)
-        {
-            if (!Animate) { scale.ScaleX = scale.ScaleY = 1; return; }
-            var motion = new DoubleAnimation(to, TimeSpan.FromMilliseconds(to < 1 ? 90 : 220)) { EasingFunction = to < 1 ? Out : new BackEase { Amplitude = .5, EasingMode = EasingMode.EaseOut } };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, motion);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, motion);
-        }
-        button.PreviewMouseLeftButtonDown += (_, _) => Press(.95);
-        button.PreviewMouseLeftButtonUp += (_, _) => Press(1);
-        button.MouseLeave += (_, _) => Press(1);
         if (click is not null) button.Click += (_, _) => click();
         AutomationProperties.SetName(button, text);
         return button;

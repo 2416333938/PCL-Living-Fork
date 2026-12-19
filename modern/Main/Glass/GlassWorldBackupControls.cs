@@ -209,10 +209,10 @@ internal sealed class GlassWorldBackupGroup : ContentControl, IResourcePageBacku
                 Style = _resources.Style("GlassPresentationCheckBox"), Width = 181 };
             check.Click += (_, _) => { if (check.IsChecked == true) _selected.Add(id); else _selected.Remove(id); _changed(); };
             row.Children.Add(check);
-            row.Children.Add(Button("恢复", () => WorldBackupsUi.Start(_owner, RestoreId: id)));
+            row.Children.Add(Button("恢复", () => WorldBackupsUi.Start(_owner, RestoreId: id), GlassControls.Tone.Caution));
             row.Children.Add(Button("详情", () => ShowPoint(point)));
             row.Children.Add(Button("文件夹", () => OpenPoint(id)));
-            row.Children.Add(Button("删除", () => WorldBackupsUi.Start(_owner, DeleteIds: new[] { id })));
+            row.Children.Add(Button("删除", () => WorldBackupsUi.Start(_owner, DeleteIds: new[] { id }), GlassControls.Tone.Danger));
             _entries.Children.Add(row);
         }
     }
@@ -244,10 +244,11 @@ internal sealed class GlassWorldBackupGroup : ContentControl, IResourcePageBacku
         catch (Exception error) { Logger.Warn(error, "打开存档备份目录失败"); ModMain.Hint(error.Message, ModMain.HintType.Red); }
     }
 
-    private Button Button(string text, Action run)
+    private static Button Button(string text, Action run, GlassControls.Tone tone = GlassControls.Tone.Normal)
     {
-        var button = new Button { Content = text, Style = _resources.Style("GlassPresentationButton"), Margin = new Thickness(0, 0, 7, 0) };
-        button.Click += (_, _) => run();
+        var button = GlassControls.Command(text, run, tone);
+        button.MinWidth = 0;
+        button.Margin = new Thickness(0, 0, 7, 0);
         return button;
     }
 }

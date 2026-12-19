@@ -28,12 +28,11 @@ internal sealed class GlassActionMenu : ContextMenu {
         _darkText = useDarkText;
         Background = Brushes.Transparent; BorderThickness = new Thickness(); Padding = new Thickness();
         MinWidth = 238; MaxWidth = 420;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"); FontSize = 13;
-        Foreground = GlassCommandChrome.Brush(useDarkText ? "#EF263339" : "#F5FFFFFF");
-        Resources["GlassTextBrush"] = Foreground;
-        Resources["GlassSecondaryTextBrush"] = GlassCommandChrome.Brush(useDarkText ? "#AB354249" : "#BCFFFFFF");
-        Resources["GlassHoverBrush"] = GlassCommandChrome.Brush(useDarkText ? "#32FFFFFF" : "#2AFFFFFF");
-        Resources["GlassSelectedBrush"] = GlassCommandChrome.Brush(useDarkText ? "#44FFFFFF" : "#3AFFFFFF");
+        FontFamily = GlassControls.BodyFont; FontSize = 13;
+        var palette = GlassTheme.For(!useDarkText);
+        Resources["GlassSecondaryTextBrush"] = GlassCommandChrome.Brush(palette.PopupSecondary);
+        Resources["GlassHoverBrush"] = GlassCommandChrome.Brush(palette.PopupHover);
+        Resources["GlassSelectedBrush"] = GlassCommandChrome.Brush(palette.PopupSelected);
         RefreshContrastPalette();
         Resources[typeof(Separator)] = SeparatorStyle();
         var items = new FrameworkElementFactory(typeof(ItemsPresenter));
@@ -81,7 +80,7 @@ internal sealed class GlassActionMenu : ContextMenu {
         if (highContrast) {
             GlassCommandChrome.RefreshContrastResources(Resources);
             SetResourceReference(Control.ForegroundProperty, GlassCommandChrome.ContrastTextKey);
-        } else Foreground = GlassCommandChrome.Brush(_darkText ? "#EF263339" : "#F5FFFFFF");
+        } else Foreground = GlassCommandChrome.Brush(GlassTheme.For(!_darkText).PopupText);
         Resources["GlassTextBrush"] = Foreground;
         if (_contrastMode == highContrast) return;
         _contrastMode = highContrast;
@@ -185,7 +184,7 @@ internal sealed class GlassActionMenu : ContextMenu {
         var template = new ControlTemplate(typeof(MenuItem)) { VisualTree = root };
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
         var hover = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
-        hover.Setters.Add(new Setter(Control.BackgroundProperty, GlassCommandChrome.Brush(darkText ? "#DCE7EEF8" : "#E43B4A61")));
+        hover.Setters.Add(new Setter(Control.BackgroundProperty, GlassCommandChrome.Brush(GlassTheme.For(!darkText).MenuHighlight)));
         if (highContrast) {
             hover.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension(GlassCommandChrome.ContrastHighlightKey)));
             hover.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(GlassCommandChrome.ContrastHighlightTextKey)));

@@ -194,7 +194,7 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         _layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _layout.RowDefinitions.Add(new RowDefinition());
 
-        var toolbar = new Grid { Height = 32, Margin = new Thickness(0, 0, 0, 18) };
+        var toolbar = new Grid { Height = GlassControls.SearchHeight, Margin = new Thickness(0, 0, 0, 18) };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _layout.Children.Add(toolbar);
@@ -205,7 +205,7 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         toolbar.Children.Add(searchBox);
         var filterSlot = new Grid { Margin = new Thickness(12, 0, 0, 0) };
         filterSlot.Children.Add(Frost(null, 8));
-        _filter = ActionButton("筛选设置", (_, _) => ToggleFilters(!_filterOpen));
+        _filter = ActionButton("筛选设置", (_, _) => ToggleFilters(!_filterOpen), size: GlassControls.Size.Search);
         _filter.Name = "ResourceFilterButton";
         filterSlot.Children.Add(_filter);
         Grid.SetColumn(filterSlot, 1);
@@ -219,7 +219,7 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
                 _notesExpanded = !_notesExpanded;
                 foreach (ProjectSlot slot in _displayedRows) slot.Note?.SetExpanded(_notesExpanded);
                 UpdateNotesCaption();
-            });
+            }, size: GlassControls.Size.Search);
             _notesToggle.ToolTip = "展开或收起本页所有收藏的备注";
             notesSlot.Children.Add(_notesToggle);
             Grid.SetColumn(notesSlot, 2);
@@ -249,7 +249,7 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
             if (_search is null) Search(closeFilters: false);
             MeasureFilter();
         }));
-        actions.Children.Add(ActionButton("应用筛选", (_, _) => Search(), "GlassPresentationAccentButton"));
+        actions.Children.Add(ActionButton("应用筛选", (_, _) => Search(), GlassControls.Tone.Primary));
         foreach (FrameworkElement action in actions.Children) action.Margin = new Thickness(8, 0, 0, 0);
         _filterContent.Children.Add(actions);
         _filterScroll = new ScrollViewer { Content = _filterContent, Style = _resources.Style("GlassPresentationScrollViewer"),
@@ -1052,9 +1052,10 @@ internal sealed class GlassResourceBrowserPage : ContentControl, IDisposable
         return new StackPanel { Margin = new Thickness(0, 0, 12, 12), Children = { label, editor } };
     }
 
-    private Button ActionButton(string text, RoutedEventHandler click, string style = "GlassPresentationButton")
+    private static Button ActionButton(string text, RoutedEventHandler click,
+        GlassControls.Tone tone = GlassControls.Tone.Normal, GlassControls.Size size = GlassControls.Size.Standard)
     {
-        var button = new Button { Content = text, Style = _resources.Style(style), Height = 32, MinHeight = 32, Padding = new Thickness(14, 0, 14, 0) };
+        var button = GlassControls.Command(text, tone: tone, size: size);
         button.Click += click;
         return button;
     }

@@ -325,8 +325,7 @@ internal sealed class GlassResourceDetailPage : ContentControl, IDisposable
             _noteContent.Children.Add(editor);
             var hint = _resources.Note("备注只保存在本机，会显示在详情页和收藏列表里。", 12);
             hint.Margin = new Thickness(0, 8, 0, 0);
-            var save = Button("保存", () => { if (ResourceNotes.Set(_project, editor.Text)) { _editingNote = false; RenderNote(); } });
-            save.Style = _resources.Style("GlassPresentationAccentButton");
+            var save = GlassControls.Command("保存", () => { if (ResourceNotes.Set(_project, editor.Text)) { _editingNote = false; RenderNote(); } }, GlassControls.Tone.Primary);
             var cancel = Button("取消", () => { _editingNote = false; RenderNote(); });
             cancel.Margin = new Thickness(8, 0, 0, 0);
             var commands = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0), Children = { save, cancel } };
@@ -335,11 +334,11 @@ internal sealed class GlassResourceDetailPage : ContentControl, IDisposable
             editor.Loaded += (_, _) => { editor.Focus(); editor.CaretIndex = editor.Text.Length; };
             return;
         }
-        var edit = Button("编辑", () => EditNote(true));
-        var remove = Button("删除", () => { if (ResourceNotes.Set(_project, null)) RenderNote(); });
+        var edit = GlassControls.Command("编辑", () => EditNote(true), size: GlassControls.Size.Inline);
+        var remove = GlassControls.Command("删除", () => { if (ResourceNotes.Set(_project, null)) RenderNote(); },
+            GlassControls.Tone.Danger, GlassControls.Size.Inline);
         edit.Margin = new Thickness(8, 0, 0, 0);
         remove.Margin = new Thickness(8, 0, 0, 0);
-        foreach (var command in new[] { edit, remove }) { command.Height = command.MinHeight = 28; command.MinWidth = 0; command.Padding = new Thickness(12, 0, 12, 0); }
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Children = { edit, remove } };
         DockPanel.SetDock(tools, Dock.Right);
         heading.Children.Add(tools);
@@ -358,12 +357,7 @@ internal sealed class GlassResourceDetailPage : ContentControl, IDisposable
         if (editing) _noteCard.BringIntoView();
     }
 
-    private Button Button(string caption, Action action)
-    {
-        var button = new Button { Content = caption, Style = _resources.Style("GlassPresentationButton") };
-        button.Click += (_, _) => action();
-        return button;
-    }
+    private static Button Button(string caption, Action action) => GlassControls.Command(caption, action);
 
     public void Dispose()
     {

@@ -106,8 +106,7 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         var musicActions = new WrapPanel();
         musicActions.Children.Add(ActionButton("打开文件夹", LauncherAppearanceSettings.OpenMusic));
         musicActions.Children.Add(ActionButton("刷新背景音乐", LauncherAppearanceSettings.RefreshMusic));
-        Button clear = ActionButton("清空背景音乐", LauncherAppearanceSettings.ClearMusic);
-        clear.SetResourceReference(Control.ForegroundProperty, "GlassPresentationDanger");
+        Button clear = ActionButton("清空背景音乐", LauncherAppearanceSettings.ClearMusic, GlassControls.Tone.Danger);
         musicActions.Children.Add(clear);
         foreach (Button action in musicActions.Children) action.Margin = new Thickness(0, 0, 8, 0);
         GlassSettingRows.Row(music, "音乐文件夹", "把音乐文件放进 PCL 文件夹下的 Musics 文件夹即可播放。", null).AddBelow(musicActions);
@@ -196,8 +195,7 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         var preset = GlassSettingRows.Row(homepage, "主页预设", "从社区作者制作的主页中选择一个。", presetChoice);
 
         var localActions = new WrapPanel();
-        var refresh = ActionButton("刷新主页", LauncherAppearanceSettings.RefreshCustom);
-        refresh.Style = _resources.Style("GlassPresentationAccentButton");
+        var refresh = ActionButton("刷新主页", LauncherAppearanceSettings.RefreshCustom, GlassControls.Tone.Primary);
         localActions.Children.Add(refresh);
         localActions.Children.Add(ActionButton("生成教学文件", LauncherAppearanceSettings.CreateCustomFile));
         localActions.Children.Add(ActionButton("查看教程", LauncherAppearanceSettings.CustomTutorial));
@@ -208,7 +206,8 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         local.AddBelow(localActions);
 
         const string addressHelp = "你可以用替换标记动态改变网址，以传入参数或变量。\n在 更多 → 帮助 中搜索“替换标记”以了解用法。";
-        var address = new TextBox { Style = _resources.Style("GlassPresentationTextBox"), Height = 36, ToolTip = addressHelp };
+        var address = GlassDialogControls.TextBox();
+        address.ToolTip = addressHelp;
         AutomationProperties.SetName(address, "下载地址");
         var addressError = _resources.Note(string.Empty, 11);
         addressError.Margin = new Thickness(3, 6, 3, 0);
@@ -339,10 +338,9 @@ internal sealed class GlassPersonalizationPage : ContentControl, IDisposable {
         return host;
     }
 
-    private Button ActionButton(string text, Action invoke) {
-        var button = new Button { Content = text, Style = _resources.Style("GlassPresentationButton"),
-            Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 5, 8, 3) };
-        button.Click += (_, _) => { if (_active) { invoke(); Refresh(); } };
+    private Button ActionButton(string text, Action invoke, GlassControls.Tone tone = GlassControls.Tone.Normal) {
+        var button = GlassControls.Command(text, () => { if (_active) { invoke(); Refresh(); } }, tone);
+        button.Margin = new Thickness(0, 5, 8, 3);
         return button;
     }
 

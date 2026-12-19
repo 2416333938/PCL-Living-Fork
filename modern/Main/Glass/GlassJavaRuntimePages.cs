@@ -90,9 +90,9 @@ internal abstract class GlassJavaRuntimePage : ContentControl
 
     protected Button Command(string title, Action run, bool primary = false)
     {
-        var button = new Button { Content = title, Style = Theme.Style(primary ? "GlassPresentationAccentButton" : "GlassPresentationButton"),
-            Margin = new Thickness(0, 0, 7, 5) };
-        button.Click += (_, _) => run();
+        var button = GlassControls.Command(title, run, primary ? GlassControls.Tone.Primary : GlassControls.Tone.Normal);
+        button.MinWidth = 0;
+        button.Margin = new Thickness(0, 0, 7, 5);
         return button;
     }
 
@@ -242,7 +242,7 @@ internal sealed class GlassJavaManagementPage : GlassJavaRuntimePage
         Grid.SetColumn(actions, 2);
         header.Children.Add(actions);
         body.Children.Add(header);
-        _filter = new TextBox { Height = 36 };
+        _filter = new TextBox();
         var input = new GlassSearchField(_filter, "筛选本机 Java 的版本、发行版、架构或路径", Refresh);
         AutomationProperties.SetName(_filter, "筛选本机 Java");
         _filter.TextChanged += (_, _) => Refresh();
@@ -438,7 +438,8 @@ internal sealed class GlassJavaDownloadPage : GlassJavaRuntimePage, IDisposable
 
     internal GlassJavaDownloadPage()
     {
-        _major = new TextBox { Text = "21", Width = 120, Height = 36, Style = Theme.Style("GlassPresentationTextBox") };
+        _major = GlassDialogControls.TextBox("21");
+        _major.Width = 120;
         var versions = new StackPanel();
         var majors = new UniformGrid { Columns = Majors.Length };
         for (int index = 0; index < Majors.Length; index++)

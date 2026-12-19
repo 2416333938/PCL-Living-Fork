@@ -371,10 +371,13 @@ internal sealed class GlassLogsPage : ContentControl
         return chip;
     }
 
-    private Button Action(string text, bool primary) => new() {
-        Content = text, Style = _resources.Style(primary ? "GlassPresentationAccentButton" : "GlassPresentationButton"),
-        Margin = new Thickness(0, 0, 8, 0), MinWidth = 104
-    };
+    private static Button Action(string text, bool primary)
+    {
+        var button = GlassControls.Command(text, tone: primary ? GlassControls.Tone.Primary : GlassControls.Tone.Normal);
+        button.Margin = new Thickness(0, 0, 8, 0);
+        button.MinWidth = 104;
+        return button;
+    }
 
     private static FrameworkElement Actions(params Button[] buttons)
     {

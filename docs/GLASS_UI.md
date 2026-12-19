@@ -16,7 +16,7 @@ Windows 10 x64 会尝试系统自带的 DWM 模糊。每块圆角面板的原生
 
 视频壁纸由 Windows Media Foundation 在后台解码。主面板与磨砂卡片使用同一视频帧，在 WPF 的同一次渲染提交中更新。后台最多预缓冲四帧，解码器回到循环开头时，已经缓冲的画面继续按时间戳播放。视频纹理上限为 1920×1080，磨砂纹理上限为 320×240。系统解码器无法打开时，会使用 WPF 的兼容播放器及磨砂采样。最小化时暂停视频和界面的定时刷新。
 
-默认主题为深色。主背景采用 `#181818` 深灰和默认 85% 的面板不透明度；侧栏、卡片及输入控件使用中性灰；强调色为系统蓝（深色 `#0A84FF`、浅色 `#007AFF`），白字对比度不低于 3:1 的粗大字号要求，选中态只用同色调淡化，不再引入第二种色相。文字与图标保持独立实色，不随背景一起淡化；已保存的主题及透明度选择继续生效。
+默认主题为深色，主背景采用 `#181818`。浅色和深色的默认强调色分别为 `#2B2B2B` 和 `#E6E6E6`。低不透明度下，宿主会调整侧栏文字和选中态的对比度。文字和图标保持独立实色。
 
 模态弹窗、遮罩与模糊只占据主面板：弹窗在主面板内居中，不跨越与竖栏之间的透明间隙；只模糊主面板，竖栏保持清晰但在弹窗期间不接受输入。弹窗采样主面板的冻结快照制作局部磨砂，文字和按钮不施加模糊。确认或关闭后，输入立即归还主界面，模糊与遮罩平滑淡出，连续开关可反向。
 
@@ -41,6 +41,72 @@ Windows 10 x64 会尝试系统自带的 DWM 模糊。每块圆角面板的原生
 按钮、下拉框与输入框采用同一外形：8 DIP 圆角、中性填充、上亮下暗的层次描边，悬停与按下在原填充上叠加前景色，不替换底色。输入框获得焦点时底部显示强调色细线，与占位文字左对齐。下拉列表从字段下方滑入淡入，箭头随展开旋转，当前项左侧显示强调色竖条。勾选框统一采用 20 DIP 立体凹槽双层键帽框设计（未勾选呈现内嵌微凸台，勾选时以弹簧展开外框光环与内层实心核，并同步沿路径渐进绘制对勾，不使用胶囊拨动开关）。互斥选项使用圆形单选标记；同一行的四种主页模式按分段控件显示。滑块的已选轨道和滑块中心使用强调色。
 
 不确定进度的加载使用立体方块动画：淡色的等轴测立方体轮廓（六边形外框与汇聚于中心的三条棱，顶面略亮），一串圆点沿六边形外轮廓循环，尾迹大小与透明度按 (1 − offset)^0.56 衰减，轮廓轻微呼吸。思路参考 [Math Curve Loaders](https://github.com/Paidax01/math-curve-loaders)，代码独立实现。系统减少动画时只显示静止帧；已知进度时在动画下方附加细进度条。
+
+### 新页面如何复用工作台控件
+
+现代工作台的控件库随 `LivingPCL` 编译。页面负责内容、命令、可见性和布局位置。控件负责外形、颜色、焦点与按压反馈。经典项目也会编译少量现代目录中的文件，例如音乐胶囊与进度控件。修改这类文件前先核对两个项目的编译清单。
+
+| 入口 | 用途 |
+| --- | --- |
+| `GlassTheme.cs` | 定义明暗主题的主窗口、页面、菜单、提示和通知颜色。 |
+| `GlassPresentationResources.xaml` | 定义共享控件模板、字体、尺寸、间距、图标以及离开宿主时的默认画刷。 |
+| `GlassControls.cs` | 创建有操作语义的文字按钮和带无障碍名称的图标按钮，为独立模板接入统一焦点与按压反馈。 |
+| `GlassPageResources.cs` | 把当前主题、壁纸、材质密度和高对比度状态转换成页面画刷。 |
+| `GlassSettingRows.cs` | C# 和 XAML 共同使用的设置分组、折叠卡片、标题、分隔线和编辑列。 |
+| `GlassPageLayout.cs` | 为旧页面适配尺寸。新控件使用明确的样式，设置卡片保留自己的边距。 |
+
+已有工作台页面可直接使用以下写法。独立宿主需要把 `GlassPageResources.GetSharedResources()` 加入自己的 `Resources.MergedDictionaries`，创建并保留 `GlassPageResources`，在宿主刷新主题时调用 `ApplyPalette()`。
+
+```csharp
+var save = GlassControls.Command("保存", Save, GlassControls.Tone.Primary);
+var restore = GlassControls.Command("还原", Restore, GlassControls.Tone.Caution);
+var remove = GlassControls.Command("删除", Remove, GlassControls.Tone.Danger, GlassControls.Size.Inline);
+var close = GlassControls.Close("关闭提醒", 30, 12, Dismiss);
+var rows = GlassSettingRows.Group(sections, "下载");
+GlassSettingRows.Row(rows, "下载来源", "选择默认来源", sourceComboBox);
+```
+
+XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文案中的某个字变色。按操作的实际影响选择普通、主要、需留意或危险操作。
+
+```xml
+<Button Style="{DynamicResource GlassCommand}" Content="重试" />
+<Button Style="{DynamicResource GlassPrimaryCommand}" Content="保存" />
+<Button Style="{DynamicResource GlassCautionCommand}" Content="还原" />
+<Button Style="{DynamicResource GlassDangerCommand}" Content="删除" />
+```
+
+| 使用场景 | 高度（DIP） | 选择 |
+| --- | ---: | --- |
+| 普通命令、单行输入与下拉框 | 34 起 | `Standard`、`GlassPresentationTextBox`、`GlassPresentationComboBox` |
+| 搜索与同排操作 | 32 | `GlassSearchField` 与 `Search` |
+| 横幅提示 | 30 | `Compact` |
+| 列表行内操作 | 28 | `Inline` |
+
+工具栏使用 `GlassControls.SearchHeight` 获取搜索框高度。外层容器控制间距，按钮的高度与最小高度由控件库配套设置。图标单独指定图形大小和点击范围。为纯图标操作提供可读名称。自定义模板如引导页和账号胶囊使用 `GlassControls.ApplyButtonFeedback`，已有按压反馈的样式只需使用样式本身。
+
+### 新增主题与回归检查
+
+工作台从 `GlassTheme.For` 获取现有浅色和深色预设，向页面发布 `GlassTheme.ResourceKey`。普通页面可以在自己的资源范围内预览另一套配色。以下代码以已经持有 `GlassPageResources` 的页面为例。
+
+```csharp
+page.Resources[GlassTheme.ResourceKey] = GlassTheme.For(true) with {
+    Text = Color.FromRgb(226, 237, 246),
+    Card = Color.FromRgb(35, 48, 60)
+};
+resources.ApplyPalette();
+```
+
+移除局部资源并再次调用 `ApplyPalette()` 可恢复跟随宿主。页面缓存比较整套配色，能区分两套同为深色的预设。侧栏染色、壁纸、不透明度及外层强调色仍由宿主管理。独立菜单与通知当前从内置明暗预设取色，局部页面预览不会切换这些窗口。将来接入完整主题选择器时，需要把选中的预设同步给这些宿主和主窗口缓存。保留两套界面共用的 `UiLauncherColorMode` 明暗设置。
+
+新增语义画刷时，在默认字典、普通调色和高对比度分支同时提供该资源。使用 `DynamicResource` 或 `SetResourceReference` 使现有控件同步更新。成对检查背景与前景，例如 `GlassPresentationDanger` 和 `GlassPresentationOnDanger`。保留品牌图标原色，并单独验证图表系列之间的可辨识度。
+
+Windows 上运行以下用例，检查主题切换、尺寸、焦点、通知、搜索栏和经典界面兼容性。
+
+```powershell
+dotnet run --project tests/PCLLF.Native.Facade.Tests -c Release -- --groups glass-presentation,resource-filter-defaults,glass-toast-reading,glass-onboarding-contrast,glass-low-opacity-contrast,classic-shell
+```
+
+手动复核浅色、深色、系统高对比度、亮暗壁纸和性能模式。将缩放分别设为 100%、125% 和 150%，检查窄窗口的搜索和筛选、可折叠设置、危险操作、通知以及打开的菜单。在不重建页面的情况下切换配色，确认焦点、输入和滚动位置保留。
 
 ## 导航与首页
 

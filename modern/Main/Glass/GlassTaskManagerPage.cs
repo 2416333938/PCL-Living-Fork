@@ -129,7 +129,7 @@ internal sealed class GlassTaskManagerPage : ContentControl
             _state = owner.PlainText(string.Empty); _state.FontSize = 12; _state.Margin = new Thickness(10, 0, 0, 0); _state.VerticalAlignment = VerticalAlignment.Center; _state.TextWrapping = TextWrapping.NoWrap;
             _state.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
             _percent = owner.PlainText(string.Empty); _percent.FontSize = 13; _percent.FontWeight = FontWeights.SemiBold; _percent.VerticalAlignment = VerticalAlignment.Center; _percent.Margin = new Thickness(12, 0, 8, 0);
-            _cancel = new Button { Content = "取消", Style = owner.StyleOf("GlassPresentationButton"), Height = 28, MinHeight = 28, Padding = new Thickness(12, 0, 12, 0), FontSize = 12.5 };
+            _cancel = GlassControls.Command("取消", size: GlassControls.Size.Inline);
             AutomationProperties.SetName(_cancel, "取消任务：" + task.Name);
             _cancel.Click += (_, _) => { owner._service.CloseOrCancel(_taskId); owner.Refresh(); };
 

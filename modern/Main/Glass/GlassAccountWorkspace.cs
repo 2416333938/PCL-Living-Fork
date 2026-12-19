@@ -1805,7 +1805,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     internal static TextBlock Text(string value, double size, FontWeight weight, bool secondary = false)
     {
-        var text = new TextBlock { Text = value, FontSize = size, FontWeight = weight, FontFamily = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI") };
+        var text = new TextBlock { Text = value, FontSize = size, FontWeight = weight, FontFamily = GlassControls.DisplayFont };
         text.SetResourceReference(TextBlock.ForegroundProperty, secondary ? "GlassSecondaryTextBrush" : "GlassTextBrush");
         return text;
     }
@@ -1854,12 +1854,12 @@ internal sealed class GlassAccountWorkspace : IDisposable
         var template = new ControlTemplate(typeof(Button)) { VisualTree = chrome };
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(UIElement.OpacityProperty, .86, "Chrome"));
-        var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        press.Setters.Add(new Setter(UIElement.RenderTransformProperty, new ScaleTransform(.96, .96), "Chrome"));
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, .7, "Chrome"));
-        template.Triggers.Add(hover); template.Triggers.Add(press); template.Triggers.Add(disabled);
-        return new Button { Template = template, Content = content, Height = height, Cursor = Cursors.Hand, Focusable = true };
+        template.Triggers.Add(hover); template.Triggers.Add(disabled);
+        var button = new Button { Template = template, Content = content, Height = height, Cursor = Cursors.Hand, Focusable = true };
+        GlassControls.ApplyButtonFeedback(button);
+        return button;
     }
 
     private static bool IsWithin(DependencyObject source, DependencyObject ancestor)

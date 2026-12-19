@@ -31,7 +31,7 @@ internal sealed class GlassSearchField : Grid
         if (frosted)
         {
             var frost = new GlassSurface {
-                CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(), BlurRadius = 24,
+                CornerRadius = GlassControls.ControlRadius, BorderThickness = new Thickness(), BlurRadius = 24,
                 TintOpacity = 1, HighlightOpacity = 0, IsHitTestVisible = false
             };
             frost.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
@@ -54,14 +54,8 @@ internal sealed class GlassSearchField : Grid
         SetPlaceholder(placeholder);
         GlassPageResources.BindTextPlaceholder(input, _hint);
 
-        var cross = new Path {
-            Data = Geometry.Parse("M2,2 L12,12 M2,12 L12,2"), Width = 11, Height = 11,
-            Stretch = Stretch.Uniform, StrokeThickness = 1.5, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-        };
-        cross.SetResourceReference(Shape.StrokeProperty, "GlassPresentationText");
+        var clear = GlassControls.Close("清空搜索", ClearWidth, 11);
         var buttonStyle = (Style)resources["GlassPresentationIconButton"];
-        var clear = new Button { Content = cross, Style = buttonStyle, Width = ClearWidth, Height = ClearWidth, ToolTip = "清空搜索" };
-        AutomationProperties.SetName(clear, "清空搜索");
         var submit = new Button {
             Content = "搜索", Style = buttonStyle, Width = SearchWidth, Height = ClearWidth, FontSize = 13,
             Visibility = live ? Visibility.Collapsed : Visibility.Visible,

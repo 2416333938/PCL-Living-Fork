@@ -23,6 +23,7 @@ internal static class GlassPresentationChecks
 {
     internal static void Run(FixtureEnvironment environment)
     {
+        WorkbenchControls();
         HomepageCards();
         ModalFocusEffects();
         NativeInstallStart(environment);
@@ -30,6 +31,58 @@ internal static class GlassPresentationChecks
         ModNoticeColors();
         environment.AssertNoForbiddenIo();
         Console.WriteLine("PASS native pages and authored homepage content.");
+    }
+
+    private static void WorkbenchControls()
+    {
+        var page = new StackPanel();
+        var shared = GlassPageResources.GetSharedResources();
+        page.Resources.MergedDictionaries.Add(shared);
+        var resources = new GlassPageResources(page);
+        var settings = new StackPanel();
+        GlassSettingRows.Expander(settings, "测试设置", (Style)shared["GlassPresentationExpander"]);
+        var card = (GlassSurface)settings.Children[0];
+        var frame = (card.Padding, card.CornerRadius, card.Margin);
+        GlassPageLayout.Apply(settings, GlassPageLayout.Mode.Settings);
+        Native.Check(frame == (card.Padding, card.CornerRadius, card.Margin), "Layout replaced a library settings frame.");
+
+        int clicks = 0;
+        var close = GlassControls.Close("关闭提示", 30, 12, () => clicks++);
+        var danger = GlassControls.Command("删除", tone: GlassControls.Tone.Danger);
+        var ordinary = GlassControls.Command("重新检查状态");
+        var search = GlassControls.Command("筛选设置", size: GlassControls.Size.Search);
+        var compact = GlassControls.Command("全部更新", tone: GlassControls.Tone.Primary, size: GlassControls.Size.Compact);
+        var inline = GlassControls.Command("编辑", size: GlassControls.Size.Inline);
+        var field = GlassDialogControls.TextBox();
+        var choice = new ComboBox { Style = (Style)shared["GlassPresentationComboBox"] };
+        foreach (var control in new Control[] { ordinary, danger, search, compact, inline, close, field, choice })
+            page.Children.Add(control);
+
+        foreach (var theme in new[] { GlassTheme.For(false), GlassTheme.For(true),
+            GlassTheme.For(true) with { DangerText = Colors.Orange, Accent = Colors.SkyBlue } })
+        {
+            page.Resources[GlassTheme.ResourceKey] = theme;
+            resources.ApplyPalette();
+            GlassPageLayout.Apply(page, GlassPageLayout.Mode.Cards);
+            page.Measure(new Size(600, 600));
+            page.Arrange(new Rect(0, 0, 600, 600));
+            Native.Check(ordinary.ActualHeight == field.ActualHeight && field.ActualHeight == choice.ActualHeight &&
+                ordinary.ActualHeight == GlassControls.ControlHeight && search.ActualHeight == GlassControls.SearchHeight &&
+                compact.ActualHeight == close.ActualHeight && compact.ActualHeight == 30 && inline.ActualHeight == 28,
+                "Page layout changed a workbench control's size.");
+            Native.Check(ReferenceEquals(ordinary.Foreground, page.FindResource("GlassPresentationText")) &&
+                ReferenceEquals(danger.Foreground, page.FindResource("GlassPresentationDangerText")),
+                "Command tone followed the caption or retained a stale theme.");
+            if (!SystemParameters.HighContrast)
+                Native.Check(((SolidColorBrush)danger.Foreground).Color == theme.DangerText &&
+                    ((SolidColorBrush)page.FindResource("GlassPresentationAccent")).Color == theme.Accent,
+                    "An equal-brightness theme change was ignored.");
+        }
+        foreach (var button in page.Children.OfType<Button>())
+            Native.Check(button.FocusVisualStyle != null && PCLLF.Wpf.Motion.PressFeedback.GetIsEnabled(button),
+                "Command lost focus or press feedback.");
+        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Native.Check(clicks == 1 && AutomationProperties.GetName(close) == "关闭提示", "Close command lost its name or handler.");
     }
 
     private static void HomepageCards()

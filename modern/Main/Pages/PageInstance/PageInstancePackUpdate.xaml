@@ -25,7 +25,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
                     </Grid>
                     <WrapPanel Margin="0,20,0,0">
                         <Button Style="{DynamicResource GlassPresentationAccentButton}" x:Name="BtnOnline" Content="检查更新" Width="140" Height="35" Margin="0,4,15,4"/>
-                        <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnLocal" Content="从文件更新" Width="140" Height="35" Margin="0,4,15,4"/>
+                        <Button Style="{DynamicResource GlassPresentationButton}" Foreground="{DynamicResource GlassPresentationCautionText}" x:Name="BtnLocal" Content="从文件更新" Width="140" Height="35" Margin="0,4,15,4"/>
                         <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnBackups" Content="更新备份" Width="140" Height="35" Margin="0,4,15,4"/>
                         <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnOrigin" Content="核实平台来源" Width="140" Height="35" Margin="0,4,15,4" Visibility="Collapsed"/>
                     </WrapPanel>

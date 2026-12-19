@@ -551,7 +551,7 @@ internal sealed partial class MinecraftLaunchLogWindow
         _stopText.Text = armed ? "再按一次结束" : "结束游戏";
         if (armed) {
             _stopButton.SetResourceReference(BackgroundProperty, "GlassPresentationDanger");
-            _stopButton.Foreground = Brushes.White;
+            _stopButton.SetResourceReference(ForegroundProperty, "GlassPresentationOnDanger");
             _stopButton.BorderBrush = Brushes.Transparent;
         } else {
             _stopButton.ClearValue(BackgroundProperty);
