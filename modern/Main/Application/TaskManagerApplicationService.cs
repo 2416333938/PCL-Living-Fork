@@ -42,6 +42,14 @@ internal sealed class TaskManagerApplicationService {
 
     internal void ResetRates() => rates.Reset();
 
+    // Count the native transfer workers, including parallel ranges of the same file.
+    // Remaining files can be zero while the last worker is still draining.
+    internal static (int Active, int Limit) ReadDownloadThreads() {
+        int active = Math.Max(0, System.Threading.Volatile.Read(ref ModNet.NetTaskThreadCount));
+        return active > 0 || System.Threading.Volatile.Read(ref ModNet.NetManager.FileRemain) > 0
+            ? (active, ModNet.NetTaskThreadLimit) : (0, 0);
+    }
+
     internal TaskTransferMetrics SampleTransfers(IReadOnlyList<TaskManagerItem> items) {
         var active = items.Where(item => item.Task.State is ApplicationTaskState.Waiting or ApplicationTaskState.Running
             || item.Task.WorkloadActive == true).ToArray();

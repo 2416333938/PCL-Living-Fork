@@ -436,6 +436,11 @@ internal sealed partial class GlassShellIntegration : IDisposable {
                 paletteChanged = true;
             }
             RefreshNavigation();
+            if (View.IsSplashing || View.HoldsBackdrop) View.SetDownloadThreads(0, 0);
+            else {
+                var threads = TaskManagerApplicationService.ReadDownloadThreads();
+                View.SetDownloadThreads(threads.Active, threads.Limit);
+            }
             bool pageChanged = ShowDirectPage((_owner.PageCurrent.Page, _owner.PageCurrentSub));
             RefreshHeaderVisibility();
             bool pagePending = View.IsAwaitingSection;

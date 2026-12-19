@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using MeloongCore;
 using MeloongCore.Extensions;
 using Microsoft.VisualBasic;
@@ -75,6 +76,47 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
         }
     }
 
+    // Each batch owns its model and INI lookups. Logo migration uses the existing
+    // per-file writer. Publish, clean ignored folders and run Load() in saved order.
+    private IEnumerable<(string Folder, TInstance Instance, bool Managed, IReadOnlyDictionary<string, string>? Setup)>
+        PrepareInstances(IEnumerable<string> folders, bool cached) {
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) };
+        foreach (var batch in folders.Chunk(12)) {
+            var ready = new (TInstance? Instance, bool Managed, IReadOnlyDictionary<string, string>? Setup)[batch.Length];
+            void Prepare(int index) {
+                string path = batch[index];
+                if (!Directory.Exists(path)) return;
+                if (cached && (MmcImportVisibility.IsPrivateReservation(path) || MmcInstanceLifecycleVisibility.IsCompletedQuarantine(path))) return;
+                string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+                bool ignored = FileUtils.Exists(path + ".pclignore");
+                bool skipLegacy = ignored && !host.FirstLoad() ||
+                    !cached && (name is "cache" or "BLClient" or "PCL") && !FileUtils.Exists(path + name + ".json") ||
+                    !LegacyMinecraftDirectoryScanner.HasFiles(DirectoryUtils.GetInfo(path));
+                if (skipLegacy) {
+                    // Incomplete or managed directories must remain visible for recovery.
+                    var inspection = MmcInstanceInspector.Read(path);
+                    if (inspection.IsLegacy && inspection.Management.ObservationComplete) return;
+                }
+                if (!Directory.Exists(path)) return;
+                var instance = host.Instance.CreateInstance(path);
+                // The newly attached provider already probed this root. Only a complete
+                // unmanaged observation may use cached fields. Load revalidates all others.
+                bool managed = skipLegacy || instance.Config.ContextStamp.Kind != MmcConfigurationContextKind.Unmanaged;
+                IReadOnlyDictionary<string, string>? setup = null;
+                if (cached && !managed && !ignored) {
+                    string file = instance.PathVersion + "PCL\\Setup.ini";
+                    setup = host.Instance.ReadIniValues?.Invoke(file);
+                    instance.Logo = host.Instance.ReadVersionLogo(file, instance.LogoForStorage);
+                }
+                ready[index] = (instance, managed, setup);
+            }
+            if (batch.Length == 1) Prepare(0);
+            else Parallel.For(0, batch.Length, options, Prepare);
+            for (int i = 0; i < batch.Length; ++i)
+                if (ready[i].Instance is { } instance) yield return (batch[i], instance, ready[i].Managed, ready[i].Setup);
+        }
+    }
+
     public Dictionary<TCard, List<TInstance>>? InitMcInstanceListWithCache(string folder) {
         Dictionary<TCard, List<TInstance>> results = [];
         try {
@@ -83,18 +125,13 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
             for (int i = 0; i < cardCount; i++) {
                 TCard cardType = Card(Conversions.ToInteger(ReadIni(folder + "PCL.ini", "CardKey" + (i + 1), ":")));
                 List<TInstance> instanceList = [];
-                foreach (string versionName in ReadIni(folder + "PCL.ini", "CardValue" + (i + 1), ":")!.Split(':')) {
-                    if (versionName == "") continue;
-                    string versionsFolder = $"{folder}versions\\{versionName}\\";
-                    if (!Directory.Exists(versionsFolder) || MmcImportVisibility.IsPrivateReservation(versionsFolder)) continue;
-                    if (MmcInstanceLifecycleVisibility.IsCompletedQuarantine(versionsFolder)) continue;
-                    MmcInstanceInspection managed = MmcInstanceInspector.Read(versionsFolder);
-                    if (!managed.IsLegacy || !managed.Management.ObservationComplete) {
-                        if (!Directory.Exists(versionsFolder)) continue;
-                        instanceList.Add(host.Instance.CreateInstance(versionsFolder).Load());
+                var folders = ReadIni(folder + "PCL.ini", "CardValue" + (i + 1), ":")!
+                    .Split(':', StringSplitOptions.RemoveEmptyEntries).Select(name => $"{folder}versions\\{name}\\");
+                foreach (var (versionsFolder, instance, managed, values) in PrepareInstances(folders, cached: true)) {
+                    if (managed) {
+                        instanceList.Add(instance.Load());
                         continue;
                     }
-                    if (!LegacyMinecraftDirectoryScanner.HasFiles(DirectoryUtils.GetInfo(versionsFolder))) continue;
                     if (FileUtils.Exists(versionsFolder + ".pclignore")) {
                         if (host.FirstLoad()) {
                             Logger.Info($"清理残留的忽略项目：{versionsFolder}");
@@ -105,14 +142,17 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
                         }
                     }
                     try {
-                        TInstance instance = host.Instance.CreateInstance(versionsFolder);
                         instanceList.Add(instance);
                         string setup = instance.PathVersion + "PCL\\Setup.ini";
-                        instance.Info = ReadIni(setup, "CustomInfo", "")!;
-                        if (string.IsNullOrEmpty(instance.Info)) instance.Info = ReadIni(setup, "Info", instance.Info)!;
-                        instance.Logo = host.Instance.ReadVersionLogo(setup, instance.LogoForStorage);
-                        instance.StateCode = Conversions.ToInteger(ReadIni(setup, "State", Conversions.ToString(instance.StateCode)));
-                        instance.IsStar = Conversions.ToBoolean(ReadIni(setup, "IsStar", Conversions.ToString(false)));
+                        // Resolve the INI context once per row instead of resolving the physical
+                        // instance directory again for every cached field. Never retain it across scans.
+                        string? Field(string key, string? fallback = null) => values == null
+                            ? ReadIni(setup, key, fallback) : values.TryGetValue(key, out var value) ? value : fallback;
+                        instance.Info = Field("CustomInfo", "")!;
+                        if (string.IsNullOrEmpty(instance.Info)) instance.Info = Field("Info", instance.Info)!;
+                        if (values == null) instance.Logo = host.Instance.ReadVersionLogo(setup, instance.LogoForStorage);
+                        instance.StateCode = Conversions.ToInteger(Field("State", Conversions.ToString(instance.StateCode)));
+                        instance.IsStar = Conversions.ToBoolean(Field("IsStar", Conversions.ToString(false)));
                         // Preserve LF's existing root-level DisplayType cache read.
                         instance.CardCode = Conversions.ToInteger(ReadIni(folder + "PCL\\Setup.ini", "DisplayType", "0"));
                         McInstallManifest? manifest = instance.StateCode == 0 ? null : Configs.McInstallManifest.Get(instance.Config);
@@ -124,14 +164,14 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
                                 instance.Config.Save();
                             }
                         }
-                        string? cachedVanillaName = ReadIni(setup, "VersionVanillaName", "Unknown");
+                        string? cachedVanillaName = Field("VersionVanillaName", "Unknown");
                         if (instance.StateCode != 0 && (manifest != null || cachedVanillaName != "Unknown")) {
                             McVersion version;
                             if (manifest != null) {
                                 version = new McVersion(manifest.Components) { OptiFineAsMod = manifest.ManagedFiles.Any(file => file.Component == "OptiFine") };
                             } else {
                                 string? ReadCachedInfo(string key) {
-                                    string? value = ReadIni(setup, key, null);
+                                    string? value = Field(key);
                                     return string.IsNullOrEmpty(value) ? null : value;
                                 }
                                 version = new McVersion(cachedVanillaName!) { OptiFine = ReadCachedInfo("VersionOptiFine") };
@@ -139,10 +179,10 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
                                     string? cachedVersion = ReadCachedInfo($"Version{loader}");
                                     if (cachedVersion != null) version.ModLoaderVersions[loader] = cachedVersion;
                                 }
-                                if (Conversions.ToBoolean(ReadIni(setup, "VersionLiteLoader", Conversions.ToString(false))))
+                                if (Conversions.ToBoolean(Field("VersionLiteLoader", Conversions.ToString(false))))
                                     version.ModLoaderVersions[ModLoaders.LiteLoader] = "未知版本";
                             }
-                            version.ReleaseTime = Conversions.ToDate(ReadIni(setup, "ReleaseTime", Conversions.ToString(new DateTime(1970, 1, 1, 15, 0, 0))));
+                            version.ReleaseTime = Conversions.ToDate(Field("ReleaseTime", Conversions.ToString(new DateTime(1970, 1, 1, 15, 0, 0))));
                             version.IsFool = version.IsFool || instance.StateCode == 3;
                             version.IsSnapshot = version.IsSnapshot || instance.StateCode == 2 || instance.Name.ContainsIgnoreCase("combat");
                             instance.Version = version;
@@ -165,7 +205,7 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
                             return null;
                         }
                     } catch (Exception ex) {
-                        Logger.Warn(ex, $"读取版本加载缓存失败（{versionName}）");
+                        Logger.Warn(ex, $"读取版本加载缓存失败（{instance.Name}）");
                         return null;
                     }
                 }
@@ -180,24 +220,10 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
 
     public Dictionary<TCard, List<TInstance>> InitMcInstanceListWithoutCache(string folder) {
         List<TInstance> instanceList = [];
-        foreach (DirectoryInfo versionFolderInfo in LegacyMinecraftDirectoryScanner.GetDirectories(folder + "versions")) {
-            string versionFolder = versionFolderInfo.FullName + "\\";
-            if (!Directory.Exists(versionFolder)) continue;
-            MmcInstanceInspection managed = MmcInstanceInspector.Read(versionFolder);
-            if (!managed.IsLegacy || !managed.Management.ObservationComplete) {
-                if (!Directory.Exists(versionFolder)) continue;
-                TInstance managedInstance = host.Instance.CreateInstance(versionFolder);
-                instanceList.Add(managedInstance);
-                managedInstance.Load();
-                continue;
-            }
-            if (!LegacyMinecraftDirectoryScanner.HasFiles(versionFolderInfo)) {
-                Logger.Info($"跳过空文件夹或已清理的版本：{versionFolderInfo.FullName}");
-                continue;
-            }
-            if ((versionFolderInfo.Name == "cache" || versionFolderInfo.Name == "BLClient" || versionFolderInfo.Name == "PCL") &&
-                !FileUtils.Exists(versionFolderInfo.FullName + "\\" + versionFolderInfo.Name + ".json")) {
-                Logger.Info($"跳过可能不是版本文件夹的项目：{versionFolderInfo.FullName}");
+        var folders = LegacyMinecraftDirectoryScanner.GetDirectories(folder + "versions").Select(entry => entry.FullName + "\\");
+        foreach (var (versionFolder, instance, managed, _) in PrepareInstances(folders, cached: false)) {
+            if (managed) {
+                instanceList.Add(instance.Load());
                 continue;
             }
             if (FileUtils.Exists(versionFolder + ".pclignore")) {
@@ -209,7 +235,6 @@ public sealed partial class LegacyMinecraftService<TInstance, TFolder, TLibrary,
                     continue;
                 }
             }
-            TInstance instance = host.Instance.CreateInstance(versionFolder);
             instanceList.Add(instance);
             instance.Load();
         }

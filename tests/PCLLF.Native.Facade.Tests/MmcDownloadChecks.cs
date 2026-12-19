@@ -64,6 +64,8 @@ internal static class MmcDownloadChecks {
         int loaders = 0; ModNet.LoaderDownload? actual = null;
         Task run = MmcDownloads.RunBatchAsync(files, onLoaderCreated: loader => { Interlocked.Increment(ref loaders); actual = loader; });
         scope.Until(() => first.IsSet && second.IsSet, "both HTTP requests in the one native batch");
+        Native.Check(TaskManagerApplicationService.ReadDownloadThreads() == (2, ModNet.NetTaskThreadLimit),
+            "The rail does not report the two active native workers and their configured limit.");
         Native.Check(loaders == 1 && actual!.Files.Count == 2 && actual.GetType().Assembly == Native.Main, "MMC batch was split into serial/fake loaders.");
         releaseFirst.Set();
         scope.Until(() => !ModNet.NetManager.AllFiles.ContainsKey(files[0].LocalPath), "finished file retires while the second download is blocked");
@@ -74,6 +76,7 @@ internal static class MmcDownloadChecks {
         Native.Check(files.All(file => Native.Field(file.GetType().BaseType!, "Cache").GetValue(file) is null),
             "Completed small downloads still retain a managed content buffer.");
         scope.Until(() => !ModNet.NetManager.Tasks.Contains(actual!), "download statistics release a settled loader");
+        Native.Check(TaskManagerApplicationService.ReadDownloadThreads() == (0, 0), "Idle download counter was not hidden.");
     }
 
     private static void BoundedDownloadBuffers(Scope scope) {

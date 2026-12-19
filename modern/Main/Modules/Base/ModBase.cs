@@ -28,7 +28,7 @@ namespace PCL
         #region 声明
 
         // 下列版本信息由更新器自动修改
-        public const string ReleaseBaselineVersion = "1.8.0";
+        public const string ReleaseBaselineVersion = "1.8.1";
         public const bool ReleaseBaselineIsPrerelease = false;
 #if OFFICIAL_RELEASE
         public const string VersionBaseName = ReleaseBaselineVersion;
@@ -45,9 +45,9 @@ namespace PCL
         public const string LauncherCnbUrl = "https://cnb.cool/" + LauncherCnbRepository;
         public const string CommitHash = ""; // Commit Hash，由 GitHub Workflow 自动替换
 #if RELEASE
-        public const int VersionCode = 450; // 发布版（含预发布）
+        public const int VersionCode = 452; // 发布版（含预发布）
 #else
-        public const int VersionCode = 451; // 快照版
+        public const int VersionCode = 453; // 快照版
 #endif
         public const string VersionDisplay = BuildTypeDisplay + " " + VersionBaseName;
 #if DEBUG
@@ -439,7 +439,7 @@ namespace PCL
     /// 在文件不存在或读取失败时返回 Nothing。
     /// </summary>
     /// <param name="FileName">文件完整路径或简写文件名。简写将会使用“ApplicationName\文件名.ini”作为路径。</param>
-        private static ConcurrentDictionary<string, string> IniGetContent(string FileName)
+        internal static ConcurrentDictionary<string, string> IniGetContent(string FileName)
         {
             return BaseOps.IniGetContent(FileName, IniCache);
         }
@@ -486,6 +486,9 @@ namespace PCL
 
         internal static void UpdateIniValues(string file, IReadOnlyDictionary<string, string> values, CancellationToken token)
             => BaseOps.UpdateIniValues(file, values, IniCache, token);
+
+        internal static void WriteInstanceCache(string file, IReadOnlyDictionary<string, string> values)
+            => BaseOps.WriteInstanceCache(file, values, IniCache);
 
         // 权限检查
 

@@ -79,6 +79,8 @@ namespace PCL
                 WriteInteger = new Action<global::System.String, global::System.Int32, global::PCL.ModMinecraft.McInstance>((Key, Value, Instance) => global::PCL.Settings.Set(Key, Value, Instance: Instance)),
                 WriteBoolean = new Action<global::System.String, global::System.Boolean, global::PCL.ModMinecraft.McInstance>((Key, Value, Instance) => global::PCL.Settings.Set(Key, Value, Instance: Instance)),
                 ReadIni = new Func<global::System.String, global::System.String, global::System.String, global::System.String>((File, Key, DefaultValue) => global::PCL.ModBase.ReadIni(File, Key, DefaultValue)),
+                ReadIniValues = ModBase.IniGetContent,
+                WriteInstanceCache = ModBase.WriteInstanceCache,
                 WriteIni = new Action<global::System.String, global::System.String, global::System.String>((File, Key, Value) => global::PCL.ModBase.WriteIni(File, Key, Value)),
                 ClearIniCache = new Action<global::System.String>(File => global::PCL.ModBase.IniClearCache(File)),
                 ClearInstanceSettingsCache = global::PCL.ModMinecraft.ClearInstanceSettingsCache,

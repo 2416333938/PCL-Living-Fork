@@ -159,6 +159,20 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(window.IsLoaded && window.AllowsTransparency && window.Opacity == 1,
                 "Actual glass FormMain lost its alpha-enabled HWND or opaque foreground content.");
             var home = (ContentControl)view.PageContentHost.Content;
+            var counter = Part<Grid>(view, "DownloadThreads");
+            view.SetDownloadThreads(12, 64);
+            window.UpdateLayout();
+            Native.Check(counter.IsVisible && AutomationProperties.GetName(counter) == "下载线程 12 / 64" &&
+                counter.ActualHeight > 0 && counter.TranslatePoint(new Point(0, counter.ActualHeight), view).Y <=
+                Part<Button>(view, "RailToggleButton").TranslatePoint(new Point(), view).Y, "Download thread figure overlaps rail controls.");
+            if (Environment.GetEnvironmentVariable("PCLLF_SELECTION_PREVIEW") is { Length: > 0 } preview) {
+                var rail = Part<FrameworkElement>(view, "NavigationSurface");
+                var image = new RenderTargetBitmap((int)Math.Ceiling(rail.ActualWidth), (int)Math.Ceiling(rail.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                image.Render(rail);
+                VisualAssetChecks.Save(image, Path.Combine(preview, "download-rail.png"));
+            }
+            view.SetDownloadThreads(0, 0);
+            Native.Check(!counter.IsVisible, "Idle rail retained download figures.");
             Native.Cache("UiSkipWindowAnimations", true);
             try {
                 var windowView = (PCLLF.Presentation.Windowing.LegacyMainWindowView)Native.Call(typeof(FormMain), "CreateWindowView", window)!;

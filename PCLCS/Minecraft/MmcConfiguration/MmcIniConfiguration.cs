@@ -63,10 +63,11 @@ public static partial class MmcIniConfiguration {
         root = version; return true;
     }
     /// <summary>True means queued; false plus lease lets the caller run its unchanged ordinary synchronous writer.</summary>
-    internal static bool QueueOrAdmit(string file, string key, string? value,
+    internal static bool QueueOrAdmit(string file, ReadOnlySpan<(string Key, string? Value)> writes,
         ConcurrentDictionary<string, ConcurrentDictionary<string, string>> cache, out MmcAdmissionLease? admission) {
         admission = null; if (!TryRoot(file, out string root)) return false;
-        if (AlwaysReserved(key)) throw new IOException("实例身份设置只能通过实例维护事务修改。");
+        foreach (var (key, _) in writes)
+            if (AlwaysReserved(key)) throw new IOException("实例身份设置只能通过实例维护事务修改。");
         var state = MmcConfigurationCoordinator.StateFor(root); state.RegisterIniCache(cache, file);
         var context = ContextForWrite(state, root);
         bool queue;
@@ -88,7 +89,14 @@ public static partial class MmcIniConfiguration {
             catch { admission?.Dispose(); admission = null; throw; }
         }
         admission?.Dispose(); admission = null;
-        lock (state.Sync) { AssertReadWriteContext(state); state.EnqueueIni(key, value, context); } return true;
+        lock (state.Sync) {
+            AssertReadWriteContext(state);
+            if (context.Kind == MmcConfigurationContextKind.Managed)
+                foreach (var (key, _) in writes)
+                    if (IsStructural(key)) throw new IOException("布局或实例身份设置只能通过有代数约束的实例维护事务修改。");
+            foreach (var (key, value) in writes) state.EnqueueIni(key, value, context);
+        }
+        return true;
     }
     internal static MmcAdmissionLease? AdmitSynchronousUpdate(string file, IReadOnlyCollection<string> keys, CancellationToken token = default) {
         if (!TryRoot(file, out string root)) return null;
