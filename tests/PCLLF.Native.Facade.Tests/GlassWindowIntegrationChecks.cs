@@ -895,6 +895,20 @@ internal static class GlassWindowIntegrationChecks {
                 "back from resource details returns to the same search page");
             Native.Check(window.PageCurrentSub == FormMain.PageSubType.DownloadMod, "Back lost the active download category.");
 
+            window.PageChange(FormMain.PageType.Launch);
+            preview((int)FormMain.PageType.Launch);
+            window.PageChange(FormMain.PageType.Download);
+            preview((int)FormMain.PageType.Download);
+            VisualAssetChecks.Pump(() => ReferenceEquals(results, view.PageContentHost.Content),
+                "returning to resource center reuses the active search page");
+            Native.Check(window.PageCurrentSub == FormMain.PageSubType.DownloadMod,
+                "Returning to resource center reset the active category.");
+
+            window.PageChange(FormMain.PageType.Download, FormMain.PageSubType.Default);
+            preview((int)FormMain.PageType.Download);
+            Native.Check(window.PageCurrentSub == FormMain.PageSubType.Default,
+                "Explicitly selecting original game did not reset the category.");
+
             window.PageChange(FormMain.PageType.Favorites, FormMain.PageSubType.DownloadDataPack);
             preview((int)FormMain.PageType.Favorites);
             VisualAssetChecks.Pump(() => view.PageContentHost.Content?.GetType().Name == "GlassResourceBrowserPage" &&

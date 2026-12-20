@@ -10,6 +10,11 @@ public partial class FormMain
 {
     public PageSubType PageCurrentSub => SelectedSubPage(PageCurrent.Page);
 
+    public void PageChange(PageStackData target)
+    {
+        PageChange(target, SelectedSubPage(target.Page));
+    }
+
     public void PageChange(PageStackData target, PageSubType subPage = PageSubType.Default)
     {
         if (ModModpackMode.BlocksPage(target.Page)) {
