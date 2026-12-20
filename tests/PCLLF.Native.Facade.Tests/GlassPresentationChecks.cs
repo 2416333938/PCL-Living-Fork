@@ -124,16 +124,17 @@ internal static class GlassPresentationChecks
             resources.ApplyPalette();
             page.Measure(new Size(420, 480));
             page.Arrange(new Rect(0, 0, 420, 480));
-            Native.Check(first.ActualWidth == 78 && second.ActualHeight == 28 &&
+            Native.Check(new[] { first, second }.All(segment =>
+                Math.Abs(segment.ActualWidth - 78) < .01 && Math.Abs(segment.ActualHeight - 28) < .01) &&
                 Grid.GetColumnSpan((Border)cells.Children[0]) == 2 && !cells.Children[0].IsHitTestVisible,
-                "The segment highlight changed the button hit area.");
+                $"Segment hit area: first={first.ActualWidth}x{first.ActualHeight}, second={second.ActualWidth}x{second.ActualHeight}, cells={cells.RenderSize}, span={Grid.GetColumnSpan((Border)cells.Children[0])}, hit={cells.Children[0].IsHitTestVisible}.");
             foreach (ButtonBase action in new ButtonBase[] { first, second, radio, tile }.Concat(tools))
                 Native.Check(action.FocusVisualStyle != null && PCLLF.Wpf.Motion.PressFeedback.GetIsEnabled(action),
                     "A custom workbench action lost keyboard focus or press feedback.");
             for (int i = 0; i < tools.Length; i++)
             {
                 var button = tools[i];
-                Native.Check(button.ActualHeight == 28 + 2 * i && button.ActualWidth == button.ActualHeight &&
+                Native.Check(Math.Abs(button.ActualHeight - (28 + 2 * i)) < .01 && Math.Abs(button.ActualWidth - button.ActualHeight) < .01 &&
                     AutomationProperties.GetName(button) == (string)button.ToolTip, "Circular action lost its label or size.");
                 button.IsEnabled = false;
                 Native.Check(button.Opacity < 1 && button.Cursor == Cursors.Arrow, "Disabled action looks interactive.");

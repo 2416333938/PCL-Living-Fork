@@ -10,11 +10,28 @@ GLASS = Path(__file__).resolve().parents[1] / "modern/Main/Glass"
 KEY = "{http://schemas.microsoft.com/winfx/2006/xaml}Key"
 XAML = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
 
+class DictionaryBuilder(ET.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        raise ValueError("DTD declarations are not allowed in the workbench dictionary")
+
+
+def read_dictionary(path: Path):
+    # The dictionary comes from the checked-out PR. Reject DTDs before parsing
+    # entity definitions and bound the input without installing CI dependencies.
+    limit = 2 * 1024 * 1024
+    with path.open("rb") as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Workbench dictionary exceeds 2 MiB")
+    parser = ET.XMLParser(target=DictionaryBuilder())
+    parser.feed(data)
+    return parser.close()
+
 
 def check(folder: Path) -> list[str]:
     errors = []
     resources = {}
-    for entry in ET.parse(folder / "GlassPresentationResources.xaml").getroot():
+    for entry in read_dictionary(folder / "GlassPresentationResources.xaml"):
         key = entry.get(KEY)
         if not key:
             continue

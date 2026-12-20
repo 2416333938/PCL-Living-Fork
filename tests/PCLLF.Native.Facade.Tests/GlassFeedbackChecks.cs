@@ -55,11 +55,13 @@ internal static class GlassFeedbackChecks
                 "Clearing the search must keep the Search button in place.");
 
             var query = new TextBox();
-            var filter = GlassSearchField.Debounced(query, "搜索版本号", () => submitted.Add(query.Text));
+            int invalidated = 0;
+            var filter = GlassSearchField.Debounced(query, "搜索版本号", () => submitted.Add(query.Text), () => invalidated++);
             board.Children.Add(filter);
             window.UpdateLayout();
             submitted.Clear();
             query.Text = "1.20";
+            Native.Check(invalidated == 1 && submitted.Count == 0, "Typing must invalidate earlier results before the debounce expires.");
             var submitNow = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(query)!, Environment.TickCount, Key.Enter) {
                 RoutedEvent = Keyboard.PreviewKeyDownEvent
             };
@@ -214,6 +216,7 @@ internal static class GlassFeedbackChecks
 
     internal static void OnboardingContrast(FixtureEnvironment environment)
     {
+        OnboardingSearchChecks.Run();
         foreach (bool dark in new[] { false, true })
         {
             Color paper = dark ? Color.FromRgb(24, 24, 24) : Color.FromRgb(234, 234, 234);

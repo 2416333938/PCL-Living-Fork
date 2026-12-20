@@ -420,11 +420,11 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         if (_draft is not Color color || GlassSidebarPalette.Hex(color) == _selection) return;
         _draft = null;
         _custom = color;
-        Remember(color);
+        bool remembered = Remember(color);
         ShowDraftTile(null);
         Choose(GlassSidebarPalette.Hex(color));
         _apply.IsEnabled = false;
-        _status.Text = "已保存并应用。";
+        _status.Text = remembered ? "已保存并应用。" : "颜色已应用，但未能保存到「我的颜色」。";
     }
 
     // An unsaved draft is dropped: the picker and the "+" tile go back to the colour in use.
@@ -471,14 +471,10 @@ internal sealed class GlassSidebarColorEditor : StackPanel
     }
 
     // A colour made in the picker joins the player's own colours (unless it is already a preset or a wallpaper colour).
-    private void Remember(Color color)
+    private bool Remember(Color color)
     {
-        if (Presets.Any(preset => preset.Color == color) || _wallpaperColors?.Contains(color) == true) return;
-        _saved.Remove(color);
-        _saved.Insert(0, color);
-        if (_saved.Count > SavedColorsLimit) _saved.RemoveAt(_saved.Count - 1);
-        StoreSaved(_saved);
-        RefreshRecent();
+        if (Presets.Any(preset => preset.Color == color) || _wallpaperColors?.Contains(color) == true) return true;
+        return ChangeSaved(color, remove: false);
     }
 
     // The player's own colours (removable on hover or with Delete), then the "+" tile.
@@ -507,14 +503,16 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         void Remove()
         {
             int index = _recent.Children.IndexOf(swatch);
-            if (index < 0 || !_saved.Remove(color)) return;
+            if (index < 0) return;
             bool restoreFocus = swatch.IsKeyboardFocusWithin;
-            StoreSaved(_saved);
-            RefreshRecent();
+            if (!ChangeSaved(color, remove: true)) {
+                ModMain.Hint("删除自定义颜色失败，请稍后重试。", ModMain.HintType.Red);
+                return;
+            }
             if (_selection is string selected && Equals(swatch.Tag, selected))
                 Describe(selected, Swatches().FirstOrDefault(item => Equals(item.Tag, selected)), _wallpaperColors?.Count > 0);
             // The last tile is always the add button.
-            if (restoreFocus) _recent.Children[index].Focus();
+            if (restoreFocus) _recent.Children[Math.Min(index, _recent.Children.Count - 1)].Focus();
         }
         const string help = "按 Delete 从我的颜色中移除，保留当前染色";
         swatch.ToolTip = $"{swatch.ToolTip} · {help}";
@@ -572,23 +570,34 @@ internal sealed class GlassSidebarColorEditor : StackPanel
 
     private static List<Color> LoadSaved()
     {
-        try
-        {
-            string text = Settings.Get<string>(SavedColorsSetting);
-            return text.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(value => GlassSidebarPalette.TryParse(value, out Color color) ? color : (Color?)null)
-                .OfType<Color>().Distinct().Take(SavedColorsLimit).ToList();
-        }
+        try { return ReadSaved(); }
         catch (Exception error) { Logger.Warn(error, "读取自定义颜色失败"); return new(); }
     }
 
-    private static void StoreSaved(List<Color> colors)
+    private static List<Color> ReadSaved() => Settings.Get<string>(SavedColorsSetting)
+        .Split(',', StringSplitOptions.RemoveEmptyEntries)
+        .Select(value => GlassSidebarPalette.TryParse(value, out Color color) ? color : (Color?)null)
+        .OfType<Color>().Distinct().Take(SavedColorsLimit).ToList();
+
+    private bool ChangeSaved(Color color, bool remove)
     {
+        List<Color> colors;
         try
         {
-            Settings.Set(SavedColorsSetting, string.Join(",", colors.Select(GlassSidebarPalette.Hex)));
+            // A second editor may have changed the shared list since our last paint.
+            colors = ReadSaved();
+            bool existed = colors.Remove(color);
+            if (!remove) {
+                colors.Insert(0, color);
+                if (colors.Count > SavedColorsLimit) colors.RemoveAt(colors.Count - 1);
+            }
+            if (!remove || existed) Settings.SaveCustomColors(string.Join(",", colors.Select(GlassSidebarPalette.Hex)));
         }
-        catch (Exception error) { Logger.Warn(error, "保存自定义颜色失败"); }
+        catch (Exception error) { Logger.Warn(error, "保存自定义颜色失败"); return false; }
+        _saved.Clear();
+        _saved.AddRange(colors);
+        RefreshRecent();
+        return true;
     }
 
     // ---------- Building blocks ----------

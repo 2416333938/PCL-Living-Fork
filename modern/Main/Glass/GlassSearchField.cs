@@ -23,12 +23,16 @@ internal sealed class GlassSearchField : Grid
     private readonly Action _search;
 
     // Text changes wait for typing to settle. Enter and filter toggles consume any pending search.
-    internal static GlassSearchField Debounced(TextBox input, string placeholder, Action search)
+    internal static GlassSearchField Debounced(TextBox input, string placeholder, Action search, Action? invalidate = null)
     {
         var timer = new DispatcherTimer(DispatcherPriority.Background, input.Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
         var field = new GlassSearchField(input, placeholder, () => { timer.Stop(); search(); }, live: true);
         timer.Tick += (_, _) => field.Submit();
-        input.TextChanged += (_, _) => { timer.Stop(); timer.Start(); };
+        input.TextChanged += (_, _) => {
+            timer.Stop();
+            invalidate?.Invoke();
+            timer.Start();
+        };
         input.Unloaded += (_, _) => timer.Stop();
         return field;
     }

@@ -77,6 +77,17 @@ public sealed partial class LegacySettingsEngine<TInstance, TEntry, TPlan>
         IsRetiredSetting(entry) ? defaultValue :
         host.ReadRegistry("HKEY_CURRENT_USER\\Software\\" + RegistryFolderFor(entry), RegistryValueName(entry), null) ?? defaultValue;
 
+    // Both colour pickers share this preference. Publish only after the registry
+    // write succeeds so the caller can keep its original swatches on failure.
+    public void SaveCustomColors(string value) {
+        var entry = Find("UiGlassSidebarCustomColors");
+        if (entry.GetSourceCode() != LegacySettingSource.Registry || entry.Encrypted || entry.Type != typeof(string))
+            throw new InvalidOperationException("自定义颜色设置类型异常。");
+        host.WriteRegistry("HKEY_CURRENT_USER\\Software\\" + RegistryFolderFor(entry), RegistryValueName(entry), value);
+        entry.Set(value, null);
+        entry.OnChanged?.Invoke(value);
+    }
+
     public void SaveEntry(TEntry entry, TInstance? instance = null) {
         if (IsRetiredSetting(entry)) return;
         BindInstanceCache(entry);

@@ -409,6 +409,8 @@ internal sealed partial class GlassOnboardingFlow
         // ---- Game versions with a loader ----
         FrameworkElement Versions()
         {
+            CancellationToken current = NewWork();
+            int loaderRequest = 0;
             var search = new TextBox();
             var snapshots = new CheckBox { Style = GlassDialogControls.Style("GlassPresentationSwitch"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             AutomationProperties.SetName(snapshots, "显示快照");
@@ -445,6 +447,8 @@ internal sealed partial class GlassOnboardingFlow
             }
             async Task LoadLoaderVersions()
             {
+                int request = ++loaderRequest;
+                CancellationToken token = current;
                 loaderVersion = null;
                 loaderVersions.Items.Clear();
                 loaderRow.Visibility = loader == OnboardingLoader.None ? Visibility.Collapsed : Visibility.Visible;
@@ -455,10 +459,10 @@ internal sealed partial class GlassOnboardingFlow
                 loaderNote.Text = "正在读取可用的版本…";
                 loaderVersions.IsEnabled = false;
                 IReadOnlyList<OnboardingLoaderVersion> found;
-                try { found = await _backend.ListLoaderVersionsAsync(wanted, game, _work?.Token ?? CancellationToken.None); }
+                try { found = await _backend.ListLoaderVersionsAsync(wanted, game, token); }
                 catch (OperationCanceledException) { return; }
                 catch (Exception error) { Logger.Warn(error, "新手引导读取加载器版本失败"); found = Array.Empty<OnboardingLoaderVersion>(); }
-                if (wanted != loader || version?.Id != game) return;
+                if (token.IsCancellationRequested || request != loaderRequest || wanted != loader || version?.Id != game) return;
                 loaderVersions.IsEnabled = found.Count > 0;
                 foreach (OnboardingLoaderVersion item in found)
                     loaderVersions.Items.Add(new ComboBoxItem { Content = item.Version + (string.IsNullOrEmpty(item.Detail) ? "" : " · " + item.Detail), Tag = item });
@@ -507,9 +511,20 @@ internal sealed partial class GlassOnboardingFlow
 
             // The version list, searched as you type.
             var rows = new List<(Border Surface, OnboardingGameVersion Item)>();
+            void InvalidateSearch()
+            {
+                // Retire the old result immediately, including the debounce interval.
+                // A departing tab may still have a timer while its exit animation runs.
+                if (current.IsCancellationRequested) return;
+                current = NewWork();
+                list.IsEnabled = side.IsEnabled = false;
+                Offer("安装", null);
+            }
             async Task Load()
             {
-                CancellationToken token = NewWork();
+                if (current.IsCancellationRequested) return;
+                InvalidateSearch();
+                CancellationToken token = current;
                 listNote.Text = "正在读取游戏版本…";
                 listNote.Visibility = Visibility.Visible;
                 IReadOnlyList<OnboardingGameVersion> items;
@@ -517,6 +532,7 @@ internal sealed partial class GlassOnboardingFlow
                 catch (OperationCanceledException) { return; }
                 catch (Exception error) { Logger.Warn(error, "新手引导读取版本失败"); items = Array.Empty<OnboardingGameVersion>(); }
                 if (token.IsCancellationRequested) return;
+                list.IsEnabled = side.IsEnabled = true;
                 list.Children.Clear();
                 rows.Clear();
                 listNote.Text = items.Count == 0 ? (search.Text.Trim().Length > 0 ? "没有找到这个版本。" : "版本列表没有读出来，检查网络后再试，或者先跳过。") : "";
@@ -536,10 +552,11 @@ internal sealed partial class GlassOnboardingFlow
                 bool changed = item?.Id != version?.Id;
                 version = item;
                 foreach (var (surface, candidate) in rows) Highlight(surface, candidate.Id == item?.Id);
-                if (changed) { nameEdited = false; _ = LoadLoaderVersions(); }
+                if (changed) nameEdited = false;
+                if (changed || (loader != OnboardingLoader.None && loaderVersion == null)) _ = LoadLoaderVersions();
                 else Refresh();
             }
-            var searchBox = GlassSearchField.Debounced(search, "搜索版本号，例如 1.20.1", () => _ = Load());
+            var searchBox = GlassSearchField.Debounced(search, "搜索版本号，例如 1.20.1", () => _ = Load(), InvalidateSearch);
             var searchRow = new DockPanel { Children = { snapshotLabel, snapshots, searchBox } };
             DockPanel.SetDock(snapshotLabel, Dock.Right);
             DockPanel.SetDock(snapshots, Dock.Right);
@@ -562,13 +579,23 @@ internal sealed partial class GlassOnboardingFlow
         // ---- Modpacks ----
         FrameworkElement Modpacks()
         {
+            CancellationToken current = NewWork();
             var search = new TextBox();
             var list = new StackPanel();
             var listNote = Note("");
             var rows = new List<(Border Surface, OnboardingModpack Item)>();
+            void InvalidateSearch()
+            {
+                if (current.IsCancellationRequested) return;
+                current = NewWork();
+                list.IsEnabled = false;
+                Offer("安装整合包", null);
+            }
             async Task Load()
             {
-                CancellationToken token = NewWork();
+                if (current.IsCancellationRequested) return;
+                InvalidateSearch();
+                CancellationToken token = current;
                 listNote.Text = search.Text.Trim().Length > 0 ? "正在搜索…" : "正在寻找热门整合包…";
                 listNote.Visibility = Visibility.Visible;
                 IReadOnlyList<OnboardingModpack> items;
@@ -576,9 +603,9 @@ internal sealed partial class GlassOnboardingFlow
                 catch (OperationCanceledException) { return; }
                 catch (Exception error) { Logger.Warn(error, "新手引导搜索整合包失败"); items = Array.Empty<OnboardingModpack>(); }
                 if (token.IsCancellationRequested) return;
+                list.IsEnabled = true;
                 list.Children.Clear();
                 rows.Clear();
-                Offer("安装整合包", null);
                 listNote.Text = items.Count == 0 ? (search.Text.Trim().Length > 0 ? "没有找到相关的整合包，换个关键词试试。" : "整合包列表没有读出来，检查网络后再试，或者先跳过。") : "";
                 listNote.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 foreach (OnboardingModpack item in items)
@@ -596,7 +623,7 @@ internal sealed partial class GlassOnboardingFlow
                 }
                 Kit.Stagger(list.Children.OfType<FrameworkElement>().Take(8), 0, 30);
             }
-            var searchBox = GlassSearchField.Debounced(search, "搜索整合包，例如 优化、科技、RLCraft", () => _ = Load());
+            var searchBox = GlassSearchField.Debounced(search, "搜索整合包，例如 优化、科技、RLCraft", () => _ = Load(), InvalidateSearch);
             _ = Load();
             return new StackPanel { Children = { searchBox, Spaced(listNote, 10), Spaced(Scroll(list, 300), 10) } };
         }
