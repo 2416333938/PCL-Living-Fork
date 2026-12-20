@@ -274,7 +274,7 @@ def main():
             os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(LOGS / "python"), os.getenv("PYTHONPATH"))))
         run("yaml", sys.executable, "-c", "import yaml")
     if "quick" in suites:
-        for script in ("Check-Documentation", "Check-Licenses", "tests/Test-MainCiGates", "Test-CnbMirror", "Test-CnbTrigger"):
+        for script in ("Check-Documentation", "Check-GlassControls", "Check-Licenses", "tests/Test-MainCiGates", "Test-CnbMirror", "Test-CnbTrigger"):
             python_test(f"scripts/{script}.py")
     if "tools" in suites:
         for script in ("Test-MigrationSelection", "Test-Documentation", "Test-MmcAudit"):

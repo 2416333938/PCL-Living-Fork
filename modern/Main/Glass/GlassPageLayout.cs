@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -19,7 +18,7 @@ namespace PCL;
 /// <summary>
 /// Applies the layout rules the glass shell used for the launcher's pages before they were mounted directly:
 /// settings pages read as a left column of at most 800 px with section titles above compact cards, editors keep a
-/// fixed 220 px column, commands are compact 34 px buttons toned by what they do, and collapsible cards keep the
+/// fixed 220 px column, legacy commands use the standard height, and collapsible cards keep the
 /// short 40 px header row. The rules are idempotent, so pages can be normalized again after building more content.
 /// </summary>
 internal static class GlassPageLayout
@@ -58,8 +57,8 @@ internal static class GlassPageLayout
         button.Margin = new Thickness(0, 0, 8, 8);
         button.MinWidth = 0;
         button.Padding = new Thickness(16, 0, 16, 0);
-        button.Height = button.MinHeight = 34;
-        button.FontSize = 13.5;
+        button.Height = button.MinHeight = GlassControls.ControlHeight;
+        button.FontSize = (double)GlassPageResources.GetSharedResources()["GlassCommandFontSize"];
         button.SetValue(DoneProperty, true);
     }
 
@@ -82,12 +81,13 @@ internal static class GlassPageLayout
         };
     }
 
+    internal static void PreserveCard(GlassSurface card) => card.SetValue(DoneProperty, true);
     internal static void PreserveRowSize(Grid grid) => grid.SetValue(DoneProperty, true);
     /// <summary>Keeps a tile-like button out of the compact command sizing (34 px height, command padding).</summary>
     internal static void PreserveTile(Button button) => button.SetValue(DoneProperty, true);
 
     private const double ColumnWidth = 800;
-    private const double EditorWidth = 220;
+    private const double EditorWidth = GlassSettingRows.ControlWidth;
     private const double RowHeight = 38;
 
     /// <summary>Opts an element out of the fixed settings editor width.</summary>
@@ -100,9 +100,6 @@ internal static class GlassPageLayout
         "LayoutAttached", typeof(bool), typeof(GlassPageLayout), new PropertyMetadata(false));
     private static readonly DependencyProperty DoneProperty = DependencyProperty.RegisterAttached(
         "LayoutDone", typeof(bool), typeof(GlassPageLayout), new PropertyMetadata(false));
-
-    // Actions that overwrite, repair or reset existing files: worth a second look, but not destructive.
-    private static readonly string[] CautionWords = ["补全", "修复", "重置", "覆盖", "清理", "清除", "重新", "替换", "还原", "更新"];
 
     internal static Mode ModeOf(object page) => page.GetType().Name switch {
         "PageInstanceMmcComponents" => Mode.Cards,
@@ -203,7 +200,6 @@ internal static class GlassPageLayout
             case Grid grid when mode == Mode.Settings: Rows(grid); break;
             case Button button: Command(button); break;
             case ComboBox combo: Choice(combo, mode); break;
-            case TextBox text: Field(text); break;
             case TextBlock { Name: "LabEmpty" } empty when mode == Mode.Settings: EmptyState(empty); break;
             case Border { Child: TextBlock } notice when notice is not GlassSurface && IsNotice(notice): GlassDialogControls.Callout(notice); break;
             case CheckBox check when mode == Mode.Settings && check.Style == Shared("GlassPresentationCheckBox"):
@@ -227,7 +223,7 @@ internal static class GlassPageLayout
             // A collapsed section is a single 40 px header row, like a Fluent expander.
             SetCardFrame(surface, CardRole.Expander);
             if (surface.Margin.Bottom > 0) surface.Margin = new Thickness(surface.Margin.Left, surface.Margin.Top, surface.Margin.Right, CardGap(CardRole.Expander, mode));
-            if (expander.Header is string title) expander.Header = Heading(title, 15);
+            if (expander.Header is string title) expander.Header = GlassSettingRows.Heading(title);
             else if (expander.Header is TextBlock heading) { heading.FontSize = 15; heading.FontWeight = FontWeights.SemiBold; }
             return;
         }
@@ -240,14 +236,14 @@ internal static class GlassPageLayout
         // Settings sections: the title sits above a compact card instead of inside it.
         UIElement lead = body.Children[0];
         body.Children.RemoveAt(0);
-        header.FontSize = 16;
+        header.FontSize = GlassSettingRows.HeadingSize;
         header.FontWeight = FontWeights.SemiBold;
-        if (lead is FrameworkElement leadElement) leadElement.Margin = new Thickness(0, 0, 0, 12);
+        if (lead is FrameworkElement leadElement) leadElement.Margin = GlassSettingRows.HeadingMargin;
         if (!ReferenceEquals(lead, header)) header.Margin = new Thickness();
 
         int index = sections.Children.IndexOf(surface);
         sections.Children.RemoveAt(index);
-        var section = new StackPanel { Margin = new Thickness(0, 0, 0, CardGap(CardRole.SettingsSection)),
+        var section = new StackPanel { Margin = GlassSettingRows.GroupMargin,
             Children = { lead is FrameworkElement leadTitle ? GlassSettingRows.HeadingPlate(leadTitle) : lead, surface } };
         // The card's own visibility (set by its page) hides the whole section, title included.
         section.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(Visibility)) { Source = surface });
@@ -310,25 +306,14 @@ internal static class GlassPageLayout
         return true;
     }
 
-    private static TextBlock Heading(string text, double size)
-    {
-        var heading = new TextBlock { Text = text, FontSize = size, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
-        heading.SetResourceReference(FrameworkElement.StyleProperty, "GlassPresentationTextStyle");
-        heading.FontSize = size;
-        heading.FontWeight = FontWeights.SemiBold;
-        heading.TextWrapping = TextWrapping.NoWrap;
-        return heading;
-    }
-
     internal static FrameworkElement TitledSettingsCard(string title, UIElement content)
     {
-        var header = Heading(title, 16);
-        header.Margin = new Thickness(0, 0, 0, 12);
+        var header = GlassSettingRows.Heading(title);
+        header.Margin = GlassSettingRows.HeadingMargin;
         var inset = new Border { Padding = new Thickness(0, 4, 0, 0), Child = content };
         var surface = GlassPageResources.Card(inset, CardRole.SettingsSection);
         surface.Margin = new Thickness();
-        var group = new StackPanel { Margin = new Thickness(0, 0, 0, CardGap(CardRole.SettingsSection)), Children = { header, surface } };
+        var group = new StackPanel { Margin = GlassSettingRows.GroupMargin, Children = { GlassSettingRows.HeadingPlate(header), surface } };
         AutomationProperties.SetName(group, title);
         return group;
     }
@@ -377,9 +362,10 @@ internal static class GlassPageLayout
     }
 
     private static Control? Editor(FrameworkElement element) => element switch {
-        ComboBox or Slider => (Control)element,
+        ComboBox or Slider or PasswordBox => (Control)element,
         TextBox { AcceptsReturn: false } text => text,
-        Grid { Children.Count: 2 } host when host.Children[0] is TextBox { AcceptsReturn: false } text && host.Children[1] is TextBlock => text,
+        Grid { Children.Count: 2 } host when host.Children[1] is TextBlock &&
+            host.Children[0] is TextBox { AcceptsReturn: false } or PasswordBox => (Control)host.Children[0],
         _ => null
     };
 
@@ -419,8 +405,7 @@ internal static class GlassPageLayout
         double height = double.IsNaN(button.Height) ? 0 : button.Height;
         if (height is 0 or (> 30 and < 46))
         {
-            button.Height = 34;
-            button.MinHeight = 34;
+            button.Height = button.MinHeight = GlassControls.ControlHeight;
         }
         if (!fixedCell && label.Length > 0)
         {
@@ -429,21 +414,17 @@ internal static class GlassPageLayout
         }
         if (label.Length > 0)
         {
-            button.Padding = new Thickness(14, 0, 14, 0);
-            button.FontSize = 13.5;
+            button.Padding = (Thickness)GlassPageResources.GetSharedResources()["GlassCommandPadding"];
+            button.FontSize = (double)GlassPageResources.GetSharedResources()["GlassCommandFontSize"];
         }
         if (button.VerticalAlignment == VerticalAlignment.Stretch) button.VerticalAlignment = VerticalAlignment.Center;
-        // Tone by warning level; danger and primary are already set by their pages.
-        if (!accent && button.ReadLocalValue(Control.ForegroundProperty) == DependencyProperty.UnsetValue &&
-            label.Length > 0 && CautionWords.Any(label.Contains))
-            button.SetResourceReference(Control.ForegroundProperty, "GlassPresentationCautionText");
     }
 
     private static void Choice(ComboBox combo, Mode mode)
     {
         if (combo.Style != Shared("GlassPresentationComboBox") || (bool)combo.GetValue(DoneProperty)) return;
         combo.SetValue(DoneProperty, true);
-        if (!double.IsNaN(combo.Height) && combo.Height < 34) combo.ClearValue(FrameworkElement.HeightProperty);
+        if (!double.IsNaN(combo.Height) && combo.Height < GlassControls.ControlHeight) combo.ClearValue(FrameworkElement.HeightProperty);
         combo.MaxDropDownHeight = Math.Min(260, combo.MaxDropDownHeight);
         if (mode != Mode.Settings || KeepsWidth(combo) || combo.Parent is not (Grid or Panel)) return;
         // Settings choices are a fixed-width field at the end of their row.
@@ -451,14 +432,6 @@ internal static class GlassPageLayout
         combo.MinWidth = Math.Min(combo.MinWidth, EditorWidth);
         combo.MaxWidth = EditorWidth;
         combo.HorizontalAlignment = HorizontalAlignment.Right;
-    }
-
-    private static void Field(TextBox text)
-    {
-        if (text.AcceptsReturn || (bool)text.GetValue(DoneProperty)) return;
-        if (text.Style != Shared("GlassPresentationTextBox")) return;
-        text.SetValue(DoneProperty, true);
-        if (double.IsNaN(text.Height) || text.Height < 36) text.Height = 36;
     }
 
     /// <summary>

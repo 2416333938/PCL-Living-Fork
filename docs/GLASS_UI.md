@@ -16,7 +16,7 @@ Windows 10 x64 会尝试系统自带的 DWM 模糊。每块圆角面板的原生
 
 视频壁纸由 Windows Media Foundation 在后台解码。主面板与磨砂卡片使用同一视频帧，在 WPF 的同一次渲染提交中更新。后台最多预缓冲四帧，解码器回到循环开头时，已经缓冲的画面继续按时间戳播放。视频纹理上限为 1920×1080，磨砂纹理上限为 320×240。系统解码器无法打开时，会使用 WPF 的兼容播放器及磨砂采样。最小化时暂停视频和界面的定时刷新。
 
-默认主题为深色。主背景采用 `#181818` 深灰和默认 85% 的面板不透明度；侧栏、卡片及输入控件使用中性灰；强调色为系统蓝（深色 `#0A84FF`、浅色 `#007AFF`），白字对比度不低于 3:1 的粗大字号要求，选中态只用同色调淡化，不再引入第二种色相。文字与图标保持独立实色，不随背景一起淡化；已保存的主题及透明度选择继续生效。
+默认主题为深色，主背景采用 `#181818`。浅色和深色的默认强调色分别为 `#2B2B2B` 和 `#E6E6E6`。低不透明度下，宿主会调整侧栏文字和选中态的对比度。文字和图标保持独立实色。
 
 模态弹窗、遮罩与模糊只占据主面板：弹窗在主面板内居中，不跨越与竖栏之间的透明间隙；只模糊主面板，竖栏保持清晰但在弹窗期间不接受输入。弹窗采样主面板的冻结快照制作局部磨砂，文字和按钮不施加模糊。确认或关闭后，输入立即归还主界面，模糊与遮罩平滑淡出，连续开关可反向。
 
@@ -41,6 +41,92 @@ Windows 10 x64 会尝试系统自带的 DWM 模糊。每块圆角面板的原生
 按钮、下拉框与输入框采用同一外形：8 DIP 圆角、中性填充、上亮下暗的层次描边，悬停与按下在原填充上叠加前景色，不替换底色。输入框获得焦点时底部显示强调色细线，与占位文字左对齐。下拉列表从字段下方滑入淡入，箭头随展开旋转，当前项左侧显示强调色竖条。勾选框统一采用 20 DIP 立体凹槽双层键帽框设计（未勾选呈现内嵌微凸台，勾选时以弹簧展开外框光环与内层实心核，并同步沿路径渐进绘制对勾，不使用胶囊拨动开关）。互斥选项使用圆形单选标记；同一行的四种主页模式按分段控件显示。滑块的已选轨道和滑块中心使用强调色。
 
 不确定进度的加载使用立体方块动画：淡色的等轴测立方体轮廓（六边形外框与汇聚于中心的三条棱，顶面略亮），一串圆点沿六边形外轮廓循环，尾迹大小与透明度按 (1 − offset)^0.56 衰减，轮廓轻微呼吸。思路参考 [Math Curve Loaders](https://github.com/Paidax01/math-curve-loaders)，代码独立实现。系统减少动画时只显示静止帧；已知进度时在动画下方附加细进度条。
+
+### 新页面如何复用工作台控件
+
+现代工作台的控件库随 `LivingPCL` 编译。页面负责内容、命令、可见性和布局位置。控件负责外形、颜色、焦点与按压反馈。经典项目也会编译少量现代目录中的文件，例如音乐胶囊与进度控件。修改这类文件前先核对两个项目的编译清单。
+
+| 入口 | 用途 |
+| --- | --- |
+| `GlassTheme.cs` | 集中维护现有明暗模式的窗口、页面、菜单、提示、通知与性能图表颜色。`GlassPanelTint` 复用侧栏提供的面板染色。 |
+| `GlassPresentationResources.xaml` | 定义共享控件模板、字体、尺寸、间距、图标以及离开宿主时的默认画刷。 |
+| `GlassControls.cs` | 创建有操作语义的文字按钮和带无障碍名称的图标按钮，为独立模板接入统一焦点与按压反馈，并统一列表行悬停。 |
+| `GlassPageResources.cs` | 把当前主题、壁纸、材质密度和高对比度状态转换成页面画刷。 |
+| `GlassSettingRows.cs` | C# 和 XAML 共同使用的设置分组、折叠卡片、标题、分隔线和编辑列。 |
+| `GlassPageLayout.cs` | 为旧页面适配尺寸。新控件使用明确的样式，设置卡片保留自己的边距。 |
+
+已有工作台页面可直接使用以下写法。独立宿主需要把 `GlassPageResources.GetSharedResources()` 加入自己的 `Resources.MergedDictionaries`，创建并保留 `GlassPageResources`，在宿主刷新主题时调用 `ApplyPalette()`。
+
+```csharp
+var save = GlassControls.Command("保存", Save, GlassControls.Tone.Primary);
+var restore = GlassControls.Command("还原", Restore, GlassControls.Tone.Caution);
+var remove = GlassControls.Command("删除", Remove, GlassControls.Tone.Danger, GlassControls.Size.Inline);
+var close = GlassControls.Close("关闭提醒", 30, 12, Dismiss);
+var next = GlassControls.Icon(arrow, "下一页", 38, GlassControls.ControlHeight, NextPage);
+var rows = GlassSettingRows.Group(sections, "下载");
+GlassSettingRows.Row(rows, "下载来源", "选择默认来源", sourceComboBox);
+```
+
+XAML 使用同一套样式。重试、刷新、重新检查等操作无须因文案中的某个字变色。按操作的实际影响选择普通、主要、需留意或危险操作。
+
+```xml
+<Button Style="{DynamicResource GlassCommand}" Content="重试" />
+<Button Style="{DynamicResource GlassPrimaryCommand}" Content="保存" />
+<Button Style="{DynamicResource GlassCautionCommand}" Content="还原" />
+<Button Style="{DynamicResource GlassDangerCommand}" Content="删除" />
+```
+
+| 使用场景 | 高度（DIP） | 选择 |
+| --- | ---: | --- |
+| 普通命令、单行输入、密码与下拉框 | 34 起 | `Standard`、`GlassPresentationTextBox`、`GlassPresentationPasswordBox`、`GlassPresentationComboBox` |
+| 搜索与同排操作 | 32 | `GlassSearchField` 与 `Search` |
+| 横幅提示 | 30 | `Compact` |
+| 列表行内操作、皮肤与披风重命名 | 28 | `Inline`、`GlassInlineTextBox` |
+
+工具栏使用 `GlassControls.SearchHeight` 获取搜索框高度。外层容器控制间距，按钮的高度与最小高度由控件库配套设置。图标单独指定图形大小和点击范围。为纯图标操作提供可读名称。自定义模板如引导页和账号胶囊使用 `GlassControls.ApplyButtonFeedback`，已有按压反馈的样式只需使用样式本身。
+
+普通输入框和密码框共用 `GlassPresentationInput` 的边框、内容区和交互状态，各自保留原生控件的输入行为。引导页使用 `GlassSearchField.Debounced`，停止输入 350 毫秒后搜索。回车或切换筛选时调用 `Submit()` 立即搜索并取消待执行的请求。清空后重新加载完整列表。
+
+在“我的颜色”中，键盘聚焦色块后可按 Delete 移除收藏，焦点移至相邻色块或新建按钮。该操作保留当前应用的颜色和撤销记录。
+
+### 自绘内容与分段选择
+
+| 场景 | 公共入口 | 页面负责 |
+| --- | --- | --- |
+| 工具栏圆形按钮 | `GlassControls.Circle` | 提供路径和无障碍名称。默认直径 28 DIP，辅助操作 `Subtle` 为 30 DIP，主要操作 `Primary` 为 32 DIP。 |
+| 分段选择 | `GlassControls.SegmentTrack` 和 `GlassControls.Segment` | 传入单段宽度、段数、平移变换，设置每段内容和列索引，维护当前选项与滑动动画。 |
+| 登录方式、色板和选项卡片 | `GlassControls.ChoiceTile` | 在 `Button` 或 `RadioButton` 中放入自绘内容并提供无障碍名称。选中标记和悬停动画留给内容层。 |
+| 分组标题和间距 | `GlassSettingRows.Heading`、`HeadingPlate`、`HeadingMargin`、`GroupMargin` | 由同一套资源控制 C#、XAML 和适配后的设置页。 |
+| 等宽文字 | `GlassControls.MonoFont` | 用于颜色值、标识符、代码和诊断详情。 |
+
+圆形按钮模板绑定当前前景色，主要操作使用强调色和对应文字色。自绘内容若有悬停位移，先设置变换再应用样式，或把位移放在子元素上，避免覆盖按压缩放。设置页的分段控件保留经典宿主的圆角和专用模板。经典界面通过 `ClassicAgentSession` 复用部分 LivingAgent 视图，回归时也要检查该入口。
+
+普通列表行在定义完列后调用 `GlassControls.AddHoverBand(row)`。控件会在最底层放置跨列背景，不参与点击检测。资源搜索、本地模组、资源包、安装和历史列表共用这套反馈。截图行选中后需要持续高亮，保留独立的选中逻辑。
+
+### 复用现有染色与回归检查
+
+明暗模式沿用 `UiLauncherColorMode`。侧栏从壁纸或已有的侧栏颜色设置中取得色调，按强度计算面板染色比例，发布到 `GlassPanelTintBrush`。普通页面通过 `GlassPageResources.ApplyPalette()` 生成画刷，控件直接使用动态资源。页面不需要重复计算染色，也不需要新增设置。
+
+| 场景 | 刷新方式 |
+| --- | --- |
+| 页面、对话框及输入框 | 读取宿主的面板染色，保留各自的透明度。对话框所在的独立图层由宿主同步染色资源。 |
+| 菜单、子菜单及工具提示 | 每次打开时从所属控件读取面板染色，更新弹出窗口的局部画刷。 |
+| 通知 | 宿主将当前面板染色传给通知容器，已显示的通知同步更新。 |
+| 日志窗口 | 面板跟随启动器刷新，CPU、GPU 和内存曲线沿用各自的明暗颜色，避免受壁纸影响。 |
+
+新建独立浮层时，通过 `GlassPanelTint.From(owner)` 读取现有染色，调用 `Apply(baseColor)` 一次。始终从原始背景色计算，以免重复叠色。无染色时返回原色。系统高对比度下正文和底色使用系统画刷。
+
+新增语义画刷时，在默认字典、普通调色和高对比度分支同时提供该资源。使用 `DynamicResource` 或 `SetResourceReference` 使现有控件同步更新。错误提示和危险操作文字使用 `GlassPresentationDangerText`。危险图标和实心底色使用 `GlassPresentationDanger`，实心底色上的文字使用 `GlassPresentationOnDanger`。保留品牌图标原色，并单独验证图表系列之间的可辨识度。
+
+运行 `python scripts/Check-GlassControls.py` 可检查默认画刷和两个运行分支是否配套、按钮样式是否继承焦点及按压反馈、标准控件的最小高度是否引用公共资源。脚本也检查输入框模板、搜索框样式的直接引用、危险文字画刷及纯文字按钮的常见重复写法。它只检查源码和资源字典，布局与交互需要运行 WPF 用例。该脚本已接入 `python scripts/Test-LocalCi.py --suite quick` 和仓库的构建流程。
+
+Windows 上运行以下用例，检查主题切换、尺寸、焦点、通知、搜索栏、聊天控件和经典界面兼容性。
+
+```powershell
+dotnet run --project tests/PCLLF.Native.Facade.Tests -c Release -- --groups glass-presentation,resource-filter-defaults,glass-toast-reading,glass-onboarding-contrast,glass-low-opacity-contrast,agent-chat-ui,classic-shell
+```
+
+手动复核浅色、深色、系统高对比度、亮暗壁纸和性能模式。将缩放分别设为 100%、125% 和 150%，检查窄窗口的搜索和筛选、可折叠设置、危险操作、通知以及打开的菜单。在不重建页面的情况下切换明暗模式、更换壁纸、将染色强度调至零，再次打开菜单与提示，确认颜色复原，焦点、输入和滚动位置保留。
 
 ## 导航与首页
 

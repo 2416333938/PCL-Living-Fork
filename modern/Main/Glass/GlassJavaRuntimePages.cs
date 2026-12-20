@@ -73,6 +73,7 @@ internal abstract class GlassJavaRuntimePage : ContentControl
     {
         var tile = new Button { Content = content, Template = (ControlTemplate)FindResource("GlassPresentationPlainButtonTemplate"), Padding = new Thickness(14, 12, 14, 12),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top, BorderThickness = new Thickness(1.2), Cursor = Cursors.Hand };
+        GlassControls.ApplyButtonFeedback(tile);
         tile.SetResourceReference(Control.ForegroundProperty, "GlassPresentationText");
         SetTileChosen(tile, false);
         AutomationProperties.SetName(tile, name);
@@ -90,9 +91,9 @@ internal abstract class GlassJavaRuntimePage : ContentControl
 
     protected Button Command(string title, Action run, bool primary = false)
     {
-        var button = new Button { Content = title, Style = Theme.Style(primary ? "GlassPresentationAccentButton" : "GlassPresentationButton"),
-            Margin = new Thickness(0, 0, 7, 5) };
-        button.Click += (_, _) => run();
+        var button = GlassControls.Command(title, run, primary ? GlassControls.Tone.Primary : GlassControls.Tone.Normal);
+        button.MinWidth = 0;
+        button.Margin = new Thickness(0, 0, 7, 5);
         return button;
     }
 
@@ -100,10 +101,8 @@ internal abstract class GlassJavaRuntimePage : ContentControl
     {
         var glyph = new Path { Data = Geometry.Parse(data), Stretch = Stretch.Uniform, Width = 16, Height = 16 };
         glyph.SetResourceReference(Shape.FillProperty, "GlassPresentationText");
-        var button = new Button { Content = glyph, Style = Theme.Style("GlassPresentationButton"), ToolTip = title,
-            Width = 36, Height = 35, MinHeight = 35, Padding = new Thickness(0), Margin = new Thickness(5, 0, 0, 0) };
-        AutomationProperties.SetName(button, title);
-        button.Click += (_, _) => run();
+        var button = GlassControls.Icon(glyph, title, 36, run);
+        button.Margin = new Thickness(5, 0, 0, 0);
         return button;
     }
 
@@ -242,7 +241,7 @@ internal sealed class GlassJavaManagementPage : GlassJavaRuntimePage
         Grid.SetColumn(actions, 2);
         header.Children.Add(actions);
         body.Children.Add(header);
-        _filter = new TextBox { Height = 36 };
+        _filter = new TextBox();
         var input = new GlassSearchField(_filter, "筛选本机 Java 的版本、发行版、架构或路径", Refresh);
         AutomationProperties.SetName(_filter, "筛选本机 Java");
         _filter.TextChanged += (_, _) => Refresh();
@@ -374,7 +373,7 @@ internal sealed class GlassJavaManagementPage : GlassJavaRuntimePage
     {
         var button = GlassLocalModRow.CreateButton(title, icon);
         button.Width = 38;
-        button.Height = 36;
+        button.Height = GlassControls.ControlHeight;
         button.Click += (_, _) => action();
         return button;
     }
@@ -438,7 +437,8 @@ internal sealed class GlassJavaDownloadPage : GlassJavaRuntimePage, IDisposable
 
     internal GlassJavaDownloadPage()
     {
-        _major = new TextBox { Text = "21", Width = 120, Height = 36, Style = Theme.Style("GlassPresentationTextBox") };
+        _major = GlassDialogControls.TextBox("21");
+        _major.Width = 120;
         var versions = new StackPanel();
         var majors = new UniformGrid { Columns = Majors.Length };
         for (int index = 0; index < Majors.Length; index++)
@@ -586,6 +586,7 @@ internal sealed class GlassJavaDownloadPage : GlassJavaRuntimePage, IDisposable
         template.Triggers.Add(hover); template.Triggers.Add(disabled);
         var button = new Button { Content = text, Template = template, FontSize = 13, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 8, 8) };
         button.SetResourceReference(Control.FontFamilyProperty, "GlassPresentationFont");
+        GlassControls.ApplyButtonFeedback(button);
         SetChoiceChosen(button, false);
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => { invoke(); };
@@ -727,10 +728,10 @@ internal sealed class GlassJavaDownloadPage : GlassJavaRuntimePage, IDisposable
                 var installed = installations.Any(entry => entry.Package?.IsSameArchive(item) == true) ? "本机已有" :
                     installations.Any(entry => entry.Package is null && JavaRuntimeCatalog.MatchesLocalRuntime(item, entry.Runtime)) ? "本机同版本" : "";
                 var size = item.Size <= 0 ? "大小未知" : StringUtils.FormatByteSize(item.Size);
-                var download = Command("下载", () => JavaRuntimeDownloads.StartInstall(item), primary: true);
+                var download = GlassControls.Command("下载", () => JavaRuntimeDownloads.StartInstall(item),
+                    GlassControls.Tone.Primary, GlassControls.Size.Inline);
                 download.Margin = new Thickness(8, 0, 0, 0);
                 download.MinWidth = 72;
-                download.Height = 32;
                 _results.Children.Add(_results.Children.Count == 0 ? new Border { Height = 4 } : Divider());
                 _results.Children.Add(Row(item.Distribution, "Java " + item.Version, item.FileName,
                     [item.PackageType.ToUpperInvariant(), Graphics.ArchitectureLabel(item.Architecture), size, installed],

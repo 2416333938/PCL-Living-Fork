@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using PCLLF.Wpf.Glass;
 using Path = System.Windows.Shapes.Path;
 
@@ -19,10 +20,29 @@ internal sealed class GlassSearchField : Grid
     private const double ActionInset = 2;
     private readonly TextBox _input;
     private readonly TextBlock _hint;
+    private readonly Action _search;
+
+    // Text changes wait for typing to settle. Enter and filter toggles consume any pending search.
+    internal static GlassSearchField Debounced(TextBox input, string placeholder, Action search, Action? invalidate = null)
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, input.Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
+        var field = new GlassSearchField(input, placeholder, () => { timer.Stop(); search(); }, live: true);
+        timer.Tick += (_, _) => field.Submit();
+        input.TextChanged += (_, _) => {
+            timer.Stop();
+            invalidate?.Invoke();
+            timer.Start();
+        };
+        input.Unloaded += (_, _) => timer.Stop();
+        return field;
+    }
+
+    internal void Submit() => _search();
 
     internal GlassSearchField(TextBox input, string placeholder, Action search, bool frosted = false, Action? afterClear = null, bool live = false)
     {
         _input = input;
+        _search = search;
         GlassPageLayout.PreserveRowSize(this);
         var resources = GlassPageResources.GetSharedResources();
         input.Style = (Style)resources["GlassPresentationSearchBox"];
@@ -31,7 +51,7 @@ internal sealed class GlassSearchField : Grid
         if (frosted)
         {
             var frost = new GlassSurface {
-                CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(), BlurRadius = 24,
+                CornerRadius = GlassControls.ControlRadius, BorderThickness = new Thickness(), BlurRadius = 24,
                 TintOpacity = 1, HighlightOpacity = 0, IsHitTestVisible = false
             };
             frost.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
@@ -54,14 +74,8 @@ internal sealed class GlassSearchField : Grid
         SetPlaceholder(placeholder);
         GlassPageResources.BindTextPlaceholder(input, _hint);
 
-        var cross = new Path {
-            Data = Geometry.Parse("M2,2 L12,12 M2,12 L12,2"), Width = 11, Height = 11,
-            Stretch = Stretch.Uniform, StrokeThickness = 1.5, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-        };
-        cross.SetResourceReference(Shape.StrokeProperty, "GlassPresentationText");
+        var clear = GlassControls.Close("清空搜索", ClearWidth, 11);
         var buttonStyle = (Style)resources["GlassPresentationIconButton"];
-        var clear = new Button { Content = cross, Style = buttonStyle, Width = ClearWidth, Height = ClearWidth, ToolTip = "清空搜索" };
-        AutomationProperties.SetName(clear, "清空搜索");
         var submit = new Button {
             Content = "搜索", Style = buttonStyle, Width = SearchWidth, Height = ClearWidth, FontSize = 13,
             Visibility = live ? Visibility.Collapsed : Visibility.Visible,
@@ -79,12 +93,12 @@ internal sealed class GlassSearchField : Grid
             input.Focus();
             afterClear?.Invoke();
         };
-        submit.Click += (_, _) => { if (input.IsEnabled) search(); };
+        submit.Click += (_, _) => { if (input.IsEnabled) Submit(); };
         input.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None || !input.IsEnabled) return;
             e.Handled = true;
-            search();
+            Submit();
         };
 
         Children.Add(input);

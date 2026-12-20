@@ -31,6 +31,8 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
     private readonly TranslateTransform _placement = new();
     private double _messageHeight = MaxMessageHeight;
     private bool _dark = true;
+    private GlassPanelTint _tint;
+    private bool _contrast = SystemParameters.HighContrast;
     private bool _disposed;
 
     private sealed class Hint(GlassToastKind kind, long expiresAt) {
@@ -72,9 +74,12 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
     }
 
     internal void SetTheme(bool dark) {
-        if (_dark == dark) return;
+        var tint = GlassPanelTint.From(this);
+        if (_dark == dark && _tint == tint && _contrast == SystemParameters.HighContrast) return;
+        _tint = tint;
+        _contrast = SystemParameters.HighContrast;
         _dark = dark;
-        foreach (Hint hint in _hints.Values) hint.Current?.ApplyTheme(dark);
+        foreach (Hint hint in _hints.Values) hint.Current?.ApplyTheme(dark, tint);
     }
 
     internal void Show(string text, GlassToastKind kind) {
@@ -102,7 +107,7 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
         foreach ((string text, Hint hint) in _hints) {
             if (shown >= MaxToasts) break;
             if (hint.Current is not null) continue;
-            hint.Current = new Toast(text, hint.Kind, _dark, _messageHeight, Remove, () => Dismiss(text, hint));
+            hint.Current = new Toast(text, hint.Kind, _dark, _tint, _messageHeight, Remove, () => Dismiss(text, hint));
             Children.Add(hint.Current.View);
             hint.Current.Enter();
             shown++;
@@ -134,7 +139,7 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
         private static readonly Geometry InfoGlyph = Frozen(Geometry.Parse("M10,8.5 V14 M10,5.6 V6"));
         private static readonly Geometry SuccessGlyph = Frozen(Geometry.Parse("M6,10.2 L8.8,13 14,7.4"));
         private static readonly Geometry ErrorGlyph = Frozen(Geometry.Parse("M10,5.6 V11 M10,13.8 V14.2"));
-        private static readonly Geometry CloseGlyph = Frozen(Geometry.Parse("M1,1 L9,9 M9,1 L1,9"));
+
         private readonly Border _card;
         private readonly TextBlock _text;
         private readonly ScrollViewer _scroll;
@@ -149,7 +154,7 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
         internal bool IsReading => _card.IsMouseOver || _card.IsKeyboardFocusWithin;
         internal double MessageHeight { set => _scroll.MaxHeight = value; }
 
-        internal Toast(string text, GlassToastKind kind, bool dark, double messageHeight, Action<FrameworkElement> removed, Action dismiss) {
+        internal Toast(string text, GlassToastKind kind, bool dark, GlassPanelTint tint, double messageHeight, Action<FrameworkElement> removed, Action dismiss) {
             _removed = removed;
             Color tone = kind switch {
                 GlassToastKind.Success => Color.FromRgb(48, 209, 88),
@@ -160,27 +165,19 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
             badge.Children.Add(new Ellipse { Fill = new SolidColorBrush(tone) });
             badge.Children.Add(new Path {
                 Data = kind switch { GlassToastKind.Success => SuccessGlyph, GlassToastKind.Error => ErrorGlyph, _ => InfoGlyph },
-                Stroke = Brushes.White, StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+                Stroke = kind == GlassToastKind.Success ? Brushes.Black : Brushes.White, StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
             });
             _text = new TextBlock {
                 Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None,
-                FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"), VerticalAlignment = VerticalAlignment.Center,
+                FontFamily = GlassControls.BodyFont, VerticalAlignment = VerticalAlignment.Center,
             };
             _scroll = GlassDialogControls.Scroll();
             _scroll.Content = _text;
             _scroll.MaxHeight = messageHeight;
             _scroll.VerticalAlignment = VerticalAlignment.Center;
-            _close = new Button {
-                Style = GlassDialogControls.Style("GlassPresentationButton"), Width = 24, Height = 24, MinWidth = 24, MinHeight = 24,
-                Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), Margin = new Thickness(8, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Top, Content = new Path {
-                    Data = CloseGlyph, Stretch = Stretch.Uniform, Width = 10, Height = 10, StrokeThickness = 1.4,
-                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-                },
-                ToolTip = "关闭提示"
-            };
-            AutomationProperties.SetName(_close, "关闭提示");
-            _close.Click += (_, _) => dismiss();
+            _close = GlassControls.Close("关闭提示", 24, 10, dismiss);
+            _close.Margin = new Thickness(8, 0, 0, 0);
+            _close.VerticalAlignment = VerticalAlignment.Top;
             var row = new DockPanel();
             DockPanel.SetDock(badge, Dock.Left);
             row.Children.Add(badge);
@@ -195,16 +192,17 @@ internal sealed class GlassToastHost : StackPanel, IDisposable {
                 Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = .28, Color = Colors.Black, RenderingBias = RenderingBias.Performance },
             };
             AutomationProperties.SetName(_card, text);
-            ApplyTheme(dark);
+            ApplyTheme(dark, tint);
             _motion = new SpringMotion(_card, 0, Apply, new SpringParameters(.42, .72));
         }
 
-        internal void ApplyTheme(bool dark) {
-            _card.Background = new SolidColorBrush(dark ? Color.FromArgb(245, 43, 43, 43) : Color.FromArgb(250, 255, 255, 255));
-            _card.BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0));
-            _text.Foreground = new SolidColorBrush(dark ? Color.FromRgb(242, 242, 242) : Color.FromRgb(31, 31, 31));
+        internal void ApplyTheme(bool dark, GlassPanelTint tint) {
+            var palette = GlassTheme.For(dark);
+            bool contrast = SystemParameters.HighContrast;
+            _card.Background = contrast ? SystemColors.WindowBrush : new SolidColorBrush(tint.Apply(palette.ToastFill));
+            _card.BorderBrush = contrast ? SystemColors.WindowTextBrush : new SolidColorBrush(palette.ToastEdge);
+            _text.Foreground = contrast ? SystemColors.WindowTextBrush : new SolidColorBrush(palette.ToastText);
             _scroll.Foreground = _close.Foreground = _text.Foreground;
-            ((Path)_close.Content).Stroke = _close.Foreground;
         }
 
         // A spring snaps while its owner is not yet loaded, so the entrance starts once the card is in the tree.

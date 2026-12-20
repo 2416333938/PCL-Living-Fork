@@ -19,16 +19,28 @@ namespace PCL;
 internal static class GlassSettingRows
 {
     internal const double ControlWidth = 220;
+    private static ResourceDictionary Resources => GlassPageResources.GetSharedResources();
+    internal static Thickness GroupMargin => (Thickness)Resources["GlassSettingGroupMargin"];
+    internal static Thickness HeadingMargin => (Thickness)Resources["GlassSettingHeadingMargin"];
+    internal static double HeadingSize => (double)Resources["GlassSettingHeadingSize"];
+
+    internal static TextBlock Heading(string title, bool danger = false)
+    {
+        var label = new TextBlock { Text = title, FontFamily = GlassControls.BodyFont, FontSize = HeadingSize, FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, danger ? "GlassPresentationDangerText" : "GlassPresentationText");
+        return label;
+    }
 
     /// <summary>Adds a titled settings group to <paramref name="sections"/> and returns the panel its rows go in.</summary>
     internal static GlassSettingRowStack Group(Panel sections, string title, out TextBlock heading)
     {
-        heading = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 10),
-            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-        heading.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
+        heading = Heading(title);
+        heading.Margin = HeadingMargin;
         var rows = new GlassSettingRowStack();
-        var card = Card(rows);
-        var group = new StackPanel { Margin = new Thickness(0, 0, 0, 22), Children = { HeadingPlate(heading), card } };
+        var card = Card(collapsible: false);
+        card.Child = rows;
+        var group = new StackPanel { Margin = GroupMargin, Children = { HeadingPlate(heading), card } };
         AutomationProperties.SetName(group, title);
         sections.Children.Add(group);
         return rows;
@@ -44,7 +56,7 @@ internal static class GlassSettingRows
     {
         Thickness margin = heading.Margin;
         heading.Margin = new Thickness();
-        var plate = new GlassSurface { Child = heading, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 3, 10, 4),
+        var plate = new GlassSurface { Child = heading, CornerRadius = GlassControls.ControlRadius, Padding = (Thickness)Resources["GlassSettingHeadingPadding"],
             BorderThickness = new Thickness(0), BlurRadius = 20, TintOpacity = 1, HighlightOpacity = 0,
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(Math.Max(0, margin.Left - 2), margin.Top, margin.Right, margin.Bottom - 2) };
         plate.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
@@ -55,23 +67,25 @@ internal static class GlassSettingRows
     internal static GlassSettingRowStack Expander(Panel sections, string title, Style expanderStyle)
     {
         var rows = new GlassSettingRowStack { Margin = new Thickness(0, 2, 0, 0) };
-        var heading = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        heading.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
-        var expander = new System.Windows.Controls.Expander { Header = heading, Content = rows, Style = expanderStyle };
-        var card = new GlassSurface { Child = expander, CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 8, 16, 8),
-            BorderThickness = new Thickness(.7), BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0, Margin = new Thickness(0, 0, 0, 22) };
-        card.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
-        card.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
+        var card = Card(collapsible: true);
+        card.Margin = GroupMargin;
+        card.Child = new System.Windows.Controls.Expander { Header = Heading(title), Content = rows, Style = expanderStyle };
         sections.Children.Add(card);
         return rows;
     }
 
-    private static GlassSurface Card(UIElement content)
+    // Both XAML groups and programmatic pages use the same frame. Row spacing is inside the rows.
+    internal static GlassSurface Card(bool collapsible, bool danger = false)
     {
-        var card = new GlassSurface { Child = content, CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 2, 16, 2),
-            BorderThickness = new Thickness(.7), BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0 };
+        var resources = GlassPageResources.GetSharedResources();
+        var card = new GlassSurface {
+            CornerRadius = (CornerRadius)resources["GlassSettingGroupRadius"],
+            Padding = (Thickness)resources[collapsible ? "GlassSettingExpanderPadding" : "GlassSettingGroupPadding"],
+            BorderThickness = new Thickness(.7), BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0
+        };
         card.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
-        card.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationEdge");
+        card.SetResourceReference(Border.BorderBrushProperty, danger ? "GlassPresentationDangerEdge" : "GlassPresentationEdge");
+        GlassPageLayout.PreserveCard(card);
         return card;
     }
 
@@ -202,38 +216,33 @@ public sealed class GlassSettingGroup : StackPanel
             Children.Remove(child);
             rows.Children.Add(child);
         }
-        _heading = new TextBlock { Text = Title, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap,
-            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        _heading.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
-        var card = new GlassSurface { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(.7), BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0 };
-        card.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
-        card.SetResourceReference(Border.BorderBrushProperty, IsDanger ? "GlassPresentationDangerEdge" : "GlassPresentationEdge");
-        if (IsDanger) _heading.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
+        _heading = GlassSettingRows.Heading(Title, IsDanger);
+        var card = GlassSettingRows.Card(IsCollapsible, IsDanger);
         if (IsCollapsible)
         {
             rows.Margin = new Thickness(0, 2, 0, 0);
             var expander = new System.Windows.Controls.Expander { Header = _heading, Content = rows };
             expander.SetResourceReference(StyleProperty, "GlassPresentationExpander");
             card.Child = expander;
-            card.Padding = new Thickness(16, 8, 16, 8);
             Children.Add(card);
         }
         else
         {
-            _heading.Margin = new Thickness(2, 0, 0, 10);
+            _heading.Margin = GlassSettingRows.HeadingMargin;
             if (IsDanger)
             {
                 // A faint danger wash under the rows, on top of the card's frosted fill.
-                var wash = new Border { IsHitTestVisible = false, CornerRadius = new CornerRadius(12), Margin = new Thickness(-16, -2, -16, -2) };
+                var inset = card.Padding;
+                var wash = new Border { IsHitTestVisible = false, CornerRadius = card.CornerRadius,
+                    Margin = new Thickness(-inset.Left, -inset.Top, -inset.Right, -inset.Bottom) };
                 wash.SetResourceReference(Border.BackgroundProperty, "GlassPresentationDangerFill");
                 card.Child = new Grid { Children = { wash, rows } };
             }
             else card.Child = rows;
-            card.Padding = new Thickness(16, 2, 16, 2);
             Children.Add(GlassSettingRows.HeadingPlate(_heading));
             Children.Add(card);
         }
-        if (ReadLocalValue(MarginProperty) == DependencyProperty.UnsetValue) Margin = new Thickness(0, 0, 0, 22);
+        if (ReadLocalValue(MarginProperty) == DependencyProperty.UnsetValue) Margin = GlassSettingRows.GroupMargin;
         AutomationProperties.SetName(this, Title);
     }
 }

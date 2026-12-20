@@ -15,7 +15,7 @@
                         <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="15" /><ColumnDefinition /><ColumnDefinition Width="15" /><ColumnDefinition /><ColumnDefinition Width="15" /><ColumnDefinition /></Grid.ColumnDefinitions>
                         <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnJrrp" Content="今日人品" Height="36" Grid.Column="0" Click="BtnJrrp_Click" ToolTip="看看今天的运气；同一天、同一设备的结果保持一致。" />
                         <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnMemory" Content="内存优化" Height="36" Grid.Column="2" ToolTip="整理系统工作集和缓存，需要管理员权限，可能短暂影响系统响应。" />
-                        <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnClear" Content="清理游戏垃圾" Height="36" Grid.Column="4" ToolTip="清理已添加游戏目录中的日志、崩溃报告和可重建的临时文件。" />
+                        <Button Style="{DynamicResource GlassPresentationButton}" Foreground="{DynamicResource GlassPresentationCautionText}" x:Name="BtnClear" Content="清理游戏垃圾" Height="36" Grid.Column="4" ToolTip="清理已添加游戏目录中的日志、崩溃报告和可重建的临时文件。" />
                         <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnSurprise" Content="千万别点" Foreground="{DynamicResource GlassPresentationWarnText}" BorderBrush="{DynamicResource GlassPresentationWarnEdge}" Height="36" Grid.Column="6" Click="BtnSurprise_Click" />
                     </Grid>
                 </StackPanel>

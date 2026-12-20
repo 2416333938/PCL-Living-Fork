@@ -291,7 +291,7 @@ internal sealed class GlassLaunchOptionsPage : GlassWorkspacePage
         jvm.MinHeight = 92;
         const string jvmNote = "追加到 Java 虚拟机的启动参数，支持版本 JSON 和启动器的替换标记。";
         if (_instance is null) {
-            var reset = GlassDialogControls.Button("恢复默认");
+            var reset = GlassControls.Command("恢复默认", tone: GlassControls.Tone.Caution);
             reset.Click += (_, _) => { Settings.Reset("LaunchAdvanceJvm"); Reload(); };
             GlassSettingRows.Row(fields, "Java 虚拟机参数", jvmNote, reset).AddBelow(jvm);
         } else GlassSettingRows.Row(fields, "Java 虚拟机参数", jvmNote, GlassDialogControls.WithPlaceholder(jvm, "跟随全局设置"), wide: true);

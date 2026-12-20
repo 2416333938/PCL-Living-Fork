@@ -106,8 +106,8 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
     private static Visibility Shown(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
     private Button ActionButton(string text, Action invoke, bool accent = false)
     {
-        var button = new Button { Content = text, Style = StyleOf(accent ? "GlassPresentationAccentButton" : "GlassPresentationButton"), MinWidth = 72, Height = 32,
-            Padding = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        var button = GlassControls.Command(text, tone: accent ? GlassControls.Tone.Primary : GlassControls.Tone.Normal);
+        button.MinWidth = 72;
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => { if (Live(button)) { invoke(); Refresh(); } };
         return button;
@@ -246,7 +246,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
             _detail.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
             _error = owner.PlainText(""); _error.FontSize = 13; _error.TextAlignment = TextAlignment.Center; _error.TextWrapping = TextWrapping.Wrap;
             _error.Margin = new Thickness(24, 8, 24, 0); _error.MaxWidth = 520; _error.HorizontalAlignment = HorizontalAlignment.Center;
-            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+            _error.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
 
             // ---------- Share ticket ----------
             _ticket.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
@@ -257,11 +257,11 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
             _shareLabel = owner.PlainText(""); _shareLabel.FontSize = 12;
             _shareLabel.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
             _shareText = owner.PlainText(""); _shareText.FontSize = 21; _shareText.FontWeight = FontWeights.SemiBold; _shareText.TextWrapping = TextWrapping.Wrap;
-            _shareText.FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"); _shareText.Margin = new Thickness(0, 2, 0, 0);
+            _shareText.FontFamily = GlassControls.MonoFont; _shareText.Margin = new Thickness(0, 2, 0, 0);
             var shareStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _shareLabel, _shareText } };
             ticket.Children.Add(shareStack);
             _copy = Action("复制", () => { if (_page.CopyShare()) _copiedAt = DateTime.UtcNow; });
-            _copy.MinWidth = 80; _copy.Height = 36; _copy.Margin = new Thickness(16, 0, 0, 0); _copy.VerticalAlignment = VerticalAlignment.Center;
+            _copy.MinWidth = 80; _copy.Margin = new Thickness(16, 0, 0, 0); _copy.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(_copy, 1); ticket.Children.Add(_copy);
             _ticket.Child = ticket;
 
@@ -662,7 +662,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
 
         private void SetHeadline(string text, bool danger)
         {
-            _title.SetResourceReference(TextBlock.ForegroundProperty, danger ? "GlassPresentationDanger" : "GlassPresentationText");
+            _title.SetResourceReference(TextBlock.ForegroundProperty, danger ? "GlassPresentationDangerText" : "GlassPresentationText");
             if (_headline == text) return;
             bool first = _headline is null;
             _headline = text;
@@ -782,7 +782,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
 
         private Button Action(string text, System.Action invoke)
         {
-            var button = new Button { Content = text, Style = _owner.StyleOf("GlassPresentationButton"), MinWidth = 88, Padding = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+            var button = GlassControls.Command(text);
             AutomationProperties.SetName(button, text);
             button.Click += (_, _) => { if (_owner.Live(button)) { invoke(); _owner.Refresh(); } };
             return button;
@@ -795,6 +795,7 @@ internal sealed partial class GlassTerracottaPage : ContentControl, IDisposable
             factory.SetValue(Border.PaddingProperty, new Thickness(6, 4, 6, 4));
             factory.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
             var button = new Button { Content = text, Template = new ControlTemplate(typeof(Button)) { VisualTree = factory }, Cursor = Cursors.Hand, FontSize = 12.5, Focusable = true };
+            GlassControls.ApplyButtonFeedback(button);
             button.SetResourceReference(Control.FontFamilyProperty, "GlassPresentationFont");
             button.SetResourceReference(Control.ForegroundProperty, "GlassPresentationSecondary");
             button.MouseEnter += (_, _) => button.SetResourceReference(Control.ForegroundProperty, "GlassPresentationAccent");

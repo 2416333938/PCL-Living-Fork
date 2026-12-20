@@ -71,14 +71,12 @@ internal static class OnboardingKit
     /// <summary>A button whose label always fits: padded round ends, a press that gives a little.</summary>
     internal static Button Button(string text, Kind kind, Action? click = null)
     {
-        var scale = new ScaleTransform(1, 1);
         var button = new Button {
             Template = Template(kind), Content = text, Height = 40, MinWidth = kind == Kind.Quiet ? 0 : 92,
             Padding = new Thickness(kind == Kind.Quiet ? 14 : 22, 0, kind == Kind.Quiet ? 14 : 22, 0),
-            FontSize = 14, FontWeight = kind == Kind.Quiet ? FontWeights.Normal : FontWeights.SemiBold, Cursor = Cursors.Hand,
-            RenderTransformOrigin = new Point(.5, .5), RenderTransform = scale
+            FontSize = 14, FontWeight = kind == Kind.Quiet ? FontWeights.Normal : FontWeights.SemiBold, Cursor = Cursors.Hand
         };
-        button.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "GlassPresentationFocus");
+        GlassControls.ApplyButtonFeedback(button);
         button.SetResourceReference(Control.FontFamilyProperty, "GlassPresentationFont");
         switch (kind)
         {
@@ -97,16 +95,6 @@ internal static class OnboardingKit
                 button.SetResourceReference(Control.ForegroundProperty, "GlassPresentationSecondary");
                 break;
         }
-        void Press(double to)
-        {
-            if (!Animate) { scale.ScaleX = scale.ScaleY = 1; return; }
-            var motion = new DoubleAnimation(to, TimeSpan.FromMilliseconds(to < 1 ? 90 : 220)) { EasingFunction = to < 1 ? Out : new BackEase { Amplitude = .5, EasingMode = EasingMode.EaseOut } };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, motion);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, motion);
-        }
-        button.PreviewMouseLeftButtonDown += (_, _) => Press(.95);
-        button.PreviewMouseLeftButtonUp += (_, _) => Press(1);
-        button.MouseLeave += (_, _) => Press(1);
         if (click is not null) button.Click += (_, _) => click();
         AutomationProperties.SetName(button, text);
         return button;
@@ -148,8 +136,7 @@ internal static class OnboardingKit
                 var label = new TextBlock { Text = options[index], FontSize = 13.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 label.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
                 _labels.Add(label);
-                var cell = new Button { Content = label, Template = PlainTemplate, Padding = new Thickness(18, 7, 18, 7), Cursor = Cursors.Hand, Background = Brushes.Transparent };
-                cell.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
+                var cell = new Button { Content = label, Style = GlassControls.ChoiceTile, Padding = new Thickness(18, 7, 18, 7) };
                 AutomationProperties.SetName(cell, options[index]);
                 cell.Click += (_, _) => Select(at);
                 _cells.Children.Add(cell);
@@ -181,19 +168,6 @@ internal static class OnboardingKit
             if (!glide || !Animate) { _shift.BeginAnimation(TranslateTransform.XProperty, null); _shift.X = target; return; }
             _shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(300)) { EasingFunction = new BackEase { Amplitude = .3, EasingMode = EasingMode.EaseOut } });
         }
-    }
-
-    internal static readonly ControlTemplate PlainTemplate = BuildPlain();
-    private static ControlTemplate BuildPlain()
-    {
-        var chrome = new FrameworkElementFactory(typeof(Border));
-        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        chrome.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        chrome.AppendChild(presenter);
-        return new ControlTemplate(typeof(ButtonBase)) { VisualTree = chrome };
     }
 
     // ---------- Animated content ----------
@@ -296,7 +270,7 @@ internal static class OnboardingKit
             Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
             _text.Text = text;
             string brush = tone switch { Tone.Success => "GlassPresentationAccent", Tone.Error => "GlassPresentationDanger", _ => "GlassPresentationSecondary" };
-            _text.SetResourceReference(TextBlock.ForegroundProperty, tone == Tone.Error ? "GlassPresentationDanger" : "GlassPresentationText");
+            _text.SetResourceReference(TextBlock.ForegroundProperty, tone == Tone.Error ? "GlassPresentationDangerText" : "GlassPresentationText");
             _icon.SetResourceReference(Shape.StrokeProperty, brush);
             _icon.Data = Geometry.Parse(tone switch {
                 Tone.Success => "M2,8 L6,12 L14,3",

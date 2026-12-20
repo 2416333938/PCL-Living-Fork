@@ -55,13 +55,7 @@ public sealed class GlassLocalModRow : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // hover actions
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // persistent favorite
         // Edge-to-edge hover band behind the whole row; it fades in and out on a short spring.
-        var band = new Border { IsHitTestVisible = false, Opacity = 0 };
-        band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
-        SetColumnSpan(band, 4);
-        Children.Add(band);
-        var hover = new PCLLF.Wpf.Motion.SpringMotion(this, 0, value => band.Opacity = Math.Clamp(value, 0, 1), new PCLLF.Wpf.Motion.SpringParameters(.18, 1));
-        MouseEnter += (_, _) => hover.Retarget(1);
-        MouseLeave += (_, _) => hover.Retarget(0);
+        GlassControls.AddHoverBand(this);
         _check = new CheckBox {
             Style = GlassDialogControls.Style("GlassPresentationRowSelector"),
             Width = 28, MinHeight = GlassPageLayout.CompactResourceRowHeight, Margin = new Thickness(0, 0, 4, 0),
@@ -294,10 +288,7 @@ public sealed class GlassLocalModRow : Grid
 
     internal static Button CreateButton(string label, string icon, double scale = 1)
     {
-        var button = new Button { Content = Glyph(icon, 15 * scale), Width = 29, Height = 32, Padding = new Thickness(5),
-            Style = GlassDialogControls.Style("GlassPresentationRowButton"), ToolTip = label };
-        AutomationProperties.SetName(button, label);
-        return button;
+        return GlassControls.Icon(Glyph(icon, 15 * scale), label, 29, 32);
     }
 
     private static Path Glyph(string icon, double size)

@@ -286,7 +286,9 @@ internal sealed class GlassLauncherUpdatePage : ContentControl, IDisposable
             _notesMore = owner.PlainText(""); _notesMore.FontSize = 12; _notesMore.Margin = new Thickness(16, 8, 0, 0);
             _notesMore.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationSecondary");
             notes.Children.Add(_notesMore);
-            _fullNotes = new Button { Content = "查看完整更新说明", Style = owner.StyleOf("GlassPresentationButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 18, 0, 0), Padding = new Thickness(14, 0, 14, 0) };
+            _fullNotes = GlassControls.Command("查看完整更新说明");
+            _fullNotes.HorizontalAlignment = HorizontalAlignment.Left;
+            _fullNotes.Margin = new Thickness(0, 18, 0, 0);
             _fullNotes.Click += (_, _) => { if (owner.Live(_fullNotes)) ShowNotes(); };
             notes.Children.Add(_fullNotes);
             var notesPlate = Plate(new Grid { Children = { _notesAmbience, notes } }, new Thickness(0, 0, 0, 14));
@@ -452,7 +454,7 @@ internal sealed class GlassLauncherUpdatePage : ContentControl, IDisposable
                 _titles[_titleFront].Text = headline;
                 _titleMotion.Snap(0); _titleMotion.Retarget(1, snap);
             }
-            _titles[_titleFront].SetResourceReference(TextBlock.ForegroundProperty, state == State.Failed ? "GlassPresentationDanger" : "GlassPresentationText");
+            _titles[_titleFront].SetResourceReference(TextBlock.ForegroundProperty, state == State.Failed ? "GlassPresentationDangerText" : "GlassPresentationText");
 
             if (state == State.Checking)
             {
@@ -634,7 +636,8 @@ internal sealed class GlassLauncherUpdatePage : ContentControl, IDisposable
             _settings.Children.Add(Divider());
             _settings.Children.Add(SettingRow("更新通道", "预发布版可能包含尚未完成验证的改动", _updateChannel));
             _settings.Children.Add(Divider());
-            var open = new Button { Content = "打开", Style = _owner.StyleOf("GlassPresentationButton"), MinWidth = 96, Padding = new Thickness(14, 0, 14, 0) };
+            var open = GlassControls.Command("打开");
+            open.MinWidth = 96;
             open.Click += (_, _) =>
             {
                 if (_owner.Live(open)) ModBase.OpenWebsite(ModLauncherUpdate.PreferredUpdateSource() == ModLauncherUpdate.UpdateSource.Cnb

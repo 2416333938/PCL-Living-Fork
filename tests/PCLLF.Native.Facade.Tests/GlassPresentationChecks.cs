@@ -23,6 +23,9 @@ internal static class GlassPresentationChecks
 {
     internal static void Run(FixtureEnvironment environment)
     {
+        WorkbenchControls();
+        WorkbenchTint();
+        WorkbenchActions();
         HomepageCards();
         ModalFocusEffects();
         NativeInstallStart(environment);
@@ -30,6 +33,163 @@ internal static class GlassPresentationChecks
         ModNoticeColors();
         environment.AssertNoForbiddenIo();
         Console.WriteLine("PASS native pages and authored homepage content.");
+    }
+
+    private static void WorkbenchControls()
+    {
+        var page = new StackPanel();
+        var shared = GlassPageResources.GetSharedResources();
+        page.Resources.MergedDictionaries.Add(shared);
+        var resources = new GlassPageResources(page);
+        var settings = new StackPanel();
+        GlassSettingRows.Expander(settings, "测试设置", (Style)shared["GlassPresentationExpander"]);
+        var card = (GlassSurface)settings.Children[0];
+        var frame = (card.Padding, card.CornerRadius, card.Margin);
+        GlassPageLayout.Apply(settings, GlassPageLayout.Mode.Settings);
+        Native.Check(frame == (card.Padding, card.CornerRadius, card.Margin), "Layout replaced a library settings frame.");
+
+        int clicks = 0;
+        var close = GlassControls.Close("关闭提示", 30, 12, () => clicks++);
+        var danger = GlassControls.Command("删除", tone: GlassControls.Tone.Danger);
+        var ordinary = GlassControls.Command("重新检查状态");
+        var search = GlassControls.Command("筛选设置", size: GlassControls.Size.Search);
+        var compact = GlassControls.Command("全部更新", tone: GlassControls.Tone.Primary, size: GlassControls.Size.Compact);
+        var inline = GlassControls.Command("编辑", size: GlassControls.Size.Inline);
+        var field = GlassDialogControls.TextBox();
+        var rename = new TextBox { Style = (Style)shared["GlassInlineTextBox"], Text = "Name" };
+        var password = GlassDialogControls.PasswordBox("密码");
+        password.Password = "test";
+        var choice = new ComboBox { Style = (Style)shared["GlassPresentationComboBox"] };
+        foreach (var control in new Control[] { ordinary, danger, search, compact, inline, close, field, password, choice, rename })
+            page.Children.Add(control);
+
+        foreach (var theme in new[] { GlassTheme.For(false), GlassTheme.For(true),
+            GlassTheme.For(true) with { DangerText = Colors.Orange, Accent = Colors.SkyBlue } })
+        {
+            page.Resources[GlassTheme.ResourceKey] = theme;
+            resources.ApplyPalette();
+            GlassPageLayout.Apply(page, GlassPageLayout.Mode.Cards);
+            page.Measure(new Size(600, 600));
+            page.Arrange(new Rect(0, 0, 600, 600));
+            Native.Check(ordinary.ActualHeight == field.ActualHeight && field.ActualHeight == choice.ActualHeight &&
+                field.ActualHeight == password.ActualHeight && field.Padding == password.Padding &&
+                ReferenceEquals(field.Template, password.Template) &&
+                ordinary.ActualHeight == GlassControls.ControlHeight && search.ActualHeight == GlassControls.SearchHeight &&
+                compact.ActualHeight == close.ActualHeight && compact.ActualHeight == 30 && inline.ActualHeight == 28 &&
+                rename.ActualHeight == inline.ActualHeight && ReferenceEquals(field.Template, rename.Template),
+                "Page layout changed a workbench control's size.");
+            Native.Check(ReferenceEquals(ordinary.Foreground, page.FindResource("GlassPresentationText")) &&
+                ReferenceEquals(danger.Foreground, page.FindResource("GlassPresentationDangerText")),
+                "Command tone followed the caption or retained a stale theme.");
+            if (!SystemParameters.HighContrast)
+                Native.Check(((SolidColorBrush)danger.Foreground).Color == theme.DangerText &&
+                    ((SolidColorBrush)page.FindResource("GlassPresentationAccent")).Color == theme.Accent,
+                    "An equal-brightness theme change was ignored.");
+        }
+        foreach (var button in page.Children.OfType<Button>())
+            Native.Check(button.FocusVisualStyle != null && PCLLF.Wpf.Motion.PressFeedback.GetIsEnabled(button),
+                "Command lost focus or press feedback.");
+        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Native.Check(clicks == 1 && AutomationProperties.GetName(close) == "关闭提示", "Close command lost its name or handler.");
+    }
+
+    private static void WorkbenchActions()
+    {
+        var page = new StackPanel();
+        page.Resources.MergedDictionaries.Add(GlassPageResources.GetSharedResources());
+        var resources = new GlassPageResources(page);
+        var group = (StackPanel)GlassPageLayout.TitledSettingsCard("设置", new Grid());
+        var heading = (GlassSurface)group.Children[0];
+        Native.Check(group.Margin == GlassSettingRows.GroupMargin && ((TextBlock)heading.Child).FontSize == GlassSettingRows.HeadingSize &&
+            heading.CornerRadius == GlassControls.ControlRadius, "An adapted section lost the shared heading layout.");
+        var track = GlassControls.SegmentTrack(78, 2, new TranslateTransform(), out var cells);
+        var first = GlassControls.Segment(new TextBlock { Text = "主页" }, "主页");
+        var second = GlassControls.Segment(new TextBlock { Text = "Living" }, "Living");
+        Grid.SetColumn(second, 1);
+        cells.Children.Add(first);
+        cells.Children.Add(second);
+        page.Children.Add(track);
+        var radio = new RadioButton { Style = GlassControls.ChoiceTile, Content = new Border { Width = 30, Height = 30 } };
+        var tile = new Button { Style = GlassControls.ChoiceTile, Content = new TextBlock { Text = "登录" } };
+        page.Children.Add(radio);
+        page.Children.Add(tile);
+        const string path = "M1,7 H13 M7,1 V13";
+        var tools = new[] { GlassControls.Circle(path, "新建对话"),
+            GlassControls.Circle(path, "添加文件", GlassControls.CircleKind.Subtle),
+            GlassControls.Circle(path, "发送", GlassControls.CircleKind.Primary) };
+        foreach (var tool in tools) page.Children.Add(tool);
+        foreach (bool dark in new[] { false, true })
+        {
+            page.Resources[GlassTheme.ResourceKey] = GlassTheme.For(dark);
+            resources.ApplyPalette();
+            page.Measure(new Size(420, 480));
+            page.Arrange(new Rect(0, 0, 420, 480));
+            Native.Check(new[] { first, second }.All(segment =>
+                Math.Abs(segment.ActualWidth - 78) < .01 && Math.Abs(segment.ActualHeight - 28) < .01) &&
+                Grid.GetColumnSpan((Border)cells.Children[0]) == 2 && !cells.Children[0].IsHitTestVisible,
+                $"Segment hit area: first={first.ActualWidth}x{first.ActualHeight}, second={second.ActualWidth}x{second.ActualHeight}, cells={cells.RenderSize}, span={Grid.GetColumnSpan((Border)cells.Children[0])}, hit={cells.Children[0].IsHitTestVisible}.");
+            foreach (ButtonBase action in new ButtonBase[] { first, second, radio, tile }.Concat(tools))
+                Native.Check(action.FocusVisualStyle != null && PCLLF.Wpf.Motion.PressFeedback.GetIsEnabled(action),
+                    "A custom workbench action lost keyboard focus or press feedback.");
+            for (int i = 0; i < tools.Length; i++)
+            {
+                var button = tools[i];
+                Native.Check(Math.Abs(button.ActualHeight - (28 + 2 * i)) < .01 && Math.Abs(button.ActualWidth - button.ActualHeight) < .01 &&
+                    AutomationProperties.GetName(button) == (string)button.ToolTip, "Circular action lost its label or size.");
+                button.IsEnabled = false;
+                Native.Check(button.Opacity < 1 && button.Cursor == Cursors.Arrow, "Disabled action looks interactive.");
+                button.IsEnabled = true;
+            }
+            Native.Check(ReferenceEquals(tools[2].Foreground, page.FindResource("GlassPresentationOnAccent")) &&
+                ReferenceEquals(tools[2].Background, page.FindResource("GlassPresentationAccent")),
+                "Primary action didn't follow the page palette.");
+        }
+    }
+
+    private static void WorkbenchTint()
+    {
+        var page = new Grid();
+        page.Resources.MergedDictionaries.Add(GlassPageResources.GetSharedResources());
+        var resources = new GlassPageResources(page);
+        var theme = GlassTheme.For(false);
+        page.Resources[GlassTheme.ResourceKey] = theme;
+        page.ColumnDefinitions.Add(new ColumnDefinition());
+        page.ColumnDefinitions.Add(new ColumnDefinition());
+        var icon = GlassControls.Icon(new Border(), "下一页", 38, GlassControls.ControlHeight);
+        page.Children.Add(icon);
+        GlassControls.AddHoverBand(page);
+        resources.ApplyPalette();
+        var band = (Border)page.Children[0];
+        Native.Check(Grid.GetColumnSpan(band) == 2 && !band.IsHitTestVisible && band.Opacity == 0 &&
+            ReferenceEquals(band.Background, page.FindResource("GlassPresentationHoverBand")) &&
+            icon.Width == 38 && icon.Height == GlassControls.ControlHeight && AutomationProperties.GetName(icon) == "下一页",
+            "Row hover or icon geometry interfered with row actions.");
+
+        var menu = new GlassActionMenu(icon, useDarkText: false);
+        var tooltip = GlassCommandChrome.ToolTip(icon, darkText: false);
+        menu.ApplyTemplate();
+        tooltip.ApplyTemplate();
+        var popup = Descendants(menu).OfType<GlassSurface>().Single();
+        var tip = Descendants(tooltip).OfType<GlassSurface>().Single();
+        foreach (double share in new[] { 0, .25, 0 })
+        {
+            page.Resources[GlassPanelTint.ResourceKey] = new SolidColorBrush(Colors.SeaGreen) { Opacity = share };
+            resources.ApplyPalette();
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            tooltip.RaiseEvent(new RoutedEventArgs(ToolTip.OpenedEvent));
+            var tint = GlassPanelTint.From(icon);
+            bool contrast = SystemParameters.HighContrast;
+            Color expected = contrast ? SystemColors.WindowColor : tint.Apply(theme.PopupFill);
+            Native.Check(((SolidColorBrush)popup.Background).Color == expected && ((SolidColorBrush)tip.Background).Color == expected &&
+                ((SolidColorBrush)menu.Foreground).Color == (contrast ? SystemColors.WindowTextColor : theme.PopupText),
+                "Reopened popups lost the page tint or the native high-contrast colours.");
+            if (!contrast)
+            {
+                var fill = ((SolidColorBrush)page.FindResource("GlassPresentationFill")).Color;
+                Native.Check(fill == tint.Apply(theme.Card) && expected.A == theme.PopupFill.A &&
+                    (expected == theme.PopupFill) == (share == 0), "Tint did not preserve opacity or reset with the wallpaper.");
+            }
+        }
     }
 
     private static void HomepageCards()

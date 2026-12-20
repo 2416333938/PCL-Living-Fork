@@ -148,6 +148,10 @@ internal static class GlassProjectionRegressionChecks
             page.Open(category, null, loadData: false);
             var filters = (GlassSurface)Native.Get(page, "_filterPlate")!;
             var filterButton = Tree(page).OfType<Button>().Single(button => button.Name == "ResourceFilterButton");
+            GlassPageLayout.Apply(page, GlassPageLayout.Mode.Cards);
+            var searchBox = Tree(page).OfType<TextBox>().Single(box => box.Name == "ResourceSearchInput");
+            Native.Check(filterButton.Height == searchBox.Height && filterButton.MinHeight == searchBox.MinHeight,
+                "Filtering and search must fit the same toolbar after page layout.");
             Native.Check(filters.Visibility == Visibility.Collapsed && filters.Height == 0,
                 "The resource filter settings must be closed on entry.");
             filterButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

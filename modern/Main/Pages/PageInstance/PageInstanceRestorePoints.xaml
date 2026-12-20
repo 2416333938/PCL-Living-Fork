@@ -18,7 +18,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
       <Button Style="{DynamicResource GlassPresentationAccentButton}" x:Name="BtnFolder" Content="打开文件夹" />
       <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnCreate" Content="创建还原点" />
       <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnSelectAll" Content="全选" />
-      <Button Style="{DynamicResource GlassPresentationButton}" x:Name="BtnMmcUndo" Content="撤回上次还原" Visibility="Collapsed" IsEnabled="False" />
+      <Button Style="{DynamicResource GlassPresentationButton}" Foreground="{DynamicResource GlassPresentationCautionText}" x:Name="BtnMmcUndo" Content="撤回上次还原" Visibility="Collapsed" IsEnabled="False" />
      </WrapPanel>
     </glass:GlassSurface>
     <Border x:Name="HintMmcHistory" Visibility="Collapsed" Margin="0,0,0,15" CornerRadius="8" BorderThickness="0.7" Padding="11,8">

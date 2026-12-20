@@ -85,6 +85,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     internal FrameworkElement Side { get; }
     private readonly FrameworkElement _accountSide, _accountScene;
+    private readonly GlassPageResources _sidePalette, _scenePalette;
     private readonly GlassSkinLibrary _library;
     private bool _libraryOpen;
     private readonly Dictionary<string, Task<BitmapSource?>> _offlineHeads = new(StringComparer.Ordinal);
@@ -153,6 +154,9 @@ internal sealed class GlassAccountWorkspace : IDisposable
         _library.Side.Visibility = _library.Scene.Visibility = Visibility.Collapsed;
         Side = new Grid { Children = { _accountSide, _library.Side } };
         Scene = new Grid { Children = { _accountScene, _library.Scene } };
+        // The sign-in form and offline account card live in separate visual trees.
+        _sidePalette = new GlassPageResources(Side, view);
+        _scenePalette = new GlassPageResources(Scene, view);
         _deckMotion = new SpringMotion(_deck, 0, value => { _deckPosition = value; LayoutDeck(); }, new SpringParameters(.42, .82));
         AccountCardPictures.Changed += OnAccountPictureChanged;
     }
@@ -397,8 +401,14 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     // ---------- State ----------
 
-    /// <summary>Called when the page opens: rebuild and bring the account in use to the front.</summary>
-    internal void Open() { _offlineHeads.Clear(); ShowLibrary(false, instant: true); _deckSignature = string.Empty; _front = -1; _rebuildInstantly = true; Refresh(); }
+    internal void RefreshPalette()
+    {
+        _sidePalette.ApplyPalette();
+        _scenePalette.ApplyPalette();
+    }
+
+    /// <summary>Rebuild and bring the account in use to the front.</summary>
+    internal void Open() { RefreshPalette(); _offlineHeads.Clear(); ShowLibrary(false, instant: true); _deckSignature = string.Empty; _front = -1; _rebuildInstantly = true; Refresh(); }
 
     internal void Refresh()
     {
@@ -621,7 +631,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
             {
                 armed = true;
                 detail.Text = "再次点击 × 删除这个服务器";
-                detail.Foreground = new SolidColorBrush(DarkText ? Color.FromRgb(196, 43, 28) : Color.FromRgb(255, 128, 118));
+                detail.SetResourceReference(TextBlock.ForegroundProperty, "GlassDangerTextBrush");
                 disarm.Start();
                 return;
             }
@@ -1231,7 +1241,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
         if (AccountCardPictures.ShortUuid(uuid) is { } shortUuid)
         {
             // The profile UUID, shortened, at the bottom left; hover shows it whole.
-            var uuidText = new TextBlock { Text = "UUID  " + shortUuid, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+            var uuidText = new TextBlock { Text = "UUID  " + shortUuid, FontSize = 11, FontFamily = GlassControls.MonoFont,
                 ToolTip = uuid, Background = Brushes.Transparent };
             if (picture is not null) uuidText.Foreground = new SolidColorBrush(Color.FromArgb(0xB3, 255, 255, 255));
             else uuidText.SetResourceReference(TextBlock.ForegroundProperty, "GlassSecondaryTextBrush");
@@ -1282,7 +1292,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
     {
         var icon = IconButton(TrashGlyph, "删除账号", () => { }, 32);
         var confirm = Pill("确认删除", PillKind.Plain, () => { });
-        ((TextBlock)confirm.Content).Foreground = new SolidColorBrush(DarkText ? Color.FromRgb(196, 43, 28) : Color.FromRgb(255, 128, 118));
+        ((TextBlock)confirm.Content).SetResourceReference(TextBlock.ForegroundProperty, "GlassDangerTextBrush");
         confirm.Height = 30; confirm.Opacity = 0; confirm.IsHitTestVisible = false;
         var stretch = new ScaleTransform(.3, 1);
         confirm.RenderTransformOrigin = new Point(1, .5); confirm.RenderTransform = stretch;
@@ -1317,15 +1327,11 @@ internal sealed class GlassAccountWorkspace : IDisposable
     private FrameworkElement AddOfflineCard()
     {
         var body = AddCardHead("添加离线账号", "输入游戏用户名，建议只使用英文、数字和下划线。");
-        var field = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(12, 0, 12, 0), Height = 38, Margin = new Thickness(0, 18, 0, 0) };
-        field.SetResourceReference(Border.BackgroundProperty, "GlassSelectedBrush");
-        field.SetResourceReference(Border.BorderBrushProperty, "GlassOutlineBrush");
-        var input = new TextBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 14, MaxLength = 16 };
-        input.SetResourceReference(Control.ForegroundProperty, "GlassTextBrush");
-        input.SetResourceReference(TextBoxBase.CaretBrushProperty, "GlassTextBrush");
+        var input = GlassDialogControls.TextBox();
+        input.MaxLength = 16;
+        input.Margin = new Thickness(0, 18, 0, 0);
         AutomationProperties.SetName(input, "离线用户名");
-        field.Child = input;
-        body.Children.Add(field);
+        body.Children.Add(input);
         var login = Pill("登录", PillKind.Primary, () => { if (input.Text.Trim().Length == 0) return; UseOffline(input.Text.Trim()); input.Clear(); Refresh(); });
         login.HorizontalAlignment = HorizontalAlignment.Center; login.Margin = new Thickness(0, 16, 0, 0);
         input.KeyDown += (_, args) => { if (args.Key == Key.Enter) login.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, login)); };
@@ -1413,17 +1419,25 @@ internal sealed class GlassAccountWorkspace : IDisposable
     {
         var form = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
         form.Children.Add(FlowHeading(site is null ? "添加验证服务器" : "登录 " + site.Name, "Yggdrasil 外置登录", () => OpenServers(forward: false)));
-        (Border nameField, TextBox nameBox) = FormField("名称（可选）", site?.Name ?? "");
-        (Border serverField, TextBox serverBox) = FormField("Yggdrasil 地址", site?.Server ?? draggedAddress ?? "");
-        (Border userField, TextBox userBox) = FormField("账号 / 邮箱", "");
-        (Border passField, PasswordBox passBox) = PasswordField("密码");
-        foreach (Border field in new[] { nameField, serverField, userField, passField }) form.Children.Add(field);
+        var nameBox = GlassDialogControls.TextBox(site?.Name ?? "");
+        var serverBox = GlassDialogControls.TextBox(site?.Server ?? draggedAddress ?? "");
+        var userBox = GlassDialogControls.TextBox();
+        var passBox = GlassDialogControls.PasswordBox("密码");
+        foreach (Grid field in new[] {
+            GlassDialogControls.WithPlaceholder(nameBox, "名称（可选）"),
+            GlassDialogControls.WithPlaceholder(serverBox, "Yggdrasil 地址"),
+            GlassDialogControls.WithPlaceholder(userBox, "账号 / 邮箱"),
+            GlassDialogControls.WithPlaceholder(passBox, "密码", out _)
+        }) {
+            field.Margin = new Thickness(0, 0, 0, 8);
+            form.Children.Add(field);
+        }
         var remember = new CheckBox {
             Content = "记住密码", Style = (Style)_view.FindResource("GlassCheckBox"), Margin = new Thickness(2, 0, 0, 0)
         };
         form.Children.Add(remember);
         var error = Text("", 12, FontWeights.Normal);
-        error.Foreground = new SolidColorBrush(DarkText ? Color.FromRgb(196, 43, 28) : Color.FromRgb(255, 128, 118));
+        error.SetResourceReference(TextBlock.ForegroundProperty, "GlassDangerTextBrush");
         error.TextWrapping = TextWrapping.Wrap; error.Margin = new Thickness(2, 2, 2, 0); error.Visibility = Visibility.Collapsed;
         form.Children.Add(error);
         var login = Pill("登录", PillKind.Primary, () => { });
@@ -1649,58 +1663,6 @@ internal sealed class GlassAccountWorkspace : IDisposable
         finally { if (_siteBusy && !OwnerClosed()) SetSiteBusy(false); }
     }
 
-    private (Border Field, TextBox Box) FormField(string placeholder, string value)
-    {
-        var box = new TextBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 14, Text = value, Template = BareFieldTemplate(typeof(TextBox)), FocusVisualStyle = null };
-        box.SetResourceReference(Control.ForegroundProperty, "GlassTextBrush");
-        box.SetResourceReference(TextBoxBase.CaretBrushProperty, "GlassTextBrush");
-        AutomationProperties.SetName(box, placeholder);
-        return (FieldShell(box, placeholder), box);
-    }
-
-    private (Border Field, PasswordBox Box) PasswordField(string placeholder)
-    {
-        var box = new PasswordBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 14, Template = BareFieldTemplate(typeof(PasswordBox)), FocusVisualStyle = null };
-        box.SetResourceReference(Control.ForegroundProperty, "GlassTextBrush");
-        box.SetResourceReference(PasswordBox.CaretBrushProperty, "GlassTextBrush");
-        AutomationProperties.SetName(box, placeholder);
-        return (FieldShell(box, placeholder), box);
-    }
-
-    // Just the text host: no border, no focus rectangle (the glass field shows focus with its own outline).
-    private static ControlTemplate BareFieldTemplate(Type type)
-    {
-        var host = new FrameworkElementFactory(typeof(ScrollViewer), "PART_ContentHost");
-        host.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Hidden);
-        host.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Hidden);
-        host.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        host.SetValue(Control.PaddingProperty, new Thickness(0));
-        return new ControlTemplate(type) { VisualTree = host };
-    }
-
-    private static Border FieldShell(Control box, string placeholder)
-    {
-        var field = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Padding = new Thickness(12, 0, 12, 0), Height = 38, Margin = new Thickness(0, 0, 0, 8) };
-        field.SetResourceReference(Border.BackgroundProperty, "GlassSelectedBrush");
-        field.SetResourceReference(Border.BorderBrushProperty, "GlassOutlineBrush");
-        var hint = Text(placeholder, 13.5, FontWeights.Normal, secondary: true);
-        hint.VerticalAlignment = VerticalAlignment.Center; hint.IsHitTestVisible = false; hint.Margin = new Thickness(2, 0, 0, 0);
-        var layers = new Grid();
-        layers.Children.Add(hint); layers.Children.Add(box);
-        field.Child = layers;
-        if (box is TextBox input) GlassPageResources.BindTextPlaceholder(input, hint);
-        if (box is PasswordBox password) {
-            void SyncHint() => hint.Visibility = !password.IsKeyboardFocusWithin && password.Password.Length == 0
-                ? Visibility.Visible : Visibility.Hidden;
-            password.PasswordChanged += (_, _) => SyncHint();
-            password.IsKeyboardFocusWithinChanged += (_, _) => SyncHint();
-            SyncHint();
-        }
-        box.GotKeyboardFocus += (_, _) => field.SetResourceReference(Border.BorderBrushProperty, "GlassTextBrush");
-        box.LostKeyboardFocus += (_, _) => field.SetResourceReference(Border.BorderBrushProperty, "GlassOutlineBrush");
-        return field;
-    }
-
     // ---------- Account actions ----------
 
     private void UseMicrosoft(string name) => _ = SignInMicrosoft(name);
@@ -1805,7 +1767,7 @@ internal sealed class GlassAccountWorkspace : IDisposable
 
     internal static TextBlock Text(string value, double size, FontWeight weight, bool secondary = false)
     {
-        var text = new TextBlock { Text = value, FontSize = size, FontWeight = weight, FontFamily = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI") };
+        var text = new TextBlock { Text = value, FontSize = size, FontWeight = weight, FontFamily = GlassControls.DisplayFont };
         text.SetResourceReference(TextBlock.ForegroundProperty, secondary ? "GlassSecondaryTextBrush" : "GlassTextBrush");
         return text;
     }
@@ -1854,12 +1816,12 @@ internal sealed class GlassAccountWorkspace : IDisposable
         var template = new ControlTemplate(typeof(Button)) { VisualTree = chrome };
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(UIElement.OpacityProperty, .86, "Chrome"));
-        var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        press.Setters.Add(new Setter(UIElement.RenderTransformProperty, new ScaleTransform(.96, .96), "Chrome"));
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, .7, "Chrome"));
-        template.Triggers.Add(hover); template.Triggers.Add(press); template.Triggers.Add(disabled);
-        return new Button { Template = template, Content = content, Height = height, Cursor = Cursors.Hand, Focusable = true };
+        template.Triggers.Add(hover); template.Triggers.Add(disabled);
+        var button = new Button { Template = template, Content = content, Height = height, Cursor = Cursors.Hand, Focusable = true };
+        GlassControls.ApplyButtonFeedback(button);
+        return button;
     }
 
     private static bool IsWithin(DependencyObject source, DependencyObject ancestor)

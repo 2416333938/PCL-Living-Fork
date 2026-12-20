@@ -53,6 +53,25 @@ internal static class GlassFeedbackChecks
             Native.Check(search.Text.Length == 0 && clear.Visibility == Visibility.Collapsed && submit.IsVisible &&
                 Math.Abs(submit.TranslatePoint(new Point(submit.ActualWidth, 0), board).X - right) < .1,
                 "Clearing the search must keep the Search button in place.");
+
+            var query = new TextBox();
+            int invalidated = 0;
+            var filter = GlassSearchField.Debounced(query, "搜索版本号", () => submitted.Add(query.Text), () => invalidated++);
+            board.Children.Add(filter);
+            window.UpdateLayout();
+            submitted.Clear();
+            query.Text = "1.20";
+            Native.Check(invalidated == 1 && submitted.Count == 0, "Typing must invalidate earlier results before the debounce expires.");
+            var submitNow = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(query)!, Environment.TickCount, Key.Enter) {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            query.RaiseEvent(submitNow);
+            Native.Check(submitNow.Handled && submitted.SequenceEqual(new[] { "1.20" }) && query.ActualHeight == search.ActualHeight,
+                "The live filter should use the shared search height and submit immediately on Enter.");
+            Visuals(filter).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "清空搜索")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            VisualAssetChecks.Pump(() => submitted.Count >= 2, "refresh the live filter after clearing");
+            Native.Check(submitted.SequenceEqual(new[] { "1.20", "" }), "Clearing the live filter must restore all results.");
         } finally { window.Content = null; window.Close(); VisualAssetChecks.Drain(); }
     }
 
@@ -69,6 +88,17 @@ internal static class GlassFeedbackChecks
             window.UpdateLayout();
             var card = (Border)host.Children[0];
             var other = host.Children[1];
+            if (!SystemParameters.HighContrast) {
+                var tint = new GlassPanelTint(Colors.SeaGreen, .25);
+                var original = ((SolidColorBrush)card.Background).Color;
+                frame.Resources[GlassPanelTint.ResourceKey] = new SolidColorBrush(tint.Tone) { Opacity = tint.Share };
+                host.SetTheme(true);
+                Native.Check(((SolidColorBrush)card.Background).Color == tint.Apply(original),
+                    "An existing toast ignored the new panel tint.");
+                frame.Resources.Remove(GlassPanelTint.ResourceKey);
+                host.SetTheme(true);
+                Native.Check(((SolidColorBrush)card.Background).Color == original, "Toast retained the previous wallpaper tint.");
+            }
             var text = Visuals(card).OfType<TextBlock>().Single(block => block.Text == message);
             var fullText = new TextBlock { Text = message, FontFamily = text.FontFamily, FontSize = text.FontSize,
                 TextWrapping = TextWrapping.Wrap };
@@ -186,6 +216,7 @@ internal static class GlassFeedbackChecks
 
     internal static void OnboardingContrast(FixtureEnvironment environment)
     {
+        OnboardingSearchChecks.Run();
         foreach (bool dark in new[] { false, true })
         {
             Color paper = dark ? Color.FromRgb(24, 24, 24) : Color.FromRgb(234, 234, 234);

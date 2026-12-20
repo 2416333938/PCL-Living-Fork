@@ -18,7 +18,6 @@ namespace PCL;
 internal sealed class GlassUpdateBanner : ContentControl
 {
     private readonly TextBlock _title = new() { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Border _wash = new() { IsHitTestVisible = false, CornerRadius = new CornerRadius(14) };
 
     internal GlassUpdateBanner(Action updateAll, Action review, Action dismiss)
     {
@@ -36,19 +35,11 @@ internal sealed class GlassUpdateBanner : ContentControl
         badge.Children.Add(arrow);
 
         _title.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
-        var reviewButton = new Button { Content = "查看", Style = GlassDialogControls.Style("GlassPresentationButton"), Height = 30, MinWidth = 0,
-            Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0) };
-        reviewButton.Click += (_, _) => review();
-        var updateButton = new Button { Content = "全部更新", Style = GlassDialogControls.Style("GlassPresentationAccentButton"), Height = 30, MinWidth = 0,
-            Padding = new Thickness(10, 0, 10, 0) };
-        updateButton.Click += (_, _) => updateAll();
-        var cross = new Path { Data = Geometry.Parse("M2,2 L10,10 M10,2 L2,10"), Width = 12, Height = 12, Stretch = Stretch.Uniform,
-            StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
-        cross.SetResourceReference(Shape.StrokeProperty, "GlassPresentationText");
-        var dismissButton = new Button { Content = cross, Width = 30, Height = 30, Margin = new Thickness(4, 0, 0, 0),
-            Style = GlassDialogControls.Style("GlassPresentationIconButton"), ToolTip = "关闭模组更新提醒" };
-        AutomationProperties.SetName(dismissButton, "关闭模组更新提醒");
-        dismissButton.Click += (_, _) => dismiss();
+        var reviewButton = GlassControls.Command("查看", review, size: GlassControls.Size.Compact);
+        reviewButton.Margin = new Thickness(0, 0, 6, 0);
+        var updateButton = GlassControls.Command("全部更新", updateAll, GlassControls.Tone.Primary, GlassControls.Size.Compact);
+        var dismissButton = GlassControls.Close("关闭模组更新提醒", reviewButton.Height, 12, dismiss);
+        dismissButton.Margin = new Thickness(4, 0, 0, 0);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0), Children = { reviewButton, updateButton, dismissButton } };
 
@@ -62,12 +53,19 @@ internal sealed class GlassUpdateBanner : ContentControl
         row.Children.Add(_title);
         row.Children.Add(actions);
 
-        var surface = new GlassSurface { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(.7), BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0,
-            Child = new Grid { Children = { _wash, new Border { Padding = new Thickness(12, 4, 8, 4), Child = row } } } };
+        // The accent may change while this page stays loaded. Only the opacity ramp is fixed.
+        var mask = new LinearGradientBrush { StartPoint = new Point(0, .5), EndPoint = new Point(1, .5) };
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(46, 0, 0, 0), 0));
+        mask.GradientStops.Add(new GradientStop(Colors.Transparent, .75));
+        mask.Freeze();
+        var radius = (CornerRadius)GlassPageResources.GetSharedResources()["GlassPresentationCardRadius"];
+        var wash = new Border { IsHitTestVisible = false, CornerRadius = radius, OpacityMask = mask };
+        wash.SetResourceReference(Border.BackgroundProperty, "GlassPresentationAccent");
+        var surface = new GlassSurface { CornerRadius = radius, BorderThickness = new Thickness(.7), BlurRadius = 24, TintOpacity = 1, HighlightOpacity = 0,
+            Child = new Grid { Children = { wash, new Border { Padding = new Thickness(12, 4, 8, 4), Child = row } } } };
         surface.SetResourceReference(Border.BackgroundProperty, "GlassPresentationFill");
         surface.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationSelected");
         Content = surface;
-        Loaded += (_, _) => PaintWash();
         AutomationProperties.SetName(this, "可用更新");
     }
 
@@ -77,15 +75,5 @@ internal sealed class GlassUpdateBanner : ContentControl
         if (count <= 0) return;
         _title.Text = $"{count} 个{subject}有可用更新";
         _title.ToolTip = _title.Text;
-    }
-
-    private void PaintWash()
-    {
-        if (TryFindResource("GlassPresentationAccent") is not SolidColorBrush { Color: var accent }) return;
-        var wash = new LinearGradientBrush { StartPoint = new Point(0, .5), EndPoint = new Point(1, .5) };
-        wash.GradientStops.Add(new GradientStop(Color.FromArgb(46, accent.R, accent.G, accent.B), 0));
-        wash.GradientStops.Add(new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), .75));
-        wash.Freeze();
-        _wash.Background = wash;
     }
 }

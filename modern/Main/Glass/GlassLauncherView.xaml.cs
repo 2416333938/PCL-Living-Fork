@@ -108,7 +108,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
     // The body's notch under the window buttons (BodyFrame coordinates); the splash cuts it too, so the buttons' own
     // frosted slice looks the same during the splash and after it (no jump when the normal clip takes over).
     private (Rect Rect, double Radius)? _controlsCutout;
-    private (bool DarkText, bool Wallpaper, bool Desktop, bool SystemWallpaper, bool AlphaFallback, bool RailTranslucent, double Density, bool HighContrast, bool IsHome)? _lastPalette;
+    private (bool DarkText, bool Wallpaper, bool Desktop, bool SystemWallpaper, bool AlphaFallback, bool RailTranslucent, double Density, bool HighContrast, bool IsHome, bool Performance)? _lastPalette;
 
     public event EventHandler StartRequested;
     public event EventHandler CancelRequested;
@@ -998,7 +998,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
             PanelTint = (tone, share);
             var panelTint = new SolidColorBrush(tone) { Opacity = share };
             panelTint.Freeze();
-            Resources["GlassPanelTintBrush"] = panelTint;
+            Resources[global::PCL.GlassPanelTint.ResourceKey] = panelTint;
             PanelTintRevision++;
         }
     }
@@ -1283,7 +1283,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         bool controlsFrost = translucent && !highContrast && WindowControlsChrome.IsTransparencyActive;
         WindowControlsWallpaperFrost.Visibility = controlsFrost ? Visibility.Visible : Visibility.Collapsed;
         double density = translucent ? Math.Clamp(GlassMaterial.GetOpacityMultiplier(this), 0, 1) : 1;
-        var paletteKey = (darkText, wallpaper, desktop, systemWallpaper, alphaFallback, RailTranslucent, density, highContrast, _state.IsHome);
+        var paletteKey = (darkText, wallpaper, desktop, systemWallpaper, alphaFallback, RailTranslucent, density, highContrast, _state.IsHome, performance);
         if (_lastPalette == paletteKey) return;
         _blendPalette = _lastPalette is { HighContrast: false } old && old.DarkText != darkText && !highContrast &&
             !ShouldSnapMotion && IsVisible && !HoldsBackdrop && !IsClosing && ThemeTransition.CanBlendPalette;
@@ -1312,7 +1312,7 @@ public partial class GlassLauncherView : UserControl, IDisposable
         if (highContrast)
         {
             foreach (string name in new[] { "GlassWindowBrush", "GlassMainBrush", "GlassSplashBrush", "GlassCardBrush", "GlassChromeBrush" }) SetBrush(name, SystemColors.WindowColor);
-            foreach (string name in new[] { "GlassTextBrush", "GlassSecondaryTextBrush", "HomeTextBrush", "HomeSecondaryTextBrush" }) SetBrush(name, SystemColors.WindowTextColor);
+            foreach (string name in new[] { "GlassTextBrush", "GlassSecondaryTextBrush", "GlassDangerTextBrush", "HomeTextBrush", "HomeSecondaryTextBrush" }) SetBrush(name, SystemColors.WindowTextColor);
             SetBrush("GlassControlBrush", SystemColors.ControlColor);
             SetBrush("GlassHoverBrush", SystemColors.ControlDarkColor);
             SetBrush("GlassSelectedBrush", SystemColors.HighlightColor);
@@ -1345,11 +1345,15 @@ public partial class GlassLauncherView : UserControl, IDisposable
         // Without transparency (performance mode, Windows transparency effects off) the backdrop surface paints its
         // opaque theme base and would cover the wallpaper: with a wallpaper, the wallpaper is the body's backdrop.
         ApplicationBackdrop.Visibility = wallpaper && !GlassMaterial.AllowsTransparency(ApplicationBackdrop) ? Visibility.Collapsed : Visibility.Visible;
-        SetBrush("GlassWindowBrush", desktop || systemWallpaper || alphaFallback ? Color.FromArgb(1, 0, 0, 0) : darkText ? Color.FromRgb(245, 246, 248) : Color.FromRgb(24, 24, 24));
+        var theme = global::PCL.GlassTheme.For(!darkText);
+        if (!ReferenceEquals(Resources[global::PCL.GlassTheme.ResourceKey], theme))
+            Resources[global::PCL.GlassTheme.ResourceKey] = theme;
+        SetBrush("GlassWindowBrush", desktop || systemWallpaper || alphaFallback ? Color.FromArgb(1, 0, 0, 0) : theme.Window);
         SetBrush("GlassSplashBrush", darkText ? Color.FromArgb(0xC8, 0xF4, 0xF5, 0xF8) : Color.FromArgb(0xB8, 0x14, 0x14, 0x16));
-        SetBrush("GlassTextBrush", darkText ? Color.FromRgb(32, 43, 58) : Color.FromRgb(244, 244, 244));
-        SetBrush("GlassSecondaryTextBrush", darkText ? global::PCL.GlassCommandChrome.LightSecondaryTextColor : global::PCL.GlassCommandChrome.DarkSecondaryTextColor);
-        Color mainBase = darkText ? Color.FromRgb(241, 243, 246) : Color.FromRgb(24, 24, 24);
+        SetBrush("GlassTextBrush", theme.ShellText);
+        SetBrush("GlassDangerTextBrush", theme.DangerText);
+        SetBrush("GlassSecondaryTextBrush", theme.Secondary);
+        Color mainBase = theme.Main;
         SetBrush("GlassMainBrush", wallpaper ? Colors.Transparent : mainBase);
         // Keep an opaque dark/theme base behind the wallpaper so lowering wallpaper opacity fades to it rather than the desktop.
         if (wallpaper) _wallpaperBaseBrush = ThemeTransition.BlendPaletteBrush(_wallpaperBaseBrush, mainBase, _blendPalette);
@@ -1378,10 +1382,10 @@ public partial class GlassLauncherView : UserControl, IDisposable
             ? LerpColor(accent, darkText ? Color.FromRgb(17, 17, 17) : Colors.White, lowDensity) : accent;
         SetBrush("GlassRailAccentBrush", wallpaper && !darkText ? Colors.White : railAccent);
         SetBrush("GlassAccentBrush", wallpaper ? accent : railAccent);
-        SetBrush("GlassAccentTextBrush", darkText ? Colors.White : Color.FromRgb(26, 26, 26));
+        SetBrush("GlassAccentTextBrush", theme.OnAccent);
         SetBrush("HomeTextBrush", darkText ? Color.FromRgb(32, 43, 58) : Color.FromRgb(248, 250, 253));
-        SetBrush("HomeSecondaryTextBrush", darkText ? global::PCL.GlassCommandChrome.LightSecondaryTextColor : Color.FromRgb(221, 221, 221));
-        SetMaterialFallback(darkText ? Color.FromRgb(245, 246, 248) : Color.FromRgb(24, 24, 24));
+        SetBrush("HomeSecondaryTextBrush", darkText ? theme.Secondary : Color.FromRgb(221, 221, 221));
+        SetMaterialFallback(theme.Window);
         SetHomeTextShadow(false);
         WorkspaceSurface.Background = Brushes.Transparent;
         ContextStrip.Background = Brushes.Transparent;

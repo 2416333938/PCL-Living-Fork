@@ -57,13 +57,7 @@ internal sealed class GlassLocalResourceRow : Grid, IResourcePageRow<InstanceRes
         Background = Brushes.Transparent;
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition());
-        var band = new Border { IsHitTestVisible = false, Opacity = 0 };
-        band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
-        SetColumnSpan(band, 2);
-        Children.Add(band);
-        var hover = new SpringMotion(this, 0, value => band.Opacity = Math.Clamp(value, 0, 1), new SpringParameters(.18, 1));
-        MouseEnter += (_, _) => hover.Retarget(1);
-        MouseLeave += (_, _) => hover.Retarget(0);
+        GlassControls.AddHoverBand(this);
         _check = new CheckBox { Style = resources.Style("GlassPresentationRowSelector"), Width = 28,
             MinHeight = GlassPageLayout.CompactResourceRowHeight, Margin = new Thickness(0, 0, 4, 0),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };

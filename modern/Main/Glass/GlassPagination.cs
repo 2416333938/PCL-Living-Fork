@@ -56,11 +56,7 @@ internal sealed class GlassPagination : WrapPanel
             var icon = new Path { Data = Geometry.Parse(geometry), Height = 14, Width = 14, Stretch = Stretch.Uniform,
                 StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
             icon.SetResourceReference(Shape.StrokeProperty, "GlassPresentationText");
-            var button = new Button { Content = icon, ToolTip = label, Width = 38, Height = 34,
-                Style = resources.Style("GlassPresentationIconButton") };
-            AutomationProperties.SetName(button, label);
-            button.Click += (_, _) => navigate();
-            return button;
+            return GlassControls.Icon(icon, label, 38, GlassControls.ControlHeight, navigate);
         }
     }
 

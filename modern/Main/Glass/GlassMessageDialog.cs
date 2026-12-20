@@ -170,7 +170,7 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
                 body.Children.Add(new Grid { Children = { _input, placeholder } });
                 _validation = _resources.Note(string.Empty, 12.5);
                 _validation.Margin = new Thickness(0, 6, 0, 0);
-                _validation.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDanger");
+                _validation.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationDangerText");
                 body.Children.Add(_validation);
             } else if (request.Content is IReadOnlyList<DialogChoice> choices) {
                 for (int index = 0; index < choices.Count; index++) {
@@ -337,11 +337,11 @@ internal sealed class GlassMessageDialog : Grid, IGlassModalState, IGlassModalTo
     private Button CreateButton(string? text, int index) {
         bool warning = _request.IsWarn && _request.WarningButton == index;
         bool primary = index == 1 && !warning && !string.IsNullOrEmpty(_request.Button2);
-        var button = new Button { Content = text ?? string.Empty, Style = _resources.Style(primary ? "GlassPresentationAccentButton" : "GlassPresentationButton"), MinWidth = 88,
-            Margin = new Thickness(8, 5, 0, 0), Padding = new Thickness(13, 0, 13, 0),
-            Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible };
-        if (warning)
-            button.SetResourceReference(Control.ForegroundProperty, "GlassPresentationDanger");
+        var tone = warning ? GlassControls.Tone.Danger :
+            primary ? GlassControls.Tone.Primary : GlassControls.Tone.Normal;
+        var button = GlassControls.Command(text ?? string.Empty, tone: tone);
+        button.Margin = new Thickness(8, 5, 0, 0);
+        button.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         button.Click += (_, _) => Invoke(index);
         return button;
     }

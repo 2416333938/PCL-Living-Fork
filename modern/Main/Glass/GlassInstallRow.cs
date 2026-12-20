@@ -9,7 +9,6 @@ using System.Windows.Data;
 using System.Windows.Media;
 using Newtonsoft.Json.Linq;
 using PCLCS;
-using PCLLF.Wpf.Motion;
 using InstallMenus = PCLCS.MinecraftInstallMenuController<PCL.GlassInstallRow, PCL.GlassInstallRow, System.Action<PCL.GlassInstallRow>?, PCL.ModDownload.DlOptiFineListEntry, PCL.ModDownload.DlForgelikeEntry, PCL.ModDownload.DlForgeVersionEntry, PCL.ModDownload.DlNeoForgeListEntry, PCL.ModDownload.DlLiteLoaderListEntry, PCL.ResourceVersion>;
 
 namespace PCL;
@@ -33,12 +32,7 @@ internal sealed class GlassInstallRow : Grid
         _buildActions = buildActions;
         MinHeight = 52;
         Background = Brushes.Transparent;
-        var band = new Border { IsHitTestVisible = false, Opacity = 0 };
-        band.SetResourceReference(Border.BackgroundProperty, "GlassPresentationHoverBand");
-        Children.Add(band);
-        var hover = new SpringMotion(this, 0, value => band.Opacity = Math.Clamp(value, 0, 1), new SpringParameters(.18, 1));
-        MouseEnter += (_, _) => hover.Retarget(1);
-        MouseLeave += (_, _) => hover.Retarget(0);
+        GlassControls.AddHoverBand(this);
 
         var icon = new Image {
             Source = Icon(Logo), Width = 32, Height = 32, Stretch = Stretch.Uniform,

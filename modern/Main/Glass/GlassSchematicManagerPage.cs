@@ -34,8 +34,8 @@ internal sealed class GlassSchematicManagerPage : Grid, IDisposable
         _instances = new ComboBox { Style = _resources.Style("GlassPresentationComboBox"), Width = 240, Margin = new Thickness(0, 0, 8, 0) };
         AutomationProperties.SetName(_instances, "选择投影所属实例");
         _instances.SelectionChanged += (_, _) => { if (!_rebinding) ApplySelection((_instances.SelectedItem as ComboBoxItem)?.Tag as Instance); };
-        var refresh = new Button { Content = "刷新", Style = _resources.Style("GlassPresentationButton"), MinWidth = 62 };
-        refresh.Click += (_, _) => Refresh();
+        var refresh = GlassControls.Command("刷新", () => Refresh());
+        refresh.MinWidth = 62;
         var picker = new StackPanel { Orientation = Orientation.Horizontal, Children = { _instances, refresh } };
         string icon = ResourceBrowserCatalog.Find(FormMain.PageSubType.DownloadDataPack)!.Icon;
         var header = new GlassHeroCard { Icon = icon, Title = "投影管理", Status = _path, Actions = picker }.Built();

@@ -37,6 +37,9 @@ jobs:
           filter: blob:none
       - id: plan
         run: python3 scripts/Select-OnlineChecks.py
+      - name: Check modern workbench styles
+        if: steps.plan.outputs.wpf == 'true' || steps.plan.outputs.release == 'true'
+        run: python3 scripts/Check-GlassControls.py
       - if: steps.plan.outputs.docs == 'true'
         run: python3 scripts/Check-Documentation.py
 

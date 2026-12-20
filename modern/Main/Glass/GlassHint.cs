@@ -50,7 +50,7 @@ internal sealed class GlassHint : ContentControl
         grid.Children.Add(_text);
         _surface.Child = new Border { Padding = new Thickness(14, 10, 12, 10), Child = grid };
 
-        if (tone == Tone.Information || SystemParameters.HighContrast)
+        if (tone == Tone.Information)
         {
             _surface.SetResourceReference(Border.BackgroundProperty, "GlassPresentationField");
             _surface.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationControlStroke");
@@ -60,22 +60,21 @@ internal sealed class GlassHint : ContentControl
         }
         else
         {
-            Color color = tone == Tone.Warning ? Color.FromRgb(255, 176, 32) : Color.FromRgb(255, 69, 58);
-            _surface.Background = new SolidColorBrush(Color.FromArgb(26, color.R, color.G, color.B));
-            _surface.BorderBrush = new SolidColorBrush(Color.FromArgb(60, color.R, color.G, color.B));
-            disc.Stroke = glyph.Stroke = new SolidColorBrush(color);
+            string role = tone == Tone.Warning ? "GlassPresentationCaution" : "GlassPresentationDanger";
+            _surface.SetResourceReference(Border.BackgroundProperty, role + "Fill");
+            _surface.SetResourceReference(Border.BorderBrushProperty, role + "Edge");
+            disc.SetResourceReference(Shape.StrokeProperty, role + "Text");
+            glyph.SetResourceReference(Shape.StrokeProperty, role + "Text");
             _text.SetResourceReference(TextBlock.ForegroundProperty, "GlassPresentationText");
         }
         AutomationProperties.SetHelpText(this, tone switch { Tone.Information => "提示", Tone.Warning => "注意", _ => "警告" });
 
         if (dismissSetting is null) return;
         if (Settings.Get<bool>(dismissSetting)) Visibility = Visibility.Collapsed;
-        var cross = new Path { Data = Geometry.Parse("M0,0 L10,10 M10,0 L0,10"), Stretch = Stretch.Uniform, StrokeThickness = 1.4,
-            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
-        cross.SetResourceReference(Shape.StrokeProperty, "GlassPresentationSecondary");
-        var close = new Button { Style = GlassDialogControls.Style("GlassPresentationRowButton"), Width = 28, Height = 28, MinHeight = 28,
-            Padding = new Thickness(8), Margin = new Thickness(12, -4, -6, -4), VerticalAlignment = VerticalAlignment.Top, Content = cross };
-        AutomationProperties.SetName(close, "关闭提示");
+        var close = GlassControls.Close("关闭提示", 28, 12);
+        close.Margin = new Thickness(12, -4, -6, -4);
+        close.VerticalAlignment = VerticalAlignment.Top;
+        close.SetResourceReference(Control.ForegroundProperty, "GlassPresentationSecondary");
         close.Click += (_, _) => {
             Settings.Set(dismissSetting, true);
             Visibility = Visibility.Collapsed;

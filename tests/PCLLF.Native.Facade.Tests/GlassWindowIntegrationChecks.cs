@@ -297,7 +297,9 @@ internal static class GlassWindowIntegrationChecks {
                 }
             }
             if (!interactive) source = CheckWallpaperFileRecovery(window, view, wallpaper);
-            CheckWallpaperToolTip(window, view, source);
+            bool tooltipInk = previewDarkText;
+            try { CheckWallpaperToolTip(window, view, source, darkText => previewDarkText = darkText); }
+            finally { previewDarkText = tooltipInk; Refresh(window); }
             if (!interactive) {
                 bool originalInk = previewDarkText;
                 try {
@@ -1131,7 +1133,7 @@ internal static class GlassWindowIntegrationChecks {
         }
     }
 
-    private static void CheckWallpaperToolTip(FormMain window, GlassLauncherView view, ImageSource wallpaper) {
+    private static void CheckWallpaperToolTip(FormMain window, GlassLauncherView view, ImageSource wallpaper, Action<bool> setDarkText) {
         var owner = Part<Button>(view, "NavDownload");
         bool legacyTooltipActive = (bool)Native.Field(typeof(MeloongCore.Wpf.ModernTooltipService), "initialized").GetValue(null)!;
         Native.Check(!legacyTooltipActive || !MeloongCore.Wpf.ModernTooltipService.GetUseModernTooltip(owner),
@@ -1139,6 +1141,8 @@ internal static class GlassWindowIntegrationChecks {
         int previousMode = Settings.Get<int>("UiLauncherColorMode");
         try {
             foreach (int mode in new[] { 0, 1 }) {
+                // The popup follows the placement target. Update its preview palette too.
+                setDarkText(mode == 0);
                 Native.Cache("UiLauncherColorMode", mode);
                 Native.Static("PCL.ModSecret", "ThemeRefresh", 0);
                 VisualAssetChecks.Pump(() => PCLLF.Presentation.Foundation.LegacyThemePalette.IsDarkTheme == (mode == 1),
@@ -1171,7 +1175,9 @@ internal static class GlassWindowIntegrationChecks {
                         "The tooltip lost its wallpaper sample at the launcher edge.");
                     if (!SystemParameters.HighContrast) {
                         var foreground = ((SolidColorBrush)tooltip.Foreground).Color;
-                        Native.Check((foreground.R + foreground.G + foreground.B > 450) == (mode == 1), "Tooltip text did not follow the current appearance.");
+                        Native.Check((owner.TryFindResource(GlassTheme.ResourceKey) as GlassTheme)?.IsDark == (mode == 1) &&
+                            (foreground.R + foreground.G + foreground.B > 450) == (mode == 1),
+                            $"Tooltip mode={mode} foreground={foreground} ownerDark={(owner.TryFindResource(GlassTheme.ResourceKey) as GlassTheme)?.IsDark}, appDark={ModTheme.IsDarkTheme}.");
                     }
                 }
                 finally { tooltip.IsOpen = false; VisualAssetChecks.Drain(); }
@@ -1347,12 +1353,14 @@ internal static class GlassWindowIntegrationChecks {
         object settings = Native.Field(typeof(Settings), "Backend").GetValue(null)!;
         object settingsHost = Native.Get(settings, "host")!;
         var writeRegistry = (Action<string, string, string?>)Native.Get(settingsHost, "WriteRegistry")!;
+        bool failSavedColors = false;
         Color Rail() => ((SolidColorBrush)view.FindResource("GlassChromeBrush")).Color;
         try
         {
             Native.Set(settingsHost, "WriteRegistry", new Action<string, string, string?>((path, key, value) =>
             {
                 if (key != GlassSidebarColorEditor.SavedColorsSetting) writeRegistry(path, key, value);
+                else if (failSavedColors) throw new IOException("Simulated unavailable colour store");
             }));
             previewPage((int)FormMain.PageType.Setup);
             window.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupUI);
@@ -1472,6 +1480,30 @@ internal static class GlassWindowIntegrationChecks {
             Native.Check(Settings.Get<string>(GlassSidebarPalette.SettingKey) == "#19D750" &&
                 Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting).Split(',').Contains("#19D750"),
                 "The typed color did not save to the custom colors in its isolated setting.");
+            window.UpdateLayout();
+            var savedSwatch = Descendants<RadioButton>(editor).Single(item => Equals(item.Tag, "#19D750"));
+            var staleEditor = new GlassSidebarColorEditor(new GlassPageResources(page), _ => { },
+                use: GlassSidebarColorEditor.Use.Visualizer);
+            var beforeFailure = Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting);
+            failSavedColors = true;
+            try {
+                Native.Check(!(bool)Native.Call(typeof(GlassSidebarColorEditor), "ChangeSaved", editor,
+                    Color.FromRgb(25, 215, 80), true)! &&
+                    Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting) == beforeFailure &&
+                    Descendants<RadioButton>(editor).Contains(savedSwatch), "Failed colour deletion changed the shared cache or visible row.");
+            } finally { failSavedColors = false; }
+            var delete = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(savedSwatch)!, Environment.TickCount, Key.Delete) {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            savedSwatch.RaiseEvent(delete);
+            Native.Check(AutomationProperties.GetAcceleratorKey(savedSwatch) == "Delete" && delete.Handled &&
+                Settings.Get<string>(GlassSidebarPalette.SettingKey) == "#19D750" &&
+                !Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting).Split(',').Contains("#19D750"),
+                "Delete should remove only the saved swatch and keep the active tint.");
+            Native.Call(typeof(GlassSidebarColorEditor), "Remember", staleEditor, Color.FromRgb(22, 57, 121));
+            var afterConcurrentEdit = Settings.Get<string>(GlassSidebarColorEditor.SavedColorsSetting).Split(',');
+            Native.Check(afterConcurrentEdit[0] == "#163979" && !afterConcurrentEdit.Contains("#19D750"),
+                "Saving in another colour editor restored a removed swatch.");
             Native.Check(undo.IsVisible, "Changing the color did not offer to undo it.");
             undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Native.Check(Settings.Get<string>(GlassSidebarPalette.SettingKey) == previousColor && !undo.IsVisible,

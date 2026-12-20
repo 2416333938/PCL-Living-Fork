@@ -107,7 +107,7 @@ internal sealed class GlassSidebarColorEditor : StackPanel
             Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
         _valueDot.SetResourceReference(Border.BorderBrushProperty, "GlassPresentationControlStroke");
         _value = resources.Note("", 12);
-        _value.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+        _value.FontFamily = GlassControls.MonoFont;
         _value.VerticalAlignment = VerticalAlignment.Center;
         var valueChip = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 10, 3), BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 0),
@@ -117,9 +117,10 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         _detail = resources.Note("", 12);
         _detail.Margin = new Thickness(0, 8, 0, 0);
         _detail.TextWrapping = TextWrapping.Wrap;
-        _undo = new Button { Content = "撤销", Style = resources.Style("GlassPresentationButton"), Padding = new Thickness(12, 0, 12, 0),
-            MinHeight = 30, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
-            ToolTip = "回到这次调整之前的配色" };
+        _undo = GlassControls.Command("撤销", size: GlassControls.Size.Compact);
+        _undo.VerticalAlignment = VerticalAlignment.Top;
+        _undo.Visibility = Visibility.Collapsed;
+        _undo.ToolTip = "回到这次调整之前的配色";
         AutomationProperties.SetName(_undo, "撤销更改");
         _undo.Click += (_, _) => Undo();
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 12, 0), Children = { _title, valueChip, _detail } };
@@ -172,7 +173,7 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         _hex = GlassDialogControls.TextBox();
         _hex.Width = 116;
         _hex.MaxLength = 7;
-        _hex.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+        _hex.FontFamily = GlassControls.MonoFont;
         var input = GlassDialogControls.WithPlaceholder(_hex, "#RRGGBB");
         if (input is FrameworkElement field) field.HorizontalAlignment = HorizontalAlignment.Left;
         AutomationProperties.SetName(_hex, "自定义颜色色值");
@@ -313,10 +314,11 @@ internal sealed class GlassSidebarColorEditor : StackPanel
                 ? GlassSidebarPalette.Default : GlassSidebarPalette.FollowWallpaper;
         // The other editor may have saved or removed a custom colour: keep the custom row in step.
         List<Color> saved = LoadSaved();
-        if (!saved.SequenceEqual(_saved)) { _saved.Clear(); _saved.AddRange(saved); RefreshRecent(); }
+        bool savedChanged = !saved.SequenceEqual(_saved);
+        if (savedChanged) { _saved.Clear(); _saved.AddRange(saved); RefreshRecent(); }
         // The previews' tones depend on light or dark as well.
         bool dark = ModTheme.IsDarkTheme;
-        if (ReferenceEquals(colors, _wallpaperColors) && _selection == selection && _previewDark == dark) return;
+        if (!savedChanged && ReferenceEquals(colors, _wallpaperColors) && _selection == selection && _previewDark == dark) return;
         _previewDark = dark;
         _syncing = true;
         try
@@ -418,11 +420,11 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         if (_draft is not Color color || GlassSidebarPalette.Hex(color) == _selection) return;
         _draft = null;
         _custom = color;
-        Remember(color);
+        bool remembered = Remember(color);
         ShowDraftTile(null);
         Choose(GlassSidebarPalette.Hex(color));
         _apply.IsEnabled = false;
-        _status.Text = "已保存并应用。";
+        _status.Text = remembered ? "已保存并应用。" : "颜色已应用，但未能保存到「我的颜色」。";
     }
 
     // An unsaved draft is dropped: the picker and the "+" tile go back to the colour in use.
@@ -469,24 +471,13 @@ internal sealed class GlassSidebarColorEditor : StackPanel
     }
 
     // A colour made in the picker joins the player's own colours (unless it is already a preset or a wallpaper colour).
-    private void Remember(Color color)
+    private bool Remember(Color color)
     {
-        if (Presets.Any(preset => preset.Color == color) || _wallpaperColors?.Contains(color) == true) return;
-        _saved.Remove(color);
-        _saved.Insert(0, color);
-        if (_saved.Count > SavedColorsLimit) _saved.RemoveAt(_saved.Count - 1);
-        StoreSaved(_saved);
-        RefreshRecent();
+        if (Presets.Any(preset => preset.Color == color) || _wallpaperColors?.Contains(color) == true) return true;
+        return ChangeSaved(color, remove: false);
     }
 
-    private void Forget(Color color)
-    {
-        if (!_saved.Remove(color)) return;
-        StoreSaved(_saved);
-        RefreshRecent();
-    }
-
-    // The player's own colours (each with a small cross on hover to delete it), then the "+" tile.
+    // The player's own colours (removable on hover or with Delete), then the "+" tile.
     private void RefreshRecent()
     {
         bool syncing = _syncing;
@@ -509,7 +500,31 @@ internal sealed class GlassSidebarColorEditor : StackPanel
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -6, -6, 0),
             Opacity = 0, IsHitTestVisible = false, ToolTip = "删除这个颜色", Template = CrossTemplate };
         AutomationProperties.SetName(cross, "删除颜色 " + GlassSidebarPalette.Hex(color));
-        cross.Click += (_, e) => { e.Handled = true; Forget(color); };
+        void Remove()
+        {
+            int index = _recent.Children.IndexOf(swatch);
+            if (index < 0) return;
+            bool restoreFocus = swatch.IsKeyboardFocusWithin;
+            if (!ChangeSaved(color, remove: true)) {
+                ModMain.Hint("删除自定义颜色失败，请稍后重试。", ModMain.HintType.Red);
+                return;
+            }
+            if (_selection is string selected && Equals(swatch.Tag, selected))
+                Describe(selected, Swatches().FirstOrDefault(item => Equals(item.Tag, selected)), _wallpaperColors?.Count > 0);
+            // The last tile is always the add button.
+            if (restoreFocus) _recent.Children[Math.Min(index, _recent.Children.Count - 1)].Focus();
+        }
+        const string help = "按 Delete 从我的颜色中移除，保留当前染色";
+        swatch.ToolTip = $"{swatch.ToolTip} · {help}";
+        AutomationProperties.SetHelpText(swatch, help);
+        AutomationProperties.SetAcceleratorKey(swatch, "Delete");
+        swatch.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            if (!e.IsRepeat) Remove();
+        };
+        cross.Click += (_, e) => { e.Handled = true; Remove(); };
         if (swatch.Content is Grid face) face.Children.Add(cross);
         void Show(bool on)
         {
@@ -518,7 +533,8 @@ internal sealed class GlassSidebarColorEditor : StackPanel
             cross.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(120)));
         }
         swatch.MouseEnter += (_, _) => Show(true);
-        swatch.MouseLeave += (_, _) => Show(false);
+        swatch.MouseLeave += (_, _) => Show(swatch.IsKeyboardFocusWithin);
+        swatch.IsKeyboardFocusWithinChanged += (_, _) => Show(swatch.IsKeyboardFocusWithin || swatch.IsMouseOver);
         return swatch;
     }
 
@@ -547,30 +563,41 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
         var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(Shape.FillProperty, new DynamicResourceExtension("GlassPresentationDanger"), "Chrome"));
-        hover.Setters.Add(new Setter(Shape.StrokeProperty, Brushes.White, "Glyph"));
+        hover.Setters.Add(new Setter(Shape.StrokeProperty, new DynamicResourceExtension("GlassPresentationOnDanger"), "Glyph"));
         template.Triggers.Add(hover);
         return template;
     }
 
     private static List<Color> LoadSaved()
     {
-        try
-        {
-            string text = Settings.Get<string>(SavedColorsSetting);
-            return text.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(value => GlassSidebarPalette.TryParse(value, out Color color) ? color : (Color?)null)
-                .OfType<Color>().Distinct().Take(SavedColorsLimit).ToList();
-        }
+        try { return ReadSaved(); }
         catch (Exception error) { Logger.Warn(error, "读取自定义颜色失败"); return new(); }
     }
 
-    private static void StoreSaved(List<Color> colors)
+    private static List<Color> ReadSaved() => Settings.Get<string>(SavedColorsSetting)
+        .Split(',', StringSplitOptions.RemoveEmptyEntries)
+        .Select(value => GlassSidebarPalette.TryParse(value, out Color color) ? color : (Color?)null)
+        .OfType<Color>().Distinct().Take(SavedColorsLimit).ToList();
+
+    private bool ChangeSaved(Color color, bool remove)
     {
+        List<Color> colors;
         try
         {
-            Settings.Set(SavedColorsSetting, string.Join(",", colors.Select(GlassSidebarPalette.Hex)));
+            // A second editor may have changed the shared list since our last paint.
+            colors = ReadSaved();
+            bool existed = colors.Remove(color);
+            if (!remove) {
+                colors.Insert(0, color);
+                if (colors.Count > SavedColorsLimit) colors.RemoveAt(colors.Count - 1);
+            }
+            if (!remove || existed) Settings.SaveCustomColors(string.Join(",", colors.Select(GlassSidebarPalette.Hex)));
         }
-        catch (Exception error) { Logger.Warn(error, "保存自定义颜色失败"); }
+        catch (Exception error) { Logger.Warn(error, "保存自定义颜色失败"); return false; }
+        _saved.Clear();
+        _saved.AddRange(colors);
+        RefreshRecent();
+        return true;
     }
 
     // ---------- Building blocks ----------
@@ -590,27 +617,16 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         return row;
     }
 
-    private static readonly ControlTemplate PlainTemplate = BuildPlainTemplate();
-    private static ControlTemplate BuildPlainTemplate()
-    {
-        var chrome = new FrameworkElementFactory(typeof(Border));
-        chrome.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        chrome.AppendChild(presenter);
-        return new ControlTemplate(typeof(ButtonBase)) { VisualTree = chrome };
-    }
-
     // One segment of the mode switch: a glyph and a word; the chosen one sits on a raised plate.
     private RadioButton Mode(string text, string glyph, bool filled, string tip)
     {
         var mark = new Path { Data = Geometry.Parse(glyph), Width = 13, Height = 13, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 7, 0),
             VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        var plate = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 7, 14, 7), BorderThickness = new Thickness(1),
+        var plate = new Border { CornerRadius = GlassControls.ControlRadius, Padding = new Thickness(14, 7, 14, 7), BorderThickness = new Thickness(1),
             Child = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { mark, label } } };
-        var button = new RadioButton { GroupName = _modeGroup, Content = plate, Template = PlainTemplate, Cursor = Cursors.Hand, ToolTip = tip,
+        var button = new RadioButton { GroupName = _modeGroup, Content = plate, Style = GlassControls.ChoiceTile, ToolTip = tip,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        button.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
         AutomationProperties.SetName(button, text);
         void Paint()
         {
@@ -654,9 +670,8 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         };
         var grow = new ScaleTransform(1, 1);
         var face = new Grid { Width = SwatchSize, Height = SwatchSize, RenderTransformOrigin = new Point(.5, .5), RenderTransform = grow, Children = { ring, chip, check } };
-        var swatch = new RadioButton { GroupName = _group, Tag = hex, Content = face, Template = PlainTemplate, Margin = new Thickness(0, 0, 10, 10),
-            Cursor = Cursors.Hand, ToolTip = $"{name} {hex}" };
-        swatch.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
+        var swatch = new RadioButton { GroupName = _group, Tag = hex, Content = face, Style = GlassControls.ChoiceTile, Margin = GlassControls.ChoiceGap,
+            ToolTip = $"{name} {hex}" };
         AutomationProperties.SetName(swatch, $"选择颜色 {hex}");
         check.SetBinding(VisibilityProperty, new Binding(nameof(RadioButton.IsChecked)) { Source = swatch, Converter = new BooleanToVisibilityConverter() });
         ring.SetBinding(OpacityProperty, new Binding(nameof(RadioButton.IsChecked)) { Source = swatch, Converter = CheckedOpacity.Instance });
@@ -686,9 +701,8 @@ internal sealed class GlassSidebarColorEditor : StackPanel
         var grow = new ScaleTransform(1, 1);
         var content = new Grid { Width = SwatchSize, Height = SwatchSize, RenderTransformOrigin = new Point(.5, .5), RenderTransform = grow,
             Background = Brushes.Transparent, Children = { dashes, face, plus } };
-        var tile = new Button { Content = content, Template = PlainTemplate, Margin = new Thickness(0, 0, 10, 10), Cursor = Cursors.Hand,
+        var tile = new Button { Content = content, Style = GlassControls.ChoiceTile, Margin = GlassControls.ChoiceGap,
             ToolTip = "新建颜色：调一个自己的颜色" };
-        tile.SetResourceReference(FocusVisualStyleProperty, "GlassPresentationFocus");
         AutomationProperties.SetName(tile, "新建颜色");
         tile.MouseEnter += (_, _) => Swell(grow, 1.08);
         tile.MouseLeave += (_, _) => Swell(grow, 1);
